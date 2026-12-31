@@ -514,6 +514,7 @@ test("AboutSettings update card supports check, TopBar pill persistence across n
   expect(app.shows("id:topbar-update-pill >> text:Switch to main#def67890")).toBe(true);
   expect(app.shows("text:/Switch to main#def67890/")).toBe(true);
   expect(app.shows("id:update-switch-notice")).toBe(true);
+  expect(app.shows("id:update-switch-notice >> text:/channel-backups/")).toBe(true);
   await app.press("id:about-updates-keep");
   expect(app.shows("id:about-updates-primary-action")).toBe(false);
   expect(app.shows("text:channel:nightly")).toBe(true);
@@ -672,5 +673,121 @@ test("AboutSettings localizes system managed format and keeps the release link a
   expect(app.shows("id:about-updates-manual-notice")).toBe(true);
   expect(app.shows("id:about-updates-primary-action")).toBe(true);
   expect(app.shows("text:phase:available")).toBe(true);
+});
+
+test("AboutSettings shows Shell + Package status, Fast OTA badge/notice, staged extension notice, and restarts via package OTA", async () => {
+  const app = await open("./fixtures/aboutUpdates.tsx", {
+    platform: "linux",
+    width: 1180,
+    height: 920,
+    host: { params: { mode: "package-ota" } },
+  });
+
+  await app.waitFor("id:about-updates-package-status");
+  expect(app.shows("text:Shell 26.12.0 (build 20) · Package 26.12.1 (build 21)")).toBe(true);
+
+  await app.press("id:about-updates-check");
+  await app.waitFor("text:phase:available");
+  expect(app.shows("id:about-updates-fast-ota-badge")).toBe(true);
+  expect(app.shows("id:about-updates-fast-ota-notice")).toBe(true);
+  await app.waitFor("id:about-updates-extensions-staged");
+
+  await app.press("id:about-updates-primary-action");
+  await app.waitFor("text:phase:ready-to-install");
+  expect(app.shows("id:about-updates-package-ready-notice")).toBe(true);
+  await app.press("id:about-updates-primary-action");
+  await app.waitFor("text:pkgRestart:1");
+});
+
+test("[H1][L1] AboutSettings hides Cancel during package download and hides Keep current version after staging a package switch", async () => {
+  const downloading = await open("./fixtures/aboutUpdates.tsx", {
+    platform: "linux",
+    width: 1180,
+    height: 920,
+    host: { params: { mode: "package-ota", deferPackageDownload: true } },
+  });
+
+  await downloading.waitFor("id:about-updates-package-status");
+  await downloading.press("id:about-updates-check");
+  await downloading.waitFor("text:phase:available");
+  await downloading.press("id:about-updates-primary-action");
+  await downloading.waitFor("text:phase:downloading");
+  expect(downloading.shows("id:about-updates-progress")).toBe(true);
+  expect(downloading.shows("id:about-updates-cancel")).toBe(false);
+
+  await downloading.press("id:fixture-finish-package-download");
+  await downloading.waitFor("text:phase:ready-to-install");
+  expect(downloading.shows("id:about-updates-package-ready-notice")).toBe(true);
+
+  const switchApp = await open("./fixtures/aboutUpdates.tsx", {
+    platform: "linux",
+    width: 1180,
+    height: 920,
+    host: { params: { mode: "package-switch-ota" } },
+  });
+
+  await switchApp.waitFor("id:about-updates-package-status");
+  await switchApp.press("id:about-updates-check");
+  await switchApp.waitFor("text:phase:available");
+  expect(switchApp.shows("id:update-switch-notice")).toBe(true);
+  expect(switchApp.shows("id:update-switch-notice >> text:/stay subscribed to Beta/")).toBe(true);
+  expect(switchApp.shows("text:/channel-backups/")).toBe(false);
+  expect(switchApp.shows("id:about-updates-keep")).toBe(true);
+
+  await switchApp.press("id:about-updates-primary-action");
+  await switchApp.waitFor("text:phase:ready-to-install");
+  expect(switchApp.shows("id:about-updates-package-ready-notice")).toBe(true);
+  expect(switchApp.shows("id:about-updates-staged-package-notice")).toBe(false);
+  expect(switchApp.shows("id:about-updates-keep")).toBe(false);
+  expect(switchApp.shows("text:Keep current version")).toBe(false);
+
+  // Switching to Stable (up-to-date) must keep a persistent notice warning Beta 25 will still activate on next launch.
+  const stableLabel = NativeI18n.format("en", "settings-about-updates-channel-stable");
+  await switchApp.press("id:about-updates-channel");
+  await switchApp.waitFor(`text:${stableLabel}`);
+  await switchApp.press(`text:${stableLabel}`);
+  await switchApp.waitFor("text:channel:stable");
+  await switchApp.waitFor("text:phase:up-to-date");
+  expect(switchApp.shows("id:about-updates-staged-package-notice")).toBe(true);
+  expect(switchApp.shows("id:about-updates-staged-package-notice >> text:/26\\.12\\.2-beta\\.25/")).toBe(true);
+  expect(switchApp.shows("id:about-updates-staged-package-notice >> text:/Beta/")).toBe(true);
+
+  // Switching back to Beta restores the staged ready-to-install offer and hides the duplicate notice.
+  const betaLabel = NativeI18n.format("en", "settings-about-updates-channel-beta");
+  await switchApp.press("id:about-updates-channel");
+  await switchApp.waitFor(`text:${betaLabel}`);
+  await switchApp.press(`text:${betaLabel}`);
+  await switchApp.waitFor("text:channel:beta");
+  await switchApp.waitFor("text:phase:ready-to-install");
+  expect(switchApp.shows("id:about-updates-staged-package-notice")).toBe(false);
+});
+
+test("Mobile Fast OTA hides restart button and displays next-launch status in AboutSettings and AppUpdateDialog", async () => {
+  const app = await open("./fixtures/aboutUpdates.tsx", {
+    platform: "android",
+    width: 390,
+    height: 844,
+    host: { params: { mode: "mobile-package-ota" } },
+  });
+
+  await app.waitFor("id:about-updates-package-status");
+  await app.press("id:about-updates-check");
+  await app.waitFor("text:phase:available");
+  expect(app.shows("id:about-updates-fast-ota-badge")).toBe(true);
+
+  await app.press("id:about-updates-primary-action");
+  await app.waitFor("text:phase:ready-to-install");
+  expect(app.shows("id:about-updates-primary-action")).toBe(false);
+  expect(app.shows("id:about-updates-status")).toBe(true);
+  expect(app.shows("text:Ready — applies on next launch.")).toBe(true);
+
+  await app.press("id:fixture-open-dialog");
+  await app.waitFor("id:app-update-ready-view");
+  expect(app.shows("id:app-update-fast-ota-badge")).toBe(true);
+  expect(app.shows("id:app-update-restart-now")).toBe(false);
+  expect(app.shows("id:app-update-deferred-close")).toBe(true);
+  await app.press("id:app-update-deferred-close");
+  await app.waitFor("id:app-update-dialog", { state: "gone" });
+  expect(app.shows("text:pkgRestart:0")).toBe(true);
 });
 

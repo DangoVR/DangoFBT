@@ -192,6 +192,7 @@ class PromotionTests(unittest.TestCase):
         ota_sha = "b" * 40
         ota_root = f"{ORIGIN}/releases/v{ota_ver}"
         shell_root = f"{ORIGIN}/releases/v{shell_ver}"
+        ota_pkg_bytes = b"ota-package-bytes"
         manifest_obj = {
             "id": "dev.dangovr.dangofbt",
             "version": shell_ver,
@@ -210,8 +211,8 @@ class PromotionTests(unittest.TestCase):
                 "version": ota_ver,
                 "build": 39,
                 "url": f"{ota_root}/DangoFBT-{ota_ver}.nshpkg",
-                "sha256": "2" * 64,
-                "size": 50,
+                "sha256": hashlib.sha256(ota_pkg_bytes).hexdigest(),
+                "size": len(ota_pkg_bytes),
                 "minRuntime": "0.11.0",
             },
         }
@@ -225,7 +226,7 @@ class PromotionTests(unittest.TestCase):
         (self.bundle / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n")
         (self.bundle / "latest.json").write_bytes(self.manifest)
         pkg_name = f"DangoFBT-{ota_ver}.nshpkg"
-        (self.bundle / pkg_name).write_bytes(b"ota-package-bytes")
+        (self.bundle / pkg_name).write_bytes(ota_pkg_bytes)
         (self.bundle / "SHA256SUMS.txt").write_text("".join(
             f"{hashlib.sha256((self.bundle / name).read_bytes()).hexdigest()}  {name}\n"
             for name in ("latest.json", "latest.json.sig", pkg_name)

@@ -1,9 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+
+use super::discovery::{derive_extensions_origin, is_loopback_http_url, validate_update_url};
 
 pub(in crate::nsh_exports) const UPDATER_CONFIG_ASSET: &str = "nsh-updater.json";
 pub(super) const STANDALONE_INVENTORY_ASSET: &str = "standalone-inventory.json";
@@ -132,6 +134,8 @@ pub(super) struct OwnershipAssessment {
     pub(super) can_install_windows_setup: bool,
     pub(super) can_install_standalone: bool,
     pub(super) available_channels: Vec<String>,
+    pub(super) channel_urls: BTreeMap<String, String>,
+    pub(super) extensions_origin: Option<String>,
     pub(super) extra_user_entries: Vec<String>,
 }
 
@@ -155,6 +159,8 @@ struct StandaloneInventory {
 struct ParsedUpdaterSummary {
     configured: bool,
     available_channels: Vec<String>,
+    channel_urls: BTreeMap<String, String>,
+    extensions_origin: Option<String>,
 }
 
 impl InstallProbe {
@@ -183,15 +189,26 @@ fn parse_updater_summary(probe: &InstallProbe) -> ParsedUpdaterSummary {
         return ParsedUpdaterSummary::default();
     };
     let mut channels = Vec::with_capacity(config.channels.len() + 1);
+    let mut channel_urls = BTreeMap::new();
     channels.push("stable".to_owned());
-    for name in config.channels.keys() {
+    let stable_url = config.manifest_url();
+    if validate_update_url(&stable_url, is_loopback_http_url(&stable_url)).is_ok() {
+        channel_urls.insert("stable".to_owned(), stable_url);
+    }
+    for (name, url) in &config.channels {
         if name != "stable" {
             channels.push(name.clone());
+            if validate_update_url(url, is_loopback_http_url(url)).is_ok() {
+                channel_urls.insert(name.clone(), url.clone());
+            }
         }
     }
+    let extensions_origin = config.url.as_deref().and_then(derive_extensions_origin);
     ParsedUpdaterSummary {
         configured: true,
         available_channels: channels,
+        channel_urls,
+        extensions_origin,
     }
 }
 
@@ -372,6 +389,8 @@ pub(super) fn classify_installation(probe: &InstallProbe) -> OwnershipAssessment
             can_install_windows_setup: false,
             can_install_standalone: false,
             available_channels: updater.available_channels,
+            channel_urls: updater.channel_urls,
+            extensions_origin: updater.extensions_origin,
             extra_user_entries: Vec::new(),
         };
     }
@@ -406,6 +425,8 @@ pub(super) fn classify_installation(probe: &InstallProbe) -> OwnershipAssessment
                 can_install_windows_setup: false,
                 can_install_standalone: false,
                 available_channels: updater.available_channels,
+                channel_urls: updater.channel_urls,
+                extensions_origin: updater.extensions_origin,
                 extra_user_entries: Vec::new(),
             };
         }
@@ -419,6 +440,8 @@ pub(super) fn classify_installation(probe: &InstallProbe) -> OwnershipAssessment
             can_install_windows_setup: false,
             can_install_standalone: false,
             available_channels: updater.available_channels,
+            channel_urls: updater.channel_urls,
+            extensions_origin: updater.extensions_origin,
             extra_user_entries: Vec::new(),
         };
     }
@@ -454,6 +477,8 @@ pub(super) fn classify_installation(probe: &InstallProbe) -> OwnershipAssessment
             can_install_windows_setup: updater.configured,
             can_install_standalone: false,
             available_channels: updater.available_channels,
+            channel_urls: updater.channel_urls,
+            extensions_origin: updater.extensions_origin,
             extra_user_entries: Vec::new(),
         };
     }
@@ -472,6 +497,8 @@ pub(super) fn classify_installation(probe: &InstallProbe) -> OwnershipAssessment
                     can_install_windows_setup: false,
                     can_install_standalone: false,
                     available_channels: updater.available_channels,
+                    channel_urls: updater.channel_urls,
+                    extensions_origin: updater.extensions_origin,
                     extra_user_entries,
                 };
             }
@@ -483,6 +510,8 @@ pub(super) fn classify_installation(probe: &InstallProbe) -> OwnershipAssessment
                     can_install_windows_setup: false,
                     can_install_standalone: false,
                     available_channels: updater.available_channels,
+                    channel_urls: updater.channel_urls,
+                    extensions_origin: updater.extensions_origin,
                     extra_user_entries: Vec::new(),
                 };
             }
@@ -494,6 +523,8 @@ pub(super) fn classify_installation(probe: &InstallProbe) -> OwnershipAssessment
                     can_install_windows_setup: false,
                     can_install_standalone: true,
                     available_channels: updater.available_channels,
+                    channel_urls: updater.channel_urls,
+                    extensions_origin: updater.extensions_origin,
                     extra_user_entries: Vec::new(),
                 };
             }
@@ -505,6 +536,8 @@ pub(super) fn classify_installation(probe: &InstallProbe) -> OwnershipAssessment
             can_install_windows_setup: false,
             can_install_standalone: false,
             available_channels: updater.available_channels,
+            channel_urls: updater.channel_urls,
+            extensions_origin: updater.extensions_origin,
             extra_user_entries: Vec::new(),
         };
     }
@@ -517,6 +550,8 @@ pub(super) fn classify_installation(probe: &InstallProbe) -> OwnershipAssessment
             can_install_windows_setup: false,
             can_install_standalone: false,
             available_channels: Vec::new(),
+            channel_urls: BTreeMap::new(),
+            extensions_origin: None,
             extra_user_entries: Vec::new(),
         };
     }
@@ -528,6 +563,8 @@ pub(super) fn classify_installation(probe: &InstallProbe) -> OwnershipAssessment
         can_install_windows_setup: false,
         can_install_standalone: false,
         available_channels: updater.available_channels,
+        channel_urls: updater.channel_urls,
+        extensions_origin: updater.extensions_origin,
         extra_user_entries: Vec::new(),
     }
 }

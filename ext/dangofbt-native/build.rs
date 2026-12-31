@@ -117,19 +117,29 @@ fn emit_git_rerun_watches(git_dir: &Path, common_dir: &Path) {
     }
 }
 
-fn mobile_updater_config(manifest: &serde_json::Value) -> String {
-    println!("cargo:rerun-if-env-changed=DANGOFBT_MOBILE_PACKAGE_ID");
-    if !matches!(
-        env::var("CARGO_CFG_TARGET_OS").as_deref(),
-        Ok("android" | "ios")
-    ) || env::var("PROFILE").as_deref() != Ok("release")
-        || env::var("CARGO_CFG_TARGET_ABI").as_deref() == Ok("sim")
-        || env::var("DANGOFBT_MOBILE_PACKAGE_ID").ok().as_deref() != manifest["id"].as_str()
+fn mobile_updater_config_for(
+    target_os: &str,
+    profile: &str,
+    target_abi: &str,
+    mobile_package_id: Option<&str>,
+    manifest: &serde_json::Value,
+    env_var: impl Fn(&str) -> Option<String>,
+) -> String {
+    if !matches!(target_os, "android" | "ios")
+        || profile != "release"
+        || target_abi == "sim"
+        || mobile_package_id != manifest["id"].as_str()
         || !manifest["updater"].is_object()
     {
         return String::new();
     }
     let mut config = manifest["updater"].clone();
+    // App Store compliance: never embed Tier 2 dynamic package update roots on iOS.
+    if target_os == "ios"
+        && let Some(obj) = config.as_object_mut()
+    {
+        obj.remove("packages");
+    }
     for key in ["id", "version", "build"] {
         config[key] = manifest[key].clone();
     }
@@ -139,8 +149,7 @@ fn mobile_updater_config(manifest: &serde_json::Value) -> String {
         ("DANGOFBT_UPDATER_BETA_URL", "beta"),
         ("DANGOFBT_UPDATER_NIGHTLY_URL", "nightly"),
     ] {
-        println!("cargo:rerun-if-env-changed={name}");
-        if let Ok(value) = env::var(name)
+        if let Some(value) = env_var(name)
             && !value.trim().is_empty()
         {
             let target = match key {
@@ -151,6 +160,30 @@ fn mobile_updater_config(manifest: &serde_json::Value) -> String {
         }
     }
     config.to_string()
+}
+
+fn mobile_updater_config(manifest: &serde_json::Value) -> String {
+    println!("cargo:rerun-if-env-changed=DANGOFBT_MOBILE_PACKAGE_ID");
+    for name in [
+        "DANGOFBT_UPDATER_PUBLIC_KEY",
+        "DANGOFBT_UPDATER_URL",
+        "DANGOFBT_UPDATER_BETA_URL",
+        "DANGOFBT_UPDATER_NIGHTLY_URL",
+    ] {
+        println!("cargo:rerun-if-env-changed={name}");
+    }
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let profile = env::var("PROFILE").unwrap_or_default();
+    let target_abi = env::var("CARGO_CFG_TARGET_ABI").unwrap_or_default();
+    let mobile_package_id = env::var("DANGOFBT_MOBILE_PACKAGE_ID").ok();
+    mobile_updater_config_for(
+        &target_os,
+        &profile,
+        &target_abi,
+        mobile_package_id.as_deref(),
+        manifest,
+        |name| env::var(name).ok(),
+    )
 }
 
 fn emit_build_metadata(repo_root: &Path) {

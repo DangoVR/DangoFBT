@@ -3415,6 +3415,18 @@ settings-about-updates-previous_error-title = Předchozí aktualizace nebyla dok
 settings-about-updates-previous_error-dismiss = Zavřít
 settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
 settings-about-updates-progress_unknown = Staženo { $received }
+settings-about-updates-package_status = Jádro { $shellVersion } (sestavení { $shellBuild }) · Balíček { $packageVersion } (sestavení { $packageBuild })
+settings-about-updates-fast_ota_badge = Rychlá aktualizace
+settings-about-updates-fast_ota_notice = Lehký aktualizační balíček. Použije se po rychlém restartu bez spouštění instalátoru.
+settings-about-updates-package_next_launch = Připraveno — použije se při příštím spuštění.
+settings-about-updates-package_ready_notice = Tato aktualizace je stažena a použije se automaticky při příštím spuštění.
+settings-about-updates-staged_package_notice = Balíček { $version } z kanálu { $channel } je již stažen a aktivuje se při příštím spuštění.
+settings-about-updates-extensions_staged =
+    { $count ->
+    [one] 1 aktualizace rozšíření je připravena a použije se při příštím spuštění.
+    [few] { $count } aktualizace rozšíření jsou připraveny a použijí se při příštím spuštění.
+    *[other] { $count } aktualizací rozšíření je připraveno a použijí se při příštím spuštění.
+    }
 app_update-title = Aktualizace softwaru
 app_update-ready-title = Aktualizace připravena
 app_update-target_version = Cílová verze { $version }
@@ -3426,6 +3438,7 @@ app_update-download_background = Stahovat na pozadí
 app_update-ready-question = Restartovat nyní a nainstalovat novou verzi?
 app_update-ready-later_hint = Stažená aktualizace zůstane připravena k instalaci kdykoli později.
 app_update-ready-not_now = Teď ne
+app_update-restart_later = Restartovat později
 app_update-ready-restart_now = Restartovat a nainstalovat
 app_update-steamvr_deferred_notice = SteamVR běží. { -app-name } se nyní aktualizuje a restartuje; pokud se změnil ovladač OpenVR, aktualizace se dokončí po ukončení SteamVR.
 topbar-update-available = Aktualizovat { $version }

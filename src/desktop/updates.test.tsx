@@ -1,7 +1,17 @@
 import { signal } from "nsh";
 import { RELEASES_URL } from "../brand";
 import { expect, test } from "nsh/test";
-import type { AppUpdate, ShellInfo, UpdateCheckOptions } from "nsh/updater";
+import type {
+  AppUpdate,
+  ExtensionCheckOptions,
+  ExtensionUpdate,
+  InstalledExtension,
+  PackageCheckOptions,
+  PackageUpdate,
+  RunningPackage,
+  ShellInfo,
+  UpdateCheckOptions,
+} from "nsh/updater";
 import { getPlatformCapabilities, isDesktopSelfUpdateSupported } from "../lib/platformCapabilities";
 import {
   AUTO_UPDATE_COOLDOWN_MS,
@@ -9,6 +19,7 @@ import {
   canDeferSteamVrDriverForRoute,
   createAppUpdateController,
   formatByteCount,
+  inferChannelFromVersion,
   type AppUpdateActivityBlockers,
   type AppUpdateEnvironment,
   type NativeUpdaterSessionAdapter,
@@ -46,6 +57,8 @@ function makeEnv(overrides: Partial<AppUpdateEnvironment> = {}): AppUpdateEnviro
     runningBuild: 42,
     defaultChannel: "stable",
     availableChannels: ["stable", "beta"],
+    channelUrls: {},
+    extensionsOrigin: null,
     extraUserEntries: [],
     failureLog: null,
     ...overrides,
@@ -70,6 +83,7 @@ interface HarnessOptions {
   appUpdateEnvironmentAsync?: () => Promise<unknown>;
   appUpdateActivityBlockersFreshAsync?: () => Promise<unknown>;
   shell?: ShellInfo | null;
+  runningPackage?: RunningPackage | null;
   desktopSelfUpdateSupported?: boolean;
   platformOs?: string;
   initialChannel?: UpdateChannel;
@@ -78,6 +92,7 @@ interface HarnessOptions {
   initialLocale?: string;
   nowMs?: number;
   blockers?: Partial<AppUpdateActivityBlockers>;
+  appUpdateActivityBlockers?: NativeUpdaterSessionAdapter["appUpdateActivityBlockers"];
   checkAppUpdate?: NativeUpdaterSessionAdapter["checkAppUpdate"];
   saveChannel?: (channel: UpdateChannel) => Promise<void>;
   dismissals?: Partial<Record<UpdateChannel, string>>;
@@ -89,6 +104,12 @@ interface HarnessOptions {
   nshCheckForUpdate?: NshUpdaterAdapter["checkForUpdate"];
   nshDownloadUpdate?: NshUpdaterAdapter["downloadUpdate"];
   nshInstallAndRestart?: NshUpdaterAdapter["installAndRestart"];
+  nshCheckForPackage?: NshUpdaterAdapter["checkForPackage"];
+  nshDownloadPackage?: NshUpdaterAdapter["downloadPackage"];
+  nshRestartToPackage?: NshUpdaterAdapter["restartToPackage"];
+  nshInstalledExtensions?: NshUpdaterAdapter["installedExtensions"];
+  nshCheckForExtension?: NshUpdaterAdapter["checkForExtension"];
+  nshDownloadExtension?: NshUpdaterAdapter["downloadExtension"];
   quitForCommittedUpdate?: () => Promise<void>;
   openDownloadUrl?: (url: string) => Promise<OpenUrlOutcome> | OpenUrlOutcome;
 }
@@ -135,6 +156,11 @@ function createHarness(opts: HarnessOptions = {}) {
     nshChecks: [] as Array<UpdateCheckOptions | null | undefined>,
     nshDownloads: 0,
     nshInstalls: 0,
+    nshPackageChecks: [] as Array<PackageCheckOptions | null | undefined>,
+    nshPackageDownloads: 0,
+    nshPackageRestarts: 0,
+    nshExtensionChecks: [] as Array<{ id: string; options: ExtensionCheckOptions | null | undefined }>,
+    nshExtensionDownloads: [] as ExtensionUpdate[],
     committedQuits: 0,
     openedUrls: [] as string[],
     persistedChannels: [] as UpdateChannel[],
@@ -161,7 +187,9 @@ function createHarness(opts: HarnessOptions = {}) {
           },
         }
       : {}),
-    appUpdateActivityBlockers: () => currentBlockers,
+    appUpdateActivityBlockers: () => (
+      opts.appUpdateActivityBlockers ? opts.appUpdateActivityBlockers() : currentBlockers
+    ),
     appUpdateActivityBlockersFreshAsync: opts.appUpdateActivityBlockersFreshAsync,
     checkAppUpdate: async (channel, locale) => {
       calls.checks.push({ channel, locale });
@@ -212,6 +240,7 @@ function createHarness(opts: HarnessOptions = {}) {
 
   const updater: NshUpdaterAdapter = {
     shellInfo: () => opts.shell ?? { version: currentEnv.runningVersion, build: currentEnv.runningBuild, nshVersion: "0.7.0", packages: false },
+    runningPackage: () => opts.runningPackage ?? null,
     checkForUpdate: async (checkOpts) => {
       calls.nshChecks.push(checkOpts);
       if (opts.nshCheckForUpdate) return opts.nshCheckForUpdate(checkOpts);
@@ -230,6 +259,31 @@ function createHarness(opts: HarnessOptions = {}) {
       if (opts.nshInstallAndRestart) {
         return opts.nshInstallAndRestart();
       }
+    },
+    checkForPackage: async (pkgOpts) => {
+      calls.nshPackageChecks.push(pkgOpts);
+      if (opts.nshCheckForPackage) return opts.nshCheckForPackage(pkgOpts);
+      return null;
+    },
+    downloadPackage: async (onProgress) => {
+      calls.nshPackageDownloads += 1;
+      if (opts.nshDownloadPackage) return opts.nshDownloadPackage(onProgress);
+      onProgress?.({ received: 512, total: 1024 });
+      onProgress?.({ received: 1024, total: 1024 });
+    },
+    restartToPackage: async () => {
+      calls.nshPackageRestarts += 1;
+      if (opts.nshRestartToPackage) return opts.nshRestartToPackage();
+    },
+    installedExtensions: () => opts.nshInstalledExtensions?.() ?? [],
+    checkForExtension: async (id, extOpts) => {
+      calls.nshExtensionChecks.push({ id, options: extOpts });
+      if (opts.nshCheckForExtension) return opts.nshCheckForExtension(id, extOpts);
+      return null;
+    },
+    downloadExtension: async (available, onProgress) => {
+      calls.nshExtensionDownloads.push(available);
+      if (opts.nshDownloadExtension) return opts.nshDownloadExtension(available, onProgress);
     },
   };
 
@@ -1764,5 +1818,1201 @@ test("standalone install persists pendingAppUpdate before installAndRestart and 
     'pref:pendingAppUpdate={"version":"26.12.0","channel":"beta"}',
     "installAndRestart",
   ]);
+  h.controller.dispose();
+});
+
+test("Tier 2 Package OTA wins when shell.packages is true across windows-installed, managed, and standalone-readonly", async () => {
+  const distributions: Array<Partial<AppUpdateEnvironment>> = [
+    { distribution: "windows-installed", canInstallWindowsSetup: true, canInstallStandalone: false },
+    { distribution: "managed", managedFormat: "flatpak", canInstallWindowsSetup: false, canInstallStandalone: false },
+    { distribution: "standalone-readonly", canInstallWindowsSetup: false, canInstallStandalone: false },
+  ];
+
+  for (const distEnv of distributions) {
+    const h = createHarness({
+      env: {
+        ...distEnv,
+        runningVersion: "26.12.0",
+        runningBuild: 20,
+        availableChannels: ["stable", "beta", "nightly"],
+        channelUrls: {
+          stable: "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+          beta: "https://updates.dangovr.dev/dangofbt/beta/latest.json",
+          nightly: "https://updates.dangovr.dev/dangofbt/nightly/latest.json",
+        },
+      },
+      shell: { version: "26.12.0", build: 20, nshVersion: "0.11.1", packages: true },
+      checkAppUpdate: async (channel) => ({
+        status: "newer",
+        channel,
+        version: channel === "beta" ? "26.12.1-beta.1" : "26.12.1",
+        build: 21,
+        notes: "Shell release notes",
+        assetUrl: distEnv.distribution === "managed" ? null : "https://updates.dangovr.dev/setup.exe",
+        setup: distEnv.distribution === "windows-installed"
+          ? {
+              offerId: 5,
+              channel,
+              version: channel === "beta" ? "26.12.1-beta.1" : "26.12.1",
+              notes: "Shell release notes",
+              size: 40_000_000,
+              sha256: "a".repeat(64),
+              alreadyStaged: false,
+            }
+          : null,
+      }),
+      nshCheckForPackage: async (pkgOpts) => ({
+        version: pkgOpts?.url?.includes("/beta/") ? "26.12.1-beta.1" : "26.12.1",
+        build: 21,
+        notes: "Fast TSX hotfix",
+        size: 380_000,
+      }),
+    });
+
+    expect(h.controller.packagesSupported()).toBe(true);
+    const offer = await h.controller.checkForUpdates();
+    expect(h.calls.nshPackageChecks).toEqual([{ locale: "en" }]);
+    expect(offer?.route).toBe("package");
+    expect(offer?.version).toBe("26.12.1");
+    expect(offer?.build).toBe(21);
+    expect(offer?.size).toBe(380_000);
+    expect(offer?.notes).toBe("Fast TSX hotfix");
+    expect(offer?.canAutoInstall).toBe(true);
+    expect(h.controller.phase()).toBe("available");
+
+    expect(await h.controller.downloadUpdate()).toBe(true);
+    expect(h.calls.nshPackageDownloads).toBe(1);
+    expect(h.calls.windowsDownloads).toEqual([]);
+    expect(h.controller.phase()).toBe("ready-to-install");
+    expect(h.controller.packageRestartDeferred()).toBe(false);
+
+    expect(await h.controller.requestInstallAndRestart()).toBe(true);
+    expect(h.calls.nshPackageRestarts).toBe(1);
+    expect(h.calls.windowsHandoffs).toEqual([]);
+    expect(h.calls.setPreferences).toEqual([
+      { key: "pendingAppUpdate", value: { version: "26.12.1", channel: "stable" } },
+    ]);
+    h.controller.dispose();
+  }
+
+  // Non-stable channels pass channelUrl to checkForPackage; package check errors fall back cleanly to Shell update.
+  let throwPkgCheck = false;
+  const betaHarness = createHarness({
+    initialChannel: "beta",
+    env: {
+      distribution: "windows-installed",
+      canInstallWindowsSetup: true,
+      canInstallStandalone: false,
+      runningVersion: "26.12.0-beta.9",
+      runningBuild: 20,
+      defaultChannel: "beta",
+      availableChannels: ["stable", "beta", "nightly"],
+      channelUrls: {
+        stable: "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+        beta: "https://updates.dangovr.dev/dangofbt/beta/latest.json",
+      },
+    },
+    shell: { version: "26.12.0-beta.9", build: 20, nshVersion: "0.11.1", packages: true },
+    checkAppUpdate: async (channel) => setupResult({
+      offerId: 9,
+      channel,
+      version: "26.12.0-beta.10",
+      notes: "Beta update",
+      size: 12_000_000,
+      sha256: "b".repeat(64),
+      alreadyStaged: false,
+    }),
+    nshCheckForPackage: async () => {
+      if (throwPkgCheck) throw new Error("packages.source must be runtime");
+      return { version: "26.12.0-beta.10", build: 21, notes: "Beta OTA", size: 220_000 };
+    },
+  });
+  await betaHarness.controller.checkForUpdates();
+  expect(betaHarness.calls.nshPackageChecks).toEqual([
+    { url: "https://updates.dangovr.dev/dangofbt/beta/latest.json", locale: "en" },
+  ]);
+  expect(betaHarness.controller.offer()?.route).toBe("package");
+
+  throwPkgCheck = true;
+  await betaHarness.controller.checkForUpdates();
+  expect(betaHarness.controller.offer()?.route).toBe("windows-setup");
+  expect(betaHarness.controller.phase()).toBe("available");
+  betaHarness.controller.dispose();
+});
+
+test("Tier 2 Package OTA skips SteamVR blocker while blocking on active work and confirming connected trackers", async () => {
+  let failRestart = true;
+  const h = createHarness({
+    platformOs: "windows",
+    env: {
+      distribution: "standalone",
+      canInstallWindowsSetup: false,
+      canInstallStandalone: true,
+      runningVersion: "26.12.0",
+      runningBuild: 20,
+    },
+    shell: { version: "26.12.0", build: 20, nshVersion: "0.11.1", packages: true },
+    checkAppUpdate: async (channel) => ({
+      status: "current",
+      channel,
+      version: "26.12.0",
+    }),
+    nshCheckForPackage: async () => ({
+      version: "26.12.1",
+      build: 21,
+      notes: "Hotfix",
+      size: 200_000,
+    }),
+    nshRestartToPackage: async () => {
+      if (failRestart) throw new Error("temporary restart failure");
+    },
+  });
+
+  await h.controller.checkForUpdates();
+  expect(h.controller.offer()?.route).toBe("package");
+  expect(await h.controller.downloadUpdate()).toBe(true);
+
+  // Active calibration/firmware/recording blockers MUST block restart even for Package OTA.
+  for (const [override, expectedBlocker] of [
+    [{ bvhRecording: true, steamvrRunning: true }, "bvh"],
+    [{ motionRecording: true, steamvrRunning: true }, "motion"],
+    [{ calibrating: true, steamvrRunning: true }, "calibration"],
+    [{ firmwareFlashing: true, steamvrRunning: true }, "firmware"],
+  ] as const) {
+    h.setBlockers(override);
+    expect(await h.controller.requestInstallAndRestart()).toBe(false);
+    expect(h.controller.blockers()).toEqual([expectedBlocker]);
+    expect(h.calls.nshPackageRestarts).toBe(0);
+  }
+
+  // SteamVR alone does NOT block Package OTA, but connected trackers still require confirmation!
+  h.setBlockers({ steamvrRunning: true, connectedTrackers: 3 });
+  expect(await h.controller.requestInstallAndRestart()).toBe(false);
+  expect(h.controller.blockers()).toEqual([]);
+  expect(h.controller.confirmTrackersCount()).toBe(3);
+  expect(h.calls.nshPackageRestarts).toBe(0);
+
+  // First confirmed restart fails -> clears pendingAppUpdate and allows retry!
+  expect(await h.controller.confirmInstallAndRestart()).toBe(false);
+  expect(h.controller.phase()).toBe("failed");
+  expect(h.calls.setPreferences).toEqual([
+    { key: "pendingAppUpdate", value: { version: "26.12.1", channel: "stable" } },
+    { key: "pendingAppUpdate", value: null },
+  ]);
+
+  failRestart = false;
+  await h.controller.retry();
+  expect(h.controller.confirmTrackersCount()).toBe(3);
+  expect(await h.controller.confirmInstallAndRestart()).toBe(true);
+  expect(h.calls.nshPackageRestarts).toBe(2);
+  expect(h.controller.phase()).toBe("installing");
+  h.controller.dispose();
+});
+
+test("Tier 2 Package OTA on mobile stages via downloadPackage and sets packageRestartDeferred without calling restartToPackage", async () => {
+  const h = createHarness({
+    platformOs: "android",
+    desktopSelfUpdateSupported: false,
+    env: {
+      distribution: "mobile",
+      canInstallWindowsSetup: false,
+      canInstallStandalone: false,
+      runningVersion: "26.12.0",
+      runningBuild: 20,
+    },
+    shell: { version: "26.12.0", build: 20, nshVersion: "0.11.1", packages: true },
+    checkAppUpdate: async (channel) => ({
+      status: "newer",
+      channel,
+      version: "26.12.1",
+      build: 21,
+      assetUrl: "https://updates.dangovr.dev/app.apk",
+      releasePage: `${RELEASES_URL}/tag/v26.12.1`,
+    }),
+    nshCheckForPackage: async () => ({
+      version: "26.12.1",
+      build: 21,
+      notes: "Mobile TSX update",
+      size: 350_000,
+    }),
+  });
+
+  expect(h.controller.isAndroid).toBe(true);
+  await h.controller.checkForUpdates();
+  expect(h.controller.offer()?.route).toBe("package");
+  expect(h.controller.offer()?.canAutoInstall).toBe(true);
+
+  expect(await h.controller.downloadUpdate()).toBe(true);
+  expect(h.calls.nshPackageDownloads).toBe(1);
+  expect(h.controller.phase()).toBe("ready-to-install");
+  expect(h.controller.packageRestartDeferred()).toBe(true);
+
+  // Calling requestInstallAndRestart on mobile must return false cleanly without crashing or calling restartToPackage.
+  expect(await h.controller.requestInstallAndRestart()).toBe(false);
+  expect(h.calls.nshPackageRestarts).toBe(0);
+  expect(h.controller.phase()).toBe("ready-to-install");
+  expect(h.controller.packageRestartDeferred()).toBe(true);
+  expect(h.controller.error()).toBeNull();
+  h.controller.dispose();
+});
+
+test("runningPackage ahead of shell suppresses older or same-build Shell offers while allowing newer Shell or Package updates", async () => {
+  let shellOfferBuild = 25;
+  let shellOfferVersion = "26.12.1";
+  let pkgOffer: PackageUpdate | null = null;
+
+  const h = createHarness({
+    env: {
+      distribution: "windows-installed",
+      canInstallWindowsSetup: true,
+      canInstallStandalone: false,
+      runningVersion: "26.12.0",
+      runningBuild: 24,
+    },
+    shell: { version: "26.12.0", build: 24, nshVersion: "0.11.1", packages: true },
+    runningPackage: { version: "26.12.2", build: 26 },
+    checkAppUpdate: async (channel) => ({
+      status: "newer",
+      channel,
+      version: shellOfferVersion,
+      build: shellOfferBuild,
+      notes: `Shell build ${shellOfferBuild}`,
+      assetUrl: "https://updates.dangovr.dev/setup.exe",
+      setup: {
+        offerId: 50 + shellOfferBuild,
+        channel,
+        version: shellOfferVersion,
+        notes: `Shell build ${shellOfferBuild}`,
+        size: 30_000_000,
+        sha256: "d".repeat(64),
+        alreadyStaged: false,
+      },
+    }),
+    nshCheckForPackage: async () => pkgOffer,
+  });
+
+  // Exposes both Shell info and effective running Package version/build.
+  expect(h.controller.runningPackage()).toEqual({ version: "26.12.2", build: 26 });
+  expect(h.controller.shellVersion()).toBe("26.12.0");
+  expect(h.controller.shellBuild()).toBe(24);
+  expect(h.controller.environment().runningVersion).toBe("26.12.2");
+  expect(h.controller.environment().runningBuild).toBe(26);
+
+  // Shell build 25 <= running package build 26 -> must report up-to-date, NOT offer build 25!
+  expect(await h.controller.checkForUpdates()).toBeNull();
+  expect(h.controller.phase()).toBe("up-to-date");
+  expect(h.controller.offer()).toBeNull();
+
+  // Shell build 26 == running package build 26 -> also up-to-date!
+  shellOfferBuild = 26;
+  shellOfferVersion = "26.12.2";
+  expect(await h.controller.checkForUpdates()).toBeNull();
+  expect(h.controller.phase()).toBe("up-to-date");
+
+  // Newer Package build 27 while Shell stays at 26 -> offers Tier 2 Package OTA!
+  pkgOffer = { version: "26.12.3", build: 27, notes: "Package 27", size: 250_000 };
+  const pkgResult = await h.controller.checkForUpdates();
+  expect(pkgResult?.route).toBe("package");
+  expect(pkgResult?.build).toBe(27);
+
+  // Strictly newer Shell build 27 with ABI bump (checkForPackage returns null) -> falls through to Tier 3 Shell update!
+  pkgOffer = null;
+  shellOfferBuild = 27;
+  shellOfferVersion = "26.12.3";
+  const shellResult = await h.controller.checkForUpdates();
+  expect(shellResult?.route).toBe("windows-setup");
+  expect(shellResult?.version).toBe("26.12.3");
+  expect(shellResult?.build).toBe(27);
+  expect(h.controller.phase()).toBe("available");
+  h.controller.dispose();
+});
+
+test("Tier 1 Extension OTA discovers updates, skips staging during active work, stages when idle, and isolates feed errors", async () => {
+  const installed: InstalledExtension[] = [
+    { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+    { id: "dev.dangovr.slimenrf.devtools", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+    { id: "../malicious", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+  ];
+  let failSecondExt = true;
+
+  const h = createHarness({
+    initialLocale: "zh-Hans",
+    env: {
+      distribution: "windows-installed",
+      runningVersion: "26.12.0",
+      runningBuild: 20,
+      extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
+    },
+    blockers: { calibrating: true },
+    nshInstalledExtensions: () => installed,
+    nshCheckForExtension: async (id) => {
+      if (id === "dev.dangovr.slimenrf.devtools" && failSecondExt) {
+        throw new Error("503 extension feed unavailable");
+      }
+      return { id, version: "1.1.0", build: 2, notes: `Update for ${id}`, size: 42_000 };
+    },
+  });
+
+  // 1. Calibration active + second extension feed fails -> app check still succeeds ("up-to-date"),
+  // unsafe ID is ignored, first extension update is discovered, and staging is skipped while calibrating!
+  await h.controller.checkForUpdates();
+  expect(h.controller.phase()).toBe("up-to-date");
+  expect(h.controller.error()).toBeNull();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(h.calls.nshExtensionChecks).toEqual([
+    {
+      id: "dev.dangovr.slimenrf",
+      options: { url: "https://updates.dangovr.dev/dangofbt/extensions/dev.dangovr.slimenrf/latest.json", locale: "zh-Hans" },
+    },
+    {
+      id: "dev.dangovr.slimenrf.devtools",
+      options: { url: "https://updates.dangovr.dev/dangofbt/extensions/dev.dangovr.slimenrf.devtools/latest.json", locale: "zh-Hans" },
+    },
+  ]);
+  expect(h.controller.extensionUpdates().map((u) => u.id)).toEqual(["dev.dangovr.slimenrf"]);
+  expect(h.calls.nshExtensionDownloads).toEqual([]);
+  expect(h.controller.stagedExtensionIds()).toEqual([]);
+
+  // 2. Firmware flashing also skips staging.
+  h.setBlockers({ calibrating: false, firmwareFlashing: true });
+  await h.controller.checkForUpdates();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(h.calls.nshExtensionDownloads).toEqual([]);
+  expect(h.controller.stagedExtensionIds()).toEqual([]);
+
+  // 3. Idle + both feeds healthy -> stages both extensions and records stagedExtensionIds!
+  failSecondExt = false;
+  h.setBlockers({ calibrating: false, firmwareFlashing: false, steamvrRunning: true });
+  await h.controller.checkForUpdates();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(h.controller.extensionUpdates().map((u) => u.id)).toEqual([
+    "dev.dangovr.slimenrf",
+    "dev.dangovr.slimenrf.devtools",
+  ]);
+  expect(h.calls.nshExtensionDownloads.map((u) => u.id)).toEqual([
+    "dev.dangovr.slimenrf",
+    "dev.dangovr.slimenrf.devtools",
+  ]);
+  expect(h.controller.stagedExtensionIds()).toEqual([
+    "dev.dangovr.slimenrf",
+    "dev.dangovr.slimenrf.devtools",
+  ]);
+
+  // 4. Subsequent check for the same already-staged builds does not re-download them.
+  await h.controller.checkForUpdates();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(h.calls.nshExtensionDownloads).toHaveLength(2);
+  h.controller.dispose();
+});
+
+test("[H1] package downloads ignore cancelDownload and preserve committed stagedPackage across an in-flight channel switch", async () => {
+  const pkgDl = deferred<void>();
+  const dlStarted = deferred<void>();
+  const progressCallbacks: Array<(p: { received: number; total?: number | null }) => void> = [];
+
+  const h = createHarness({
+    initialChannel: "stable",
+    env: {
+      distribution: "standalone",
+      canInstallWindowsSetup: false,
+      canInstallStandalone: true,
+      runningVersion: "26.12.0",
+      runningBuild: 20,
+      availableChannels: ["stable", "beta"],
+      channelUrls: {
+        stable: "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+        beta: "https://updates.dangovr.dev/dangofbt/beta/latest.json",
+      },
+    },
+    shell: { version: "26.12.0", build: 20, nshVersion: "0.11.1", packages: true },
+    checkAppUpdate: async (channel) => ({
+      status: "current",
+      channel,
+      version: "26.12.0",
+      build: 20,
+    }),
+    nshCheckForPackage: async (pkgOpts) => {
+      if (pkgOpts?.url?.includes("/beta/")) {
+        return { version: "26.13.0-beta.1", build: 25, notes: "Beta pkg", size: 400_000 };
+      }
+      return { version: "26.12.2", build: 22, notes: "Stable pkg", size: 300_000 };
+    },
+    nshDownloadPackage: async (onProgress) => {
+      if (onProgress) progressCallbacks.push(onProgress);
+      onProgress?.({ received: 100_000, total: 300_000 });
+      dlStarted.resolve();
+      return pkgDl.promise;
+    },
+  });
+
+  await h.controller.checkForUpdates();
+  expect(h.controller.offer()?.route).toBe("package");
+  expect(h.controller.offer()?.version).toBe("26.12.2");
+
+  const dlPromise = h.controller.downloadUpdate();
+  await dlStarted.promise;
+  expect(h.controller.phase()).toBe("downloading");
+
+  // cancelDownload() is a no-op for non-cancellable package downloads.
+  h.controller.cancelDownload();
+  expect(h.calls.windowsCancels).toBe(0);
+  progressCallbacks[0]?.({ received: 200_000, total: 300_000 });
+  expect(h.controller.progress()?.received).toBe(200_000);
+
+  // Requesting a channel switch mid-download defers the switch and lets downloadPackage finish cleanly.
+  await h.controller.selectChannel("beta");
+  expect(h.controller.pendingChannel()).toBe("beta");
+  expect(h.controller.phase()).toBe("downloading");
+
+  pkgDl.resolve();
+  expect(await dlPromise).toBe(true);
+  expect(h.controller.stagedPackage()).toEqual({ version: "26.12.2", build: 22, channel: "stable" });
+  expect(h.controller.channel()).toBe("beta");
+  expect(h.controller.offer()?.version).toBe("26.13.0-beta.1");
+  expect(h.controller.phase()).toBe("available");
+
+  // Switching back to stable immediately recognizes the committed staged package without re-downloading.
+  await h.controller.selectChannel("stable");
+  expect(h.controller.phase()).toBe("ready-to-install");
+  expect(h.controller.offer()?.version).toBe("26.12.2");
+  expect(h.controller.offer()?.alreadyStaged).toBe(true);
+  h.controller.dispose();
+});
+
+test("[H2] package checks and downloads serialize on packageOpQueue and recheck before downloading", async () => {
+  const events: string[] = [];
+  const firstCheckStarted = deferred<void>();
+  const firstCheck = deferred<PackageUpdate | null>();
+  let checkIdx = 0;
+
+  const h = createHarness({
+    initialChannel: "stable",
+    env: {
+      distribution: "standalone",
+      canInstallWindowsSetup: false,
+      canInstallStandalone: true,
+      runningVersion: "26.12.0",
+      runningBuild: 20,
+      availableChannels: ["stable", "beta"],
+      channelUrls: {
+        stable: "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+        beta: "https://updates.dangovr.dev/dangofbt/beta/latest.json",
+      },
+    },
+    shell: { version: "26.12.0", build: 20, nshVersion: "0.11.1", packages: true },
+    checkAppUpdate: async (channel) => ({
+      status: "current",
+      channel,
+      version: "26.12.0",
+      build: 20,
+    }),
+    nshCheckForPackage: async (pkgOpts) => {
+      const idx = ++checkIdx;
+      const tag = pkgOpts?.url?.includes("/beta/") ? "beta" : "stable";
+      events.push(`check:start:${idx}:${tag}`);
+      if (idx === 1) {
+        firstCheckStarted.resolve();
+        const res = await firstCheck.promise;
+        events.push(`check:end:${idx}:${tag}`);
+        return res;
+      }
+      events.push(`check:end:${idx}:${tag}`);
+      if (idx === 2) return { version: "26.12.1-beta.1", build: 21, notes: "Beta 21", size: 200_000 };
+      if (idx === 3) return { version: "26.12.1-beta.2", build: 22, notes: "Beta 22", size: 210_000 };
+      if (idx === 4) return { version: "26.12.1-beta.2", build: 22, notes: "Beta 22", size: 210_000 };
+      return null;
+    },
+    nshDownloadPackage: async () => {
+      events.push("download:start");
+      events.push("download:end");
+    },
+  });
+
+  // 1. In-flight superseded stable check holds packageOpQueue so beta check starts only after check #1 settles.
+  const staleStable = h.controller.checkForUpdates();
+  await firstCheckStarted.promise;
+  const switchToBeta = h.controller.selectChannel("beta");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(events).toEqual(["check:start:1:stable"]);
+
+  firstCheck.resolve({ version: "26.12.1", build: 21, notes: "Stale stable", size: 180_000 });
+  await Promise.all([staleStable, switchToBeta]);
+  expect(events).toEqual([
+    "check:start:1:stable",
+    "check:end:1:stable",
+    "check:start:2:beta",
+    "check:end:2:beta",
+  ]);
+  expect(h.controller.offer()?.version).toBe("26.12.1-beta.1");
+  expect(h.controller.offer()?.build).toBe(21);
+
+  // 2. Feed rolls forward before downloadUpdate() -> mismatch refreshes offer to build 22 without downloading!
+  expect(await h.controller.downloadUpdate()).toBe(false);
+  expect(h.calls.nshPackageDownloads).toBe(0);
+  expect(h.controller.offer()?.version).toBe("26.12.1-beta.2");
+  expect(h.controller.offer()?.build).toBe(22);
+  expect(h.controller.phase()).toBe("available");
+
+  // 3. Matching recheck proceeds immediately to downloadPackage inside the same serialized critical section!
+  expect(await h.controller.downloadUpdate()).toBe(true);
+  expect(h.calls.nshPackageDownloads).toBe(1);
+  expect(events.slice(-4)).toEqual([
+    "check:start:4:beta",
+    "check:end:4:beta",
+    "download:start",
+    "download:end",
+  ]);
+
+  // 4. Separate controller: feed withdraws package (null) before downloadUpdate() -> refreshes without downloading!
+  let withdrawn = false;
+  const h2 = createHarness({
+    env: {
+      distribution: "standalone",
+      canInstallWindowsSetup: false,
+      canInstallStandalone: true,
+      runningVersion: "26.12.0",
+      runningBuild: 20,
+    },
+    shell: { version: "26.12.0", build: 20, nshVersion: "0.11.1", packages: true },
+    checkAppUpdate: async (channel) => ({ status: "current", channel, version: "26.12.0", build: 20 }),
+    nshCheckForPackage: async () => (
+      withdrawn ? null : { version: "26.12.1", build: 21, notes: "Hotfix", size: 150_000 }
+    ),
+  });
+  await h2.controller.checkForUpdates();
+  expect(h2.controller.offer()?.route).toBe("package");
+  withdrawn = true;
+  expect(await h2.controller.downloadUpdate()).toBe(false);
+  expect(h2.calls.nshPackageDownloads).toBe(0);
+  expect(h2.controller.offer()).toBeNull();
+  expect(h2.controller.phase()).toBe("up-to-date");
+  h2.controller.dispose();
+  h.controller.dispose();
+});
+
+test("[H3] effective running channel follows runningPackage, preserves package isSwitch, and normalizes Shell results both ways", async () => {
+  expect(inferChannelFromVersion("26.12.0")).toBe("stable");
+  expect(inferChannelFromVersion("26.12.0-beta.5")).toBe("beta");
+  expect(inferChannelFromVersion("27.1.0-main.22")).toBe("nightly");
+  expect(inferChannelFromVersion("26.12.0-nightly.1")).toBe("nightly");
+
+  // 1. Stable Shell 20 switching to Beta when pkgUpdate.version !== shellOffer.version preserves isSwitch: true.
+  const stableToBeta = createHarness({
+    initialChannel: "beta",
+    env: {
+      distribution: "windows-installed",
+      canInstallWindowsSetup: true,
+      canInstallStandalone: false,
+      runningVersion: "26.12.0",
+      runningBuild: 20,
+      availableChannels: ["stable", "beta", "nightly"],
+      channelUrls: {
+        stable: "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+        beta: "https://updates.dangovr.dev/dangofbt/beta/latest.json",
+      },
+    },
+    shell: { version: "26.12.0", build: 20, nshVersion: "0.11.1", packages: true },
+    checkAppUpdate: async (channel) => ({
+      status: "switch",
+      channel,
+      version: "26.12.1-beta.1",
+      build: 21,
+      assetUrl: "https://updates.dangovr.dev/setup.exe",
+      setup: {
+        offerId: 10,
+        channel,
+        version: "26.12.1-beta.1",
+        notes: "Beta shell",
+        size: 10_000_000,
+        sha256: "a".repeat(64),
+        alreadyStaged: false,
+      },
+    }),
+    nshCheckForPackage: async () => ({
+      version: "26.12.1-beta.2",
+      build: 22,
+      notes: "Newer beta package",
+      size: 250_000,
+    }),
+  });
+  const betaPkg = await stableToBeta.controller.checkForUpdates();
+  expect(betaPkg?.route).toBe("package");
+  expect(betaPkg?.version).toBe("26.12.1-beta.2");
+  expect(betaPkg?.isSwitch).toBe(true);
+  stableToBeta.controller.dispose();
+
+  // 2. Stable Shell 20 running Beta Package 22 checking Beta feed carrying Shell 21:
+  // redundant Shell switch (build 21 <= runningPackage 22) is suppressed to up-to-date,
+  // and newer Beta Package 23 has isSwitch: false!
+  let betaPkgUpdate: PackageUpdate | null = null;
+  const betaOnStableShell = createHarness({
+    initialChannel: "beta",
+    env: {
+      distribution: "windows-installed",
+      canInstallWindowsSetup: true,
+      canInstallStandalone: false,
+      runningVersion: "26.12.0",
+      runningBuild: 20,
+      availableChannels: ["stable", "beta"],
+      channelUrls: {
+        stable: "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+        beta: "https://updates.dangovr.dev/dangofbt/beta/latest.json",
+      },
+    },
+    shell: { version: "26.12.0", build: 20, nshVersion: "0.11.1", packages: true },
+    runningPackage: { version: "26.12.1-beta.2", build: 22 },
+    checkAppUpdate: async (channel) => {
+      if (channel === "beta") {
+        return {
+          status: "switch",
+          channel,
+          version: "26.12.1-beta.1",
+          build: 21,
+          assetUrl: "https://updates.dangovr.dev/setup.exe",
+          setup: {
+            offerId: 11,
+            channel,
+            version: "26.12.1-beta.1",
+            notes: "Older beta shell",
+            size: 10_000_000,
+            sha256: "a".repeat(64),
+            alreadyStaged: false,
+          },
+        };
+      }
+      // Stable feed carries Shell 20 (same as underlying Stable Shell 20 -> Rust reports status: "current").
+      return {
+        status: "current",
+        channel,
+        version: "26.12.0",
+        build: 20,
+        assetUrl: "https://updates.dangovr.dev/setup-stable.exe",
+        releasePage: `${RELEASES_URL}/tag/v26.12.0`,
+      };
+    },
+    nshCheckForPackage: async () => betaPkgUpdate,
+  });
+
+  expect(await betaOnStableShell.controller.checkForUpdates()).toBeNull();
+  expect(betaOnStableShell.controller.phase()).toBe("up-to-date");
+  expect(betaOnStableShell.controller.offer()).toBeNull();
+
+  betaPkgUpdate = { version: "26.12.1-beta.3", build: 23, notes: "Beta 23", size: 220_000 };
+  const betaSameCh = await betaOnStableShell.controller.checkForUpdates();
+  expect(betaSameCh?.route).toBe("package");
+  expect(betaSameCh?.isSwitch).toBe(false);
+
+  // 3. Switching BACK to Stable feed (whose Shell is 20 -> Rust returns "current") MUST NOT report up-to-date!
+  betaPkgUpdate = null;
+  await betaOnStableShell.controller.selectChannel("stable");
+  expect(betaOnStableShell.controller.phase()).toBe("available");
+  expect(betaOnStableShell.controller.offer()?.version).toBe("26.12.0");
+  expect(betaOnStableShell.controller.offer()?.isSwitch).toBe(true);
+  expect(betaOnStableShell.controller.offer()?.route).toBe("manual");
+  expect(betaOnStableShell.controller.offer()?.canAutoInstall).toBe(false);
+  betaOnStableShell.controller.dispose();
+});
+
+test("[H4][M1] Tier 1 extension staging runs decoupled from activeOp so manual check, download, and restart are never blocked", async () => {
+  const slowExtCheck = deferred<ExtensionUpdate | null>();
+  let extCheckCalls = 0;
+
+  const h = createHarness({
+    initialAutoCheck: true,
+    env: {
+      distribution: "standalone",
+      canInstallWindowsSetup: false,
+      canInstallStandalone: true,
+      runningVersion: "26.12.0",
+      runningBuild: 20,
+      extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
+    },
+    shell: { version: "26.12.0", build: 20, nshVersion: "0.11.1", packages: true },
+    checkAppUpdate: async (channel) => ({
+      status: "current",
+      channel,
+      version: "26.12.0",
+      build: 20,
+    }),
+    nshCheckForPackage: async () => ({
+      version: "26.12.1",
+      build: 21,
+      notes: "Quick hotfix",
+      size: 200_000,
+    }),
+    nshInstalledExtensions: () => [
+      { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+    ],
+    nshCheckForExtension: async () => {
+      extCheckCalls += 1;
+      return slowExtCheck.promise;
+    },
+  });
+
+  // 1. Background check resolves immediately even while extension check is hung!
+  const bgOffer = await h.controller.checkForUpdates({ background: true });
+  expect(bgOffer?.route).toBe("package");
+  expect(h.controller.phase()).toBe("available");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(extCheckCalls).toBe(1);
+
+  // 2. Manual check during pending extension staging completes immediately (never stuck in "checking").
+  const manualOffer = await h.controller.checkForUpdates();
+  expect(manualOffer?.route).toBe("package");
+  expect(h.controller.phase()).toBe("available");
+
+  // 3. Download and Restart are immediately actionable while slowExtCheck is STILL unresolved!
+  expect(await h.controller.downloadUpdate()).toBe(true);
+  expect(h.controller.phase()).toBe("ready-to-install");
+  expect(await h.controller.requestInstallAndRestart()).toBe(true);
+  expect(h.calls.nshPackageRestarts).toBe(1);
+
+  slowExtCheck.resolve(null);
+  h.controller.dispose();
+});
+
+test("[M2] extension staging rechecks blockers before each individual download and fails closed on blocker read errors", async () => {
+  const firstDl = deferred<void>();
+  const firstDlStarted = deferred<void>();
+  let throwOnBlockerRead = false;
+
+  const h = createHarness({
+    env: {
+      distribution: "windows-installed",
+      runningVersion: "26.12.0",
+      runningBuild: 20,
+      extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
+    },
+    appUpdateActivityBlockers: () => {
+      if (throwOnBlockerRead) throw new Error("engine lock unavailable");
+      return currentBlockersOverride;
+    },
+    nshInstalledExtensions: () => [
+      { id: "dev.dangovr.ext1", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.ext2", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+    ],
+    nshCheckForExtension: async (id) => ({ id, version: "1.1.0", build: 2, notes: null, size: 10_000 }),
+    nshDownloadExtension: async (ext) => {
+      if (ext.id === "dev.dangovr.ext1") {
+        firstDlStarted.resolve();
+        await firstDl.promise;
+      }
+    },
+  });
+  let currentBlockersOverride = makeBlockers();
+
+  // 1. Throwing while reading activity blockers must NOT be treated as idle.
+  throwOnBlockerRead = true;
+  await h.controller.checkForUpdates();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(h.calls.nshExtensionDownloads).toEqual([]);
+
+  // 2. Idle for ext1, then BVH recording starts during ext1 download -> ext2 must NOT start downloading!
+  throwOnBlockerRead = false;
+  await h.controller.checkForUpdates();
+  await firstDlStarted.promise;
+  expect(h.calls.nshExtensionDownloads.map((e) => e.id)).toEqual(["dev.dangovr.ext1"]);
+
+  currentBlockersOverride = makeBlockers({ bvhRecording: true });
+  firstDl.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  expect(h.calls.nshExtensionDownloads.map((e) => e.id)).toEqual(["dev.dangovr.ext1"]);
+  expect(h.controller.stagedExtensionIds()).toEqual(["dev.dangovr.ext1"]);
+  h.controller.dispose();
+});
+
+test("[M3] extension staging serializes operations, drops stale completions on channel/dispose invalidation, and keeps builds monotonic", async () => {
+  const firstDl = deferred<void>();
+  const firstDlStarted = deferred<void>();
+  let extBuild = 3;
+  let extDownloadAttempts = 0;
+
+  const h = createHarness({
+    initialChannel: "stable",
+    env: {
+      distribution: "windows-installed",
+      runningVersion: "26.12.0",
+      runningBuild: 20,
+      availableChannels: ["stable", "beta"],
+      extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
+    },
+    nshInstalledExtensions: () => [
+      { id: "dev.dangovr.ext1", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.ext2", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+    ],
+    nshCheckForExtension: async (id) => ({ id, version: `1.0.${extBuild}`, build: extBuild, notes: null, size: 10_000 }),
+    nshDownloadExtension: async (ext) => {
+      extDownloadAttempts += 1;
+      if (extDownloadAttempts === 1 && ext.id === "dev.dangovr.ext1") {
+        firstDlStarted.resolve();
+        await firstDl.promise;
+      }
+    },
+  });
+
+  // 1. Start Check 1; while ext1 download is in flight, switch channel to beta ->
+  // stale run still records completed ext1 and stops before ext2, so beta's queued run only downloads ext2!
+  await h.controller.checkForUpdates();
+  await firstDlStarted.promise;
+  expect(h.controller.stagedExtensionIds()).toEqual([]);
+
+  const switchPromise = h.controller.selectChannel("beta");
+  await switchPromise;
+  // Stale download is still in flight; beta's extension run is queued behind it on extensionOpQueue.
+  expect(h.calls.nshExtensionDownloads).toHaveLength(1);
+
+  firstDl.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 15));
+
+  // ext1 was recorded once on completion and beta's queued run staged ext2 without re-downloading ext1.
+  expect(h.controller.stagedExtensionIds()).toEqual(["dev.dangovr.ext1", "dev.dangovr.ext2"]);
+  expect(h.calls.nshExtensionDownloads.map((u) => u.id)).toEqual(["dev.dangovr.ext1", "dev.dangovr.ext2"]);
+  const countAfterBuild3 = h.calls.nshExtensionDownloads.length;
+
+  // 2. Monotonic builds: older build 2 returned by feed must NEVER re-download or downgrade staged build 3!
+  extBuild = 2;
+  await h.controller.checkForUpdates();
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  expect(h.calls.nshExtensionDownloads).toHaveLength(countAfterBuild3);
+
+  // 3. Disposal during an in-flight download of build 4 prevents post-dispose signal mutation.
+  const disposeDl = deferred<void>();
+  const disposeStarted = deferred<void>();
+  const h2 = createHarness({
+    env: {
+      distribution: "windows-installed",
+      runningVersion: "26.12.0",
+      runningBuild: 20,
+      extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
+    },
+    nshInstalledExtensions: () => [
+      { id: "dev.dangovr.ext3", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+    ],
+    nshCheckForExtension: async (id) => ({ id, version: "1.0.4", build: 4, notes: null, size: 10_000 }),
+    nshDownloadExtension: async () => {
+      disposeStarted.resolve();
+      await disposeDl.promise;
+    },
+  });
+  await h2.controller.checkForUpdates();
+  await disposeStarted.promise;
+  h2.controller.dispose();
+  disposeDl.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(h2.controller.stagedExtensionIds()).toEqual([]);
+
+  h.controller.dispose();
+});
+
+test("[M4] staged package identity survives rediscovery and failed rechecks on both mobile and desktop", async () => {
+  for (const platformOs of ["android", "linux"] as const) {
+    const isMobile = platformOs === "android";
+    let failAll = false;
+    let failPkgOnly = false;
+
+    const h = createHarness({
+      platformOs,
+      desktopSelfUpdateSupported: !isMobile,
+      env: {
+        distribution: isMobile ? "mobile" : "standalone",
+        canInstallWindowsSetup: false,
+        canInstallStandalone: !isMobile,
+        runningVersion: "26.12.0",
+        runningBuild: 20,
+      },
+      shell: { version: "26.12.0", build: 20, nshVersion: "0.11.1", packages: true },
+      checkAppUpdate: async (channel) => {
+        if (failAll) throw new Error("network offline");
+        return { status: "current", channel, version: "26.12.0", build: 20 };
+      },
+      nshCheckForPackage: async () => {
+        if (failAll || failPkgOnly) throw new Error("package feed unreachable");
+        return { version: "26.12.2", build: 22, notes: "Hotfix 22", size: 320_000 };
+      },
+    });
+
+    await h.controller.checkForUpdates();
+    expect(await h.controller.downloadUpdate()).toBe(true);
+    expect(h.controller.phase()).toBe("ready-to-install");
+    expect(h.controller.stagedPackage()).toEqual({ version: "26.12.2", build: 22, channel: "stable" });
+    expect(h.controller.packageRestartDeferred()).toBe(isMobile);
+
+    // 1. Subsequent recheck rediscovering the same (version, build) retains ready-to-install & mobile deferred flag.
+    await h.controller.checkForUpdates();
+    expect(h.controller.phase()).toBe("ready-to-install");
+    expect(h.controller.offer()?.alreadyStaged).toBe(true);
+    expect(h.controller.packageRestartDeferred()).toBe(isMobile);
+
+    // 2. Subsequent recheck where both Shell and Package checks fail retains staged state instead of wiping it!
+    failAll = true;
+    await h.controller.checkForUpdates();
+    expect(h.controller.phase()).toBe("ready-to-install");
+    expect(h.controller.offer()?.version).toBe("26.12.2");
+    expect(h.controller.offer()?.alreadyStaged).toBe(true);
+    expect(h.controller.packageRestartDeferred()).toBe(isMobile);
+
+    // 3. Subsequent recheck where Shell says up-to-date and Package feed fails transiently also retains staged state!
+    failAll = false;
+    failPkgOnly = true;
+    await h.controller.checkForUpdates();
+    expect(h.controller.phase()).toBe("ready-to-install");
+    expect(h.controller.offer()?.alreadyStaged).toBe(true);
+    expect(h.controller.packageRestartDeferred()).toBe(isMobile);
+
+    h.controller.dispose();
+  }
+});
+
+test("[M5] discovery errors are isolated across Shell, Package, and Extension tiers", async () => {
+  let pkgResult: PackageUpdate | null = { version: "26.12.2", build: 22, notes: "Verified package", size: 280_000 };
+  let failPkg = false;
+
+  const h = createHarness({
+    env: {
+      distribution: "windows-installed",
+      canInstallWindowsSetup: true,
+      canInstallStandalone: false,
+      runningVersion: "26.12.0",
+      runningBuild: 20,
+      extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
+    },
+    shell: { version: "26.12.0", build: 20, nshVersion: "0.11.1", packages: true },
+    checkAppUpdate: async () => {
+      throw new Error("Shell feed 502 Bad Gateway");
+    },
+    nshCheckForPackage: async () => {
+      if (failPkg) throw new Error("Package feed timeout");
+      return pkgResult;
+    },
+    nshInstalledExtensions: () => [
+      { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+    ],
+    nshCheckForExtension: async (id) => ({ id, version: "1.1.0", build: 2, notes: null, size: 12_000 }),
+  });
+
+  // 1. Shell discovery fails while Package discovery succeeds -> presents Tier 2 package cleanly!
+  const offer = await h.controller.checkForUpdates();
+  expect(offer?.route).toBe("package");
+  expect(offer?.version).toBe("26.12.2");
+  expect(offer?.build).toBe(22);
+  expect(h.controller.phase()).toBe("available");
+  expect(h.controller.error()).toBeNull();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(h.controller.stagedExtensionIds()).toEqual(["dev.dangovr.slimenrf"]);
+
+  // 2. Shell discovery fails and Package discovery returns null -> reports Shell error cleanly!
+  pkgResult = null;
+  expect(await h.controller.checkForUpdates()).toBeNull();
+  expect(h.controller.phase()).toBe("failed");
+  expect(h.controller.error()).toContain("Shell feed 502 Bad Gateway");
+
+  // 3. Shell discovery fails and Package discovery also fails -> reports Shell error cleanly!
+  failPkg = true;
+  expect(await h.controller.checkForUpdates()).toBeNull();
+  expect(h.controller.phase()).toBe("failed");
+  expect(h.controller.error()).toContain("Shell feed 502 Bad Gateway");
+
+  h.controller.dispose();
+});
+
+test("switching to an up-to-date channel preserves stagedPackage metadata and allows opening the prompt", async () => {
+  const h = createHarness({
+    initialChannel: "beta",
+    env: {
+      distribution: "standalone",
+      canInstallWindowsSetup: false,
+      canInstallStandalone: true,
+      runningVersion: "26.12.0",
+      runningBuild: 20,
+      availableChannels: ["stable", "beta"],
+      channelUrls: {
+        stable: "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+        beta: "https://updates.dangovr.dev/dangofbt/beta/latest.json",
+      },
+    },
+    shell: { version: "26.12.0", build: 20, nshVersion: "0.11.1", packages: true },
+    checkAppUpdate: async (channel) => ({
+      status: "current",
+      channel,
+      version: "26.12.0",
+      build: 20,
+    }),
+    nshCheckForPackage: async (pkgOpts) => (
+      pkgOpts?.url?.includes("/beta/")
+        ? { version: "26.12.2-beta.25", build: 25, notes: "Beta 25", size: 300_000 }
+        : null
+    ),
+  });
+
+  await h.controller.checkForUpdates();
+  expect(await h.controller.downloadUpdate()).toBe(true);
+  expect(h.controller.phase()).toBe("ready-to-install");
+  expect(h.controller.stagedPackage()).toEqual({ version: "26.12.2-beta.25", build: 25, channel: "beta" });
+
+  await h.controller.selectChannel("stable");
+  expect(h.controller.channel()).toBe("stable");
+  expect(h.controller.phase()).toBe("up-to-date");
+  expect(h.controller.offer()).toBeNull();
+  expect(h.controller.stagedPackage()).toEqual({ version: "26.12.2-beta.25", build: 25, channel: "beta" });
+
+  h.controller.openPrompt();
+  expect(h.controller.promptOpen()).toBe(true);
+  h.controller.dispose();
+});
+
+test("superseded extension download still commits staging record and avoids re-downloading the same build", async () => {
+  const dlA = deferred<void>();
+  const dlAStarted = deferred<void>();
+  const downloadEvents: string[] = [];
+  let extADownloads = 0;
+
+  const h = createHarness({
+    env: {
+      distribution: "windows-installed",
+      runningVersion: "26.12.0",
+      runningBuild: 20,
+      extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
+    },
+    nshInstalledExtensions: () => [
+      { id: "dev.dangovr.extA", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      { id: "dev.dangovr.extB", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+    ],
+    nshCheckForExtension: async (id) => ({ id, version: "1.2.0", build: 5, notes: null, size: 12_000 }),
+    nshDownloadExtension: async (ext) => {
+      downloadEvents.push(`start:${ext.id}`);
+      if (ext.id === "dev.dangovr.extA") {
+        extADownloads += 1;
+        if (extADownloads === 1) {
+          dlAStarted.resolve();
+          await dlA.promise;
+        }
+      }
+      downloadEvents.push(`end:${ext.id}`);
+    },
+  });
+
+  // Start check #1 -> extA begins downloading.
+  await h.controller.checkForUpdates();
+  await dlAStarted.promise;
+  expect(h.controller.stagedExtensionIds()).toEqual([]);
+
+  // Supersede with a newer manual check while extA's download is still in flight.
+  await h.controller.checkForUpdates();
+  expect(downloadEvents).toEqual(["start:dev.dangovr.extA"]);
+
+  // Resolving extA must record it in stagedExtensionIds before stopping the stale run,
+  // and the superseding check must NOT re-download extA build 5.
+  dlA.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(h.controller.stagedExtensionIds()).toEqual(["dev.dangovr.extA", "dev.dangovr.extB"]);
+  expect(extADownloads).toBe(1);
+  expect(h.calls.nshExtensionDownloads.map((u) => u.id)).toEqual([
+    "dev.dangovr.extA",
+    "dev.dangovr.extB",
+  ]);
+
+  // Another check for the same builds downloads nothing.
+  await h.controller.checkForUpdates();
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  expect(h.calls.nshExtensionDownloads).toHaveLength(2);
+  h.controller.dispose();
+});
+
+test("package restart fails closed when activity-blocker discovery fails and succeeds on retry once recovered", async () => {
+  let blockerMode: "throw" | "null" | "idle" = "idle";
+  const h = createHarness({
+    platformOs: "linux",
+    env: {
+      distribution: "standalone",
+      canInstallWindowsSetup: false,
+      canInstallStandalone: true,
+      runningVersion: "26.12.0",
+      runningBuild: 20,
+    },
+    shell: { version: "26.12.0", build: 20, nshVersion: "0.11.1", packages: true },
+    appUpdateActivityBlockers: () => {
+      if (blockerMode === "throw") throw new Error("activity blocker probe failed");
+      if (blockerMode === "null") return null;
+      return makeBlockers();
+    },
+    checkAppUpdate: async (channel) => ({ status: "current", channel, version: "26.12.0", build: 20 }),
+    nshCheckForPackage: async () => ({ version: "26.12.2", build: 22, notes: "Hotfix", size: 200_000 }),
+  });
+
+  await h.controller.checkForUpdates();
+  expect(await h.controller.downloadUpdate()).toBe(true);
+  expect(h.controller.phase()).toBe("ready-to-install");
+  expect(h.controller.stagedPackage()).toEqual({ version: "26.12.2", build: 22, channel: "stable" });
+
+  // Throwing from appUpdateActivityBlockers() must block package restart, surface the error, and keep stagedPackage intact.
+  blockerMode = "throw";
+  expect(await h.controller.requestInstallAndRestart()).toBe(false);
+  expect(h.calls.nshPackageRestarts).toBe(0);
+  expect(h.calls.setPreferences).toEqual([]);
+  expect(h.controller.phase()).toBe("failed");
+  expect(h.controller.error()).toContain("activity blocker probe failed");
+  expect(h.controller.stagedPackage()).toEqual({ version: "26.12.2", build: 22, channel: "stable" });
+
+  // Non-object / null blocker snapshot also fails closed on retry.
+  blockerMode = "null";
+  await h.controller.retry();
+  expect(h.calls.nshPackageRestarts).toBe(0);
+  expect(h.controller.phase()).toBe("failed");
+  expect(h.controller.error()).toContain("Unable to check active tracking tasks");
+  expect(h.controller.stagedPackage()).toEqual({ version: "26.12.2", build: 22, channel: "stable" });
+
+  // Once blockers recover, retry restarts cleanly into the staged package!
+  blockerMode = "idle";
+  await h.controller.retry();
+  expect(h.calls.nshPackageRestarts).toBe(1);
+  expect(h.controller.phase()).toBe("installing");
+  expect(h.controller.error()).toBeNull();
+  expect(h.calls.setPreferences).toEqual([
+    { key: "pendingAppUpdate", value: { version: "26.12.2", channel: "stable" } },
+  ]);
+  h.controller.dispose();
+});
+
+test("promoting an in-flight background check to manual still stages extensions when app discovery fails", async () => {
+  let activeCheckDef = deferred<unknown>();
+  const h = createHarness({
+    initialAutoCheck: false,
+    env: {
+      distribution: "windows-installed",
+      runningVersion: "26.12.0",
+      runningBuild: 20,
+      extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
+    },
+    checkAppUpdate: () => activeCheckDef.promise,
+    nshInstalledExtensions: () => [
+      { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+    ],
+    nshCheckForExtension: async (id) => ({ id, version: "1.1.0", build: 2, notes: null, size: 24_000 }),
+  });
+
+  // Unpromoted background check with autoCheckUpdates: false skips staging when app discovery fails.
+  const quietBg = h.controller.checkForUpdates({ background: true });
+  activeCheckDef.reject(new Error("shell feed offline"));
+  await quietBg;
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  expect(h.calls.nshExtensionChecks).toHaveLength(1);
+  expect(h.calls.nshExtensionDownloads).toEqual([]);
+  expect(h.controller.stagedExtensionIds()).toEqual([]);
+
+  // Promoted background -> manual check MUST stage extensions even when app discovery fails!
+  activeCheckDef = deferred<unknown>();
+  const bgCheck = h.controller.checkForUpdates({ background: true });
+  const manualCheck = h.controller.checkForUpdates();
+  expect(h.controller.phase()).toBe("checking");
+
+  activeCheckDef.reject(new Error("shell feed 503"));
+  await Promise.all([bgCheck, manualCheck]);
+  expect(h.controller.phase()).toBe("failed");
+
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  expect(h.calls.nshExtensionDownloads.map((u) => u.id)).toEqual(["dev.dangovr.slimenrf"]);
+  expect(h.controller.stagedExtensionIds()).toEqual(["dev.dangovr.slimenrf"]);
   h.controller.dispose();
 });

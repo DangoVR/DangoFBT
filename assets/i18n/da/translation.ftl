@@ -3355,6 +3355,17 @@ settings-about-updates-previous_error-title = Forrige opdatering blev ikke genne
 settings-about-updates-previous_error-dismiss = Afvis
 settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
 settings-about-updates-progress_unknown = { $received } downloadet
+settings-about-updates-package_status = Skal { $shellVersion } (build { $shellBuild }) · Pakke { $packageVersion } (build { $packageBuild })
+settings-about-updates-fast_ota_badge = Hurtig opdatering
+settings-about-updates-fast_ota_notice = Let pakkeopdatering. Træder i kraft ved en hurtig genstart uden installationsprogram.
+settings-about-updates-package_next_launch = Klar — anvendes ved næste start.
+settings-about-updates-package_ready_notice = Denne opdatering er downloadet og anvendes automatisk ved næste start.
+settings-about-updates-staged_package_notice = Pakken { $version } fra { $channel } er allerede downloadet og aktiveres ved næste start.
+settings-about-updates-extensions_staged =
+    { $count ->
+    [one] 1 udvidelsesopdatering er klargjort og anvendes ved næste start.
+    *[other] { $count } udvidelsesopdateringer er klargjort og anvendes ved næste start.
+    }
 app_update-title = Softwareopdatering
 app_update-ready-title = Opdatering klar
 app_update-target_version = Målversion { $version }
@@ -3366,6 +3377,7 @@ app_update-download_background = Download i baggrunden
 app_update-ready-question = Genstart nu for at installere den nye version?
 app_update-ready-later_hint = Hvis du venter, forbliver den downloadede opdatering klar til installation når som helst.
 app_update-ready-not_now = Ikke nu
+app_update-restart_later = Genstart senere
 app_update-ready-restart_now = Genstart og installer
 app_update-steamvr_deferred_notice = SteamVR kører. { -app-name } opdateres og genstarter nu; hvis OpenVR-driveren er ændret, færdiggøres opdateringen, når SteamVR lukkes.
 topbar-update-available = Opdater { $version }

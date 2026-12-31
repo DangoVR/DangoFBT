@@ -3407,6 +3407,18 @@ settings-about-updates-previous_error-title = Ankstesnis atnaujinimas nebuvo už
 settings-about-updates-previous_error-dismiss = Atmesti
 settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
 settings-about-updates-progress_unknown = Atsisiųsta { $received }
+settings-about-updates-package_status = Apvalkalas { $shellVersion } (kompiliacija { $shellBuild }) · Paketas { $packageVersion } (kompiliacija { $packageBuild })
+settings-about-updates-fast_ota_badge = Greitas atnaujinimas
+settings-about-updates-fast_ota_notice = Lengvas paketo atnaujinimas. Pritaikomas greitai paleidus iš naujo be diegimo programos.
+settings-about-updates-package_next_launch = Paruošta — bus pritaikyta kitą kartą paleidus.
+settings-about-updates-package_ready_notice = Šis naujinimas jau atsisiųstas ir bus automatiškai pritaikytas kitą kartą paleidus.
+settings-about-updates-staged_package_notice = Paketas { $version } iš { $channel } kanalo jau atsisiųstas ir įsigalios kitą kartą paleidus.
+settings-about-updates-extensions_staged =
+    { $count ->
+    [one] Paruoštas { $count } plėtinio atnaujinimas, kuris bus pritaikytas kitą kartą paleidus.
+    [few] Paruošti { $count } plėtinių atnaujinimai, kurie bus pritaikyti kitą kartą paleidus.
+    *[other] Paruošta { $count } plėtinių atnaujinimų, kurie bus pritaikyti kitą kartą paleidus.
+    }
 app_update-title = Programinės įrangos naujinys
 app_update-ready-title = Naujinys paruoštas
 app_update-target_version = Tikslinė versija { $version }
@@ -3418,6 +3430,7 @@ app_update-download_background = Atsisiųsti fone
 app_update-ready-question = Paleisti iš naujo dabar, kad būtų įdiegta nauja versija?
 app_update-ready-later_hint = Jei palauksite, atsisiųstas naujinys liks paruoštas įdiegti bet kada.
 app_update-ready-not_now = Ne dabar
+app_update-restart_later = Paleisti iš naujo vėliau
 app_update-ready-restart_now = Paleisti iš naujo ir įdiegti
 app_update-steamvr_deferred_notice = Veikia „SteamVR“. { -app-name } bus atnaujinta ir paleista iš naujo dabar; jei „OpenVR“ tvarkyklė pasikeitė, jos atnaujinimas bus užbaigtas uždarius „SteamVR“.
 topbar-update-available = Atnaujinti { $version }

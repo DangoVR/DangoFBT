@@ -7,12 +7,13 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use crate::{
-    ApplyDeltaOptions, BuildDeltaOptions, BuildManifestOptions, Channel, CheckInputsOptions,
-    CheckPromotionOptions, ComputeAbiFingerprintOptions, DEFAULT_MAX_DELTA_PERCENT, DeltaKind,
-    DeltaOutcome, Error, InspectArchiveOptions, Platform, SignAnnouncementsOptions,
-    VerifyAnnouncementsOptions, VerifyFeedOptions, apply_delta, build_delta, build_manifest,
+    ApplyDeltaOptions, BuildDeltaOptions, BuildExtensionManifestOptions, BuildManifestOptions,
+    Channel, CheckInputsOptions, CheckPromotionOptions, ComputeAbiFingerprintOptions,
+    DEFAULT_MAX_DELTA_PERCENT, DeltaKind, DeltaOutcome, Error, InspectArchiveOptions, Platform,
+    SignAnnouncementsOptions, VerifyAnnouncementsOptions, VerifyExtensionFeedOptions,
+    VerifyFeedOptions, apply_delta, build_delta, build_extension_manifest, build_manifest,
     check_inputs, check_promotion, compute_abi_fingerprint, inspect_archive, sign_announcements,
-    verify_announcements, verify_feed,
+    verify_announcements, verify_extension_feed, verify_feed,
 };
 
 const USAGE: &str = "\
@@ -27,6 +28,8 @@ USAGE:
   dangofbt-release inspect-archive [OPTIONS]
   dangofbt-release build-manifest [OPTIONS]
   dangofbt-release verify-feed [OPTIONS]
+  dangofbt-release build-extension-manifest [OPTIONS]
+  dangofbt-release verify-extension-feed [OPTIONS]
   dangofbt-release check-promotion [OPTIONS]
   dangofbt-release sign-announcements [OPTIONS]
   dangofbt-release verify-announcements [OPTIONS]
@@ -124,6 +127,8 @@ OPTIONS:
   --shell-manifest <latest.json>    Earlier signed Shell latest.json (with sibling .sig) whose
                                     version, build, and platforms are carried for Fast OTA
   --max-delta-percent <1..=100>     Maximum delta size percentage of full target (default: 65)
+  --native-abi-sha256 <64-hex>      Optional lowercase 64-hex native ABI SHA-256 bound into signed
+                                    latest.json (verified against carried Shell on Fast OTA)
   --secret-key-env <ENV>            Environment variable holding Ed25519 secret seed
   --secret-key-file <path>          File holding Ed25519 secret seed
   --expected-public-key <b64>       Expected Ed25519 signing public key (base64)
@@ -150,6 +155,41 @@ OPTIONS:
   --require-platform <p>        Require platform key in feed (repeatable)
   --expected-version <v>        Optional expected version string
   --package-root <b64>          Trusted .nshpkg root public key (repeatable)";
+
+const BUILD_EXTENSION_MANIFEST_USAGE: &str = "\
+USAGE:
+  dangofbt-release build-extension-manifest --package <file.nshpkg> --expected-host <host-id> \\
+    --extension-root <b64> --base-url <https://...> --expected-public-key <b64> \\
+    (--secret-key-env <ENV> | --secret-key-file <path>) --out <dir> [OPTIONS]
+
+OPTIONS:
+  --package <file.nshpkg>           Signed extension .nshpkg file
+  --expected-id <id>                Optional expected extension identifier
+  --expected-host <host-id>         Expected host application identifier
+  --expected-api <MAJOR.MINOR>      Optional host extension API version (e.g. 2.0)
+  --extension-root <b64>            Trusted extension .nshpkg root public key (repeatable)
+  --base-url <https://...>          Base feed URL for this extension (e.g. <origin>/extensions/<id>)
+  --notes <en-file>                 Optional extension release notes file (defaults to inline
+                                    \"Official DangoFBT extension <id> v<version>\")
+  --localized-notes <locale>=<file> Optional extension-specific localized notes (repeatable)
+  --secret-key-env <ENV>            Environment variable holding Ed25519 manifest secret seed
+  --secret-key-file <path>          File holding Ed25519 manifest secret seed
+  --expected-public-key <b64>       Expected Ed25519 manifest public key (base64)
+  --out <dir>                       Output directory for latest.json, .sig, v<ver>/*.nshpkg, SHA256SUMS.txt";
+
+const VERIFY_EXTENSION_FEED_USAGE: &str = "\
+USAGE:
+  dangofbt-release verify-extension-feed --feed-dir <dir> --expected-id <id> \\
+    --expected-host <host-id> --expected-public-key <b64> --extension-root <b64> [OPTIONS]
+
+OPTIONS:
+  --feed-dir <dir>                  Directory holding latest.json, .sig, v<ver>/*.nshpkg, SHA256SUMS.txt
+  --expected-id <id>                Expected extension identifier
+  --expected-host <host-id>         Expected host application identifier
+  --expected-api <MAJOR.MINOR>      Optional host extension API version (e.g. 2.0)
+  --expected-public-key <b64>       Expected Ed25519 manifest public key (base64)
+  --extension-root <b64>            Trusted extension .nshpkg root public key (repeatable)
+  --expected-version <v>            Optional expected extension version";
 
 const CHECK_PROMOTION_USAGE: &str = "\
 USAGE:
@@ -216,6 +256,8 @@ pub fn run(args: &[String]) -> Result<String, Error> {
         "inspect-archive" => run_inspect_archive(rest),
         "build-manifest" => run_build_manifest(rest),
         "verify-feed" => run_verify_feed(rest),
+        "build-extension-manifest" => run_build_extension_manifest(rest),
+        "verify-extension-feed" => run_verify_extension_feed(rest),
         "check-promotion" => run_check_promotion(rest),
         "sign-announcements" => run_sign_announcements(rest),
         "verify-announcements" => run_verify_announcements(rest),
@@ -403,6 +445,7 @@ fn run_build_manifest(args: &[String]) -> Result<String, Error> {
     let mut previous_packages = Vec::new();
     let mut shell_manifest = None;
     let mut max_delta_percent = None;
+    let mut native_abi_sha256 = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -453,6 +496,9 @@ fn run_build_manifest(args: &[String]) -> Result<String, Error> {
             "--max-delta-percent" => {
                 let raw = next_val(args, &mut i, "--max-delta-percent")?;
                 max_delta_percent = Some(parse_u8(&raw, "--max-delta-percent")?);
+            }
+            "--native-abi-sha256" => {
+                native_abi_sha256 = Some(next_val(args, &mut i, "--native-abi-sha256")?);
             }
             "--secret-key-env" => {
                 secret_key_env = Some(next_val(args, &mut i, "--secret-key-env")?);
@@ -530,6 +576,7 @@ fn run_build_manifest(args: &[String]) -> Result<String, Error> {
         previous_packages,
         shell_manifest,
         max_delta_percent,
+        native_abi_sha256,
     })?;
 
     Ok(format!(
@@ -608,6 +655,165 @@ fn run_verify_feed(args: &[String]) -> Result<String, Error> {
         report.platforms.join(","),
         report.localized_locales.join(","),
         report.verified_local_assets,
+    ))
+}
+
+fn run_build_extension_manifest(args: &[String]) -> Result<String, Error> {
+    if has_help(args) {
+        return Ok(BUILD_EXTENSION_MANIFEST_USAGE.to_owned());
+    }
+    let mut package = None;
+    let mut expected_id = None;
+    let mut expected_host = None;
+    let mut expected_api = None;
+    let mut extension_roots = Vec::new();
+    let mut base_url = None;
+    let mut notes_path = None;
+    let mut localized_notes = Vec::new();
+    let mut secret_key_env = None;
+    let mut secret_key_file = None;
+    let mut expected_public_key = None;
+    let mut out_dir = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--package" => package = Some(PathBuf::from(next_val(args, &mut i, "--package")?)),
+            "--expected-id" => expected_id = Some(next_val(args, &mut i, "--expected-id")?),
+            "--expected-host" => expected_host = Some(next_val(args, &mut i, "--expected-host")?),
+            "--expected-api" => expected_api = Some(next_val(args, &mut i, "--expected-api")?),
+            "--extension-root" => {
+                extension_roots.push(next_val(args, &mut i, "--extension-root")?);
+            }
+            "--base-url" => base_url = Some(next_val(args, &mut i, "--base-url")?),
+            "--notes" => notes_path = Some(PathBuf::from(next_val(args, &mut i, "--notes")?)),
+            "--localized-notes" => {
+                let raw = next_val(args, &mut i, "--localized-notes")?;
+                let (locale, path) = split_kv(&raw, "--localized-notes")?;
+                localized_notes.push((locale, PathBuf::from(path)));
+            }
+            "--secret-key-env" => {
+                secret_key_env = Some(next_val(args, &mut i, "--secret-key-env")?);
+            }
+            "--secret-key-file" => {
+                secret_key_file = Some(PathBuf::from(next_val(args, &mut i, "--secret-key-file")?));
+            }
+            "--expected-public-key" => {
+                expected_public_key = Some(next_val(args, &mut i, "--expected-public-key")?);
+            }
+            "--out" => out_dir = Some(PathBuf::from(next_val(args, &mut i, "--out")?)),
+            flag => {
+                return Err(Error::InvalidArgument(format!(
+                    "unknown option {flag:?} for build-extension-manifest"
+                )));
+            }
+        }
+        i += 1;
+    }
+
+    let secret_key = match (secret_key_env, secret_key_file) {
+        (Some(var), None) => env::var(&var).map_err(|_| {
+            Error::InvalidArgument(format!(
+                "environment variable {var:?} for --secret-key-env is not set"
+            ))
+        })?,
+        (None, Some(path)) => fs::read_to_string(&path).map_err(|e| Error::io(&path, e))?,
+        (Some(_), Some(_)) => {
+            return Err(Error::InvalidArgument(
+                "specify only one of --secret-key-env or --secret-key-file".into(),
+            ));
+        }
+        (None, None) => {
+            return Err(Error::InvalidArgument(
+                "missing signing key: pass --secret-key-env or --secret-key-file".into(),
+            ));
+        }
+    };
+
+    let report = build_extension_manifest(&BuildExtensionManifestOptions {
+        package: required_opt(package, "--package")?,
+        expected_id,
+        expected_host: required_opt(expected_host, "--expected-host")?,
+        expected_api,
+        extension_roots,
+        base_url: required_opt(base_url, "--base-url")?,
+        notes_path,
+        localized_notes,
+        secret_key,
+        expected_public_key: required_opt(expected_public_key, "--expected-public-key")?,
+        out_dir: required_opt(out_dir, "--out")?,
+    })?;
+
+    Ok(format!(
+        "build-extension-manifest ok: id={} version={} build={} host={} api={} manifest={} sig={} package={} sha256={}",
+        report.id,
+        report.version,
+        report.build,
+        report.host,
+        report.api,
+        report.manifest_path.display(),
+        report.signature_path.display(),
+        report.package_path.display(),
+        report.manifest_sha256,
+    ))
+}
+
+fn run_verify_extension_feed(args: &[String]) -> Result<String, Error> {
+    if has_help(args) {
+        return Ok(VERIFY_EXTENSION_FEED_USAGE.to_owned());
+    }
+    let mut feed_dir = None;
+    let mut expected_id = None;
+    let mut expected_host = None;
+    let mut expected_api = None;
+    let mut expected_public_key = None;
+    let mut extension_roots = Vec::new();
+    let mut expected_version = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--feed-dir" => feed_dir = Some(PathBuf::from(next_val(args, &mut i, "--feed-dir")?)),
+            "--expected-id" => expected_id = Some(next_val(args, &mut i, "--expected-id")?),
+            "--expected-host" => expected_host = Some(next_val(args, &mut i, "--expected-host")?),
+            "--expected-api" => expected_api = Some(next_val(args, &mut i, "--expected-api")?),
+            "--expected-public-key" => {
+                expected_public_key = Some(next_val(args, &mut i, "--expected-public-key")?);
+            }
+            "--extension-root" => {
+                extension_roots.push(next_val(args, &mut i, "--extension-root")?);
+            }
+            "--expected-version" => {
+                expected_version = Some(next_val(args, &mut i, "--expected-version")?);
+            }
+            flag => {
+                return Err(Error::InvalidArgument(format!(
+                    "unknown option {flag:?} for verify-extension-feed"
+                )));
+            }
+        }
+        i += 1;
+    }
+
+    let report = verify_extension_feed(&VerifyExtensionFeedOptions {
+        feed_dir: required_opt(feed_dir, "--feed-dir")?,
+        expected_id: required_opt(expected_id, "--expected-id")?,
+        expected_host: required_opt(expected_host, "--expected-host")?,
+        expected_api,
+        expected_public_key: required_opt(expected_public_key, "--expected-public-key")?,
+        extension_roots,
+        expected_version,
+    })?;
+
+    Ok(format!(
+        "verify-extension-feed ok: id={} version={} build={} host={} api={} locales={} files={}",
+        report.id,
+        report.version,
+        report.build,
+        report.host,
+        report.api,
+        report.localized_locales.join(","),
+        report.verified_files,
     ))
 }
 

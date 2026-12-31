@@ -3362,6 +3362,17 @@ settings-about-updates-previous_error-title = La actualización anterior no se c
 settings-about-updates-previous_error-dismiss = Descartar
 settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
 settings-about-updates-progress_unknown = { $received } descargados
+settings-about-updates-package_status = Base { $shellVersion } (compilación { $shellBuild }) · Paquete { $packageVersion } (compilación { $packageBuild })
+settings-about-updates-fast_ota_badge = Actualización rápida
+settings-about-updates-fast_ota_notice = Actualización ligera por paquete. Se aplica con un reinicio rápido sin ejecutar un instalador.
+settings-about-updates-package_next_launch = Lista — se aplicará al iniciar de nuevo.
+settings-about-updates-package_ready_notice = Esta actualización ya está descargada y se aplicará automáticamente al iniciar de nuevo.
+settings-about-updates-staged_package_notice = El paquete { $version } del canal { $channel } ya está descargado y se activará al iniciar de nuevo.
+settings-about-updates-extensions_staged =
+    { $count ->
+    [one] 1 actualización de extensión está preparada y se aplicará al iniciar de nuevo.
+    *[other] { $count } actualizaciones de extensiones están preparadas y se aplicarán al iniciar de nuevo.
+    }
 app_update-title = Actualización de software
 app_update-ready-title = Actualización lista
 app_update-target_version = Versión objetivo { $version }
@@ -3373,6 +3384,7 @@ app_update-download_background = Descargar en segundo plano
 app_update-ready-question = ¿Reiniciar ahora para instalar la nueva versión?
 app_update-ready-later_hint = Si esperas, la actualización descargada quedará lista para instalarse en cualquier momento.
 app_update-ready-not_now = Ahora no
+app_update-restart_later = Reiniciar más tarde
 app_update-ready-restart_now = Reiniciar e instalar
 app_update-steamvr_deferred_notice = SteamVR está en ejecución. { -app-name } se actualizará y reiniciará ahora; si el controlador OpenVR cambió, terminará de actualizarse cuando cierres SteamVR.
 topbar-update-available = Actualizar { $version }

@@ -5,7 +5,16 @@ import {
   type AppUpdateController,
 } from "../desktop/updates";
 import { displayVersion } from "../brand";
-import { channelLabel, ManualUpdateActions, manualUpdateGuidance, offerVersion, releaseStatus, SwitchNotice } from "./AppUpdateActions";
+import {
+  channelLabel,
+  hiddenStagedPackage,
+  ManualUpdateActions,
+  manualUpdateGuidance,
+  offerVersion,
+  releaseStatus,
+  StagedPackageNotice,
+  SwitchNotice,
+} from "./AppUpdateActions";
 import type { Translate } from "../store";
 import { Badge, Button, Dialog, Icon, IconButton, MarkdownText, Progress } from "../ui";
 
@@ -24,6 +33,8 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
   const progress = () => props.updates.progress();
   const blockers = () => props.updates.blockers();
 
+  const hiddenStaged = computed(() => hiddenStagedPackage(props.updates));
+
   const hasVisibleContent = computed(() => {
     const currentPhase = phase();
     return currentPhase === "checking"
@@ -32,13 +43,18 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
       || currentPhase === "downloading"
       || currentPhase === "installing"
       || currentPhase === "failed"
-      || offer() !== null;
+      || offer() !== null
+      || hiddenStaged() !== null;
   });
 
   const isOpen = computed(() => !props.suppressed && props.updates.promptOpen() && hasVisibleContent());
   const isReadyOrInstalling = computed(() => phase() === "ready-to-install" || phase() === "installing");
+  const isPackageDeferred = computed(() => phase() === "ready-to-install" && props.updates.packageRestartDeferred());
 
-  const running = computed(() => displayVersion(env().runningVersion || props.buildInfo?.version || "", props.buildInfo?.gitSha));
+  const running = computed(() => displayVersion(
+    env().runningVersion || props.buildInfo?.version || "",
+    props.updates.runningPackage() ? undefined : props.buildInfo?.gitSha,
+  ));
   const target = computed(() => offerVersion(offer()));
   const headerTitle = computed(() => offer()?.isSwitch
     ? props.t("settings-about-updates-switch", { version: target() })
@@ -81,7 +97,7 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
   );
 
   const showTrackersNotice = computed(() =>
-    displayedTrackersCount() > 0 && blockers().length === 0,
+    displayedTrackersCount() > 0 && blockers().length === 0 && !isPackageDeferred(),
   );
 
   const showSteamVrDeferredNotice = computed(() =>
@@ -153,6 +169,14 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
                 />
               )}
             </If>
+            <If when={offer()?.route === "package"}>
+              <Badge
+                testID="app-update-fast-ota-badge"
+                label={props.t("settings-about-updates-fast_ota_badge")}
+                class="bg-success/15"
+                textClass="text-success font-semibold"
+              />
+            </If>
           </View>
         </View>
         <If when={phase() !== "installing"}>
@@ -173,6 +197,10 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
         style={{ maxHeight: Math.max(120, windowSize().height - 136) }}
         contentClass="gap-3.5 px-5 py-4"
       >
+        <If when={hiddenStaged()}>
+          {(staged) => <StagedPackageNotice t={props.t} staged={staged()} />}
+        </If>
+
         <If when={phase() === "checking"}>
           <View testID="app-update-checking" class="flex-row items-center gap-2.5 py-2">
             <Icon name="loader" size={16} tone="primary" class="motion-safe:animate-spin" />
@@ -214,6 +242,17 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
                 </If>
               </View>
 
+              <If when={currentOffer().route === "package"}>
+                <View
+                  testID="app-update-fast-ota-notice"
+                  class="flex-row items-start gap-2 rounded-md border border-border/70 bg-muted/30 p-3"
+                >
+                  <Icon name="zap" size={15} tone="primary" class="mt-0.5 shrink-0" />
+                  <Text class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-muted-foreground">
+                    {props.t("settings-about-updates-fast_ota_notice")}
+                  </Text>
+                </View>
+              </If>
               <If when={currentOffer().isSwitch}>
                 <SwitchNotice t={props.t} offer={currentOffer()} />
               </If>
@@ -335,13 +374,15 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
                 label={props.t("app_update-download_background")}
                 onPress={() => props.updates.dismissPrompt()}
               />
-              <Button
-                testID="app-update-cancel"
-                variant="secondary"
-                size="sm"
-                label={props.t("settings-about-updates-cancel")}
-                onPress={() => props.updates.cancelDownload()}
-              />
+              <If when={offer()?.route !== "package"}>
+                <Button
+                  testID="app-update-cancel"
+                  variant="secondary"
+                  size="sm"
+                  label={props.t("settings-about-updates-cancel")}
+                  onPress={() => props.updates.cancelDownload()}
+                />
+              </If>
             </View>
           </View>
         </If>
@@ -352,9 +393,11 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
               <Text class="text-(length:--type-sm) font-semibold text-foreground">
                 {phase() === "installing"
                   ? props.t("settings-about-updates-status-installing", { version: target() })
-                  : offer()?.isSwitch
-                    ? props.t("settings-about-updates-confirm_trackers-title", { version: target() })
-                    : props.t("app_update-ready-question")}
+                  : isPackageDeferred()
+                    ? props.t("settings-about-updates-package_next_launch")
+                    : offer()?.isSwitch
+                      ? props.t("settings-about-updates-confirm_trackers-title", { version: target() })
+                      : props.t("app_update-ready-question")}
               </Text>
               <If when={offer()}>
                 <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">
@@ -365,13 +408,22 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
               </If>
             </View>
 
-            <If when={phase() === "ready-to-install"}>
-              <If when={offer()?.isSwitch ? offer() : null} else={(
-                <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
-                  {props.t("app_update-ready-later_hint")}
-                </Text>
+            <If when={phase() === "ready-to-install" && !isPackageDeferred()}>
+              <If when={offer()?.route === "package"} else={(
+                <If when={offer()?.isSwitch ? offer() : null} else={(
+                  <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
+                    {props.t("app_update-ready-later_hint")}
+                  </Text>
+                )}>
+                  {(currentOffer) => <SwitchNotice t={props.t} offer={currentOffer()} />}
+                </If>
               )}>
-                {(currentOffer) => <SwitchNotice t={props.t} offer={currentOffer()} />}
+                <Text
+                  testID="app-update-package-ready-notice"
+                  class="text-(length:--type-xs) leading-relaxed text-muted-foreground"
+                >
+                  {props.t("settings-about-updates-package_ready_notice")}
+                </Text>
               </If>
             </If>
 
@@ -425,30 +477,52 @@ export function AppUpdateDialog(props: AppUpdateDialogProps) {
             </If>
 
             <View class="flex-row flex-wrap items-center justify-end gap-2 pt-1">
-              <Button
-                testID="app-update-not-now"
-                variant="ghost"
-                size="sm"
-                disabled={phase() === "installing"}
-                class="max-w-full pointer-coarse:min-h-12"
-                label={props.t(offer()?.isSwitch ? "settings-about-updates-keep" : "app_update-ready-not_now")}
-                onPress={() => props.updates.dismissPrompt()}
-              />
-              <Button
-                testID="app-update-restart-now"
-                variant="primary"
-                size="sm"
-                icon="reset"
-                busy={phase() === "installing"}
-                disabled={phase() === "installing"}
-                class="max-w-full pointer-coarse:min-h-12"
-                label={props.t(offer()?.isSwitch ? "settings-about-updates-switch_install" : "app_update-ready-restart_now")}
-                onPress={() => {
-                  void props.updates.requestInstallAndRestart({
-                    confirmedConnectedTrackers: showTrackersNotice(),
-                  });
-                }}
-              />
+              <If
+                when={isPackageDeferred()}
+                else={(
+                  <>
+                    <Button
+                      testID="app-update-not-now"
+                      variant="ghost"
+                      size="sm"
+                      disabled={phase() === "installing"}
+                      class="max-w-full pointer-coarse:min-h-12"
+                      label={props.t(
+                        offer()?.route === "package"
+                          ? "app_update-restart_later"
+                          : offer()?.isSwitch
+                            ? "settings-about-updates-keep"
+                            : "app_update-ready-not_now",
+                      )}
+                      onPress={() => props.updates.dismissPrompt()}
+                    />
+                    <Button
+                      testID="app-update-restart-now"
+                      variant="primary"
+                      size="sm"
+                      icon="reset"
+                      busy={phase() === "installing"}
+                      disabled={phase() === "installing"}
+                      class="max-w-full pointer-coarse:min-h-12"
+                      label={props.t(offer()?.isSwitch ? "settings-about-updates-switch_install" : "app_update-ready-restart_now")}
+                      onPress={() => {
+                        void props.updates.requestInstallAndRestart({
+                          confirmedConnectedTrackers: showTrackersNotice(),
+                        });
+                      }}
+                    />
+                  </>
+                )}
+              >
+                <Button
+                  testID="app-update-deferred-close"
+                  variant="primary"
+                  size="sm"
+                  class="max-w-full pointer-coarse:min-h-12"
+                  label={props.t("version_update-close")}
+                  onPress={() => props.updates.dismissPrompt()}
+                />
+              </If>
             </View>
           </View>
         </If>

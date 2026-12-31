@@ -6,6 +6,7 @@ pub mod announcements;
 pub mod archive;
 pub mod cli;
 pub mod delta;
+pub mod extension_manifest;
 pub mod inputs;
 pub mod manifest;
 
@@ -33,6 +34,10 @@ pub use delta::{
     ApplyDeltaOptions, ApplyDeltaReport, BuildDeltaOptions, DEFAULT_MAX_DELTA_PERCENT, DeltaKind,
     DeltaOutcome, MAX_EXTRACT_BYTES, MAX_EXTRACT_ENTRIES, apply_delta, build_archive_delta,
     build_delta, build_package_delta, exceeds_size_fuse, validate_max_delta_percent,
+};
+pub use extension_manifest::{
+    BuildExtensionManifestOptions, BuildExtensionManifestReport, VerifyExtensionFeedOptions,
+    VerifyExtensionFeedReport, build_extension_manifest, verify_extension_feed,
 };
 pub use inputs::{CheckInputsOptions, CheckInputsReport, check_inputs, extract_changelog_section};
 pub use manifest::{
@@ -590,6 +595,14 @@ pub(crate) fn url_origin(url: &str, label: &str) -> Result<String, Error> {
 /// Returns `true` when `hex` is a 64-character ASCII hexadecimal SHA-256 string.
 pub(crate) fn is_valid_sha256_hex(hex: &str) -> bool {
     hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Returns `true` when `hex` is a lowercase 64-character ASCII hexadecimal SHA-256 string.
+pub(crate) fn is_valid_lowercase_sha256_hex(hex: &str) -> bool {
+    hex.len() == 64
+        && hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
 /// Decodes a base64-encoded 32-byte Ed25519 key material buffer.

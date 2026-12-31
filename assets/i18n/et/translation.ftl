@@ -3370,6 +3370,17 @@ settings-about-updates-previous_error-title = Eelmine värskendus ei jõudnud l�
 settings-about-updates-previous_error-dismiss = Sulge
 settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
 settings-about-updates-progress_unknown = { $received } alla laaditud
+settings-about-updates-package_status = Kest { $shellVersion } (järk { $shellBuild }) · Pakett { $packageVersion } (järk { $packageBuild })
+settings-about-updates-fast_ota_badge = Kiirvärskendus
+settings-about-updates-fast_ota_notice = Kerge paketivärskendus. Rakendub kiirel taaskäivitamisel ilma paigaldajat käivitamata.
+settings-about-updates-package_next_launch = Valmis — rakendub järgmisel käivitamisel.
+settings-about-updates-package_ready_notice = See uuendus on alla laaditud ja rakendub järgmisel käivitamisel automaatselt.
+settings-about-updates-staged_package_notice = Pakett { $version } kanalist { $channel } on juba alla laaditud ja aktiveerub järgmisel käivitamisel.
+settings-about-updates-extensions_staged =
+    { $count ->
+    [one] 1 laienduse värskendus on ette valmistatud ja rakendub järgmisel käivitamisel.
+    *[other] { $count } laienduse värskendust on ette valmistatud ja rakenduvad järgmisel käivitamisel.
+    }
 app_update-title = Tarkvarauuendus
 app_update-ready-title = Uuendus valmis
 app_update-target_version = Sihtversioon { $version }
@@ -3381,6 +3392,7 @@ app_update-download_background = Laadi taustal
 app_update-ready-question = Kas taaskäivitada kohe, et uus versioon paigaldada?
 app_update-ready-later_hint = Kui ootad, jääb allalaaditud uuendus igal ajal paigaldamiseks valmis.
 app_update-ready-not_now = Mitte praegu
+app_update-restart_later = Taaskäivita hiljem
 app_update-ready-restart_now = Taaskäivita ja paigalda
 app_update-steamvr_deferred_notice = SteamVR töötab. { -app-name } uueneb ja taaskäivitub kohe; kui OpenVR-draiver muutus, lõpetatakse uuendamine pärast SteamVR-i sulgemist.
 topbar-update-available = Värskenda { $version }

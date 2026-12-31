@@ -3385,6 +3385,19 @@ settings-about-updates-previous_error-title = Poprzednia aktualizacja nie zosta�
 settings-about-updates-previous_error-dismiss = Odrzuć
 settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
 settings-about-updates-progress_unknown = Pobrano { $received }
+settings-about-updates-package_status = Powłoka { $shellVersion } (kompilacja { $shellBuild }) · Pakiet { $packageVersion } (kompilacja { $packageBuild })
+settings-about-updates-fast_ota_badge = Szybka aktualizacja
+settings-about-updates-fast_ota_notice = Lekka aktualizacja pakietu. Zostanie zastosowana po szybkim ponownym uruchomieniu bez uruchamiania instalatora.
+settings-about-updates-package_next_launch = Gotowe — zostanie zastosowane przy następnym uruchomieniu.
+settings-about-updates-package_ready_notice = Ta aktualizacja została pobrana i zostanie automatycznie zastosowana przy następnym uruchomieniu.
+settings-about-updates-staged_package_notice = Pakiet { $version } z kanału { $channel } został już pobrany i aktywuje się przy następnym uruchomieniu.
+settings-about-updates-extensions_staged =
+    { $count ->
+    [one] 1 aktualizacja rozszerzenia jest przygotowana i zostanie zastosowana przy następnym uruchomieniu.
+    [few] { $count } aktualizacje rozszerzeń są przygotowane i zostaną zastosowane przy następnym uruchomieniu.
+    [many] { $count } aktualizacji rozszerzeń jest przygotowanych i zostanie zastosowanych przy następnym uruchomieniu.
+    *[other] { $count } aktualizacji rozszerzeń jest przygotowanych i zostanie zastosowanych przy następnym uruchomieniu.
+    }
 app_update-title = Aktualizacja oprogramowania
 app_update-ready-title = Aktualizacja gotowa
 app_update-target_version = Wersja docelowa { $version }
@@ -3396,6 +3409,7 @@ app_update-download_background = Pobieraj w tle
 app_update-ready-question = Uruchomić ponownie teraz, aby zainstalować nową wersję?
 app_update-ready-later_hint = Pobrana aktualizacja zostanie zachowana i będzie gotowa do instalacji w każdej chwili.
 app_update-ready-not_now = Nie teraz
+app_update-restart_later = Uruchom ponownie później
 app_update-ready-restart_now = Uruchom ponownie i zainstaluj
 app_update-steamvr_deferred_notice = SteamVR jest uruchomiony. { -app-name } zaktualizuje się i uruchomi ponownie teraz; jeśli sterownik OpenVR uległ zmianie, jego aktualizacja dokończy się po zamknięciu SteamVR.
 topbar-update-available = Aktualizuj { $version }

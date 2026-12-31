@@ -3381,6 +3381,17 @@ settings-about-updates-previous_error-title = Prethodno ažuriranje nije dovrše
 settings-about-updates-previous_error-dismiss = Odbaci
 settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
 settings-about-updates-progress_unknown = Preuzeto { $received }
+settings-about-updates-package_status = Osnova { $shellVersion } (izgradnja { $shellBuild }) · Paket { $packageVersion } (izgradnja { $packageBuild })
+settings-about-updates-fast_ota_badge = Brzo ažuriranje
+settings-about-updates-fast_ota_notice = Lagano ažuriranje paketa. Primjenjuje se brzim ponovnim pokretanjem bez programa za instalaciju.
+settings-about-updates-package_next_launch = Spremno — primijenit će se pri sljedećem pokretanju.
+settings-about-updates-package_ready_notice = Ovo je ažuriranje preuzeto i automatski će se primijeniti pri sljedećem pokretanju.
+settings-about-updates-staged_package_notice = Paket { $version } s kanala { $channel } već je preuzet i aktivirat će se pri sljedećem pokretanju.
+settings-about-updates-extensions_staged =
+    { $count ->
+    [one] 1 ažuriranje proširenja je pripremljeno i primijenit će se pri sljedećem pokretanju.
+    *[other] Broj pripremljenih ažuriranja proširenja: { $count }. Primijenit će se pri sljedećem pokretanju.
+    }
 app_update-title = Ažuriranje softvera
 app_update-ready-title = Ažuriranje spremno
 app_update-target_version = Ciljna verzija { $version }
@@ -3392,6 +3403,7 @@ app_update-download_background = Preuzmi u pozadini
 app_update-ready-question = Ponovno pokrenuti sada radi instalacije nove verzije?
 app_update-ready-later_hint = Ako pričekate, preuzeto ažuriranje ostaje spremno za instalaciju u bilo kojem trenutku.
 app_update-ready-not_now = Ne sada
+app_update-restart_later = Ponovno pokreni kasnije
 app_update-ready-restart_now = Ponovno pokreni i instaliraj
 app_update-steamvr_deferred_notice = SteamVR je pokrenut. { -app-name } će se sada ažurirati i ponovno pokrenuti; ako se OpenVR upravljački program promijenio, ažuriranje će se dovršiti nakon zatvaranja SteamVR-a.
 topbar-update-available = Ažuriraj { $version }

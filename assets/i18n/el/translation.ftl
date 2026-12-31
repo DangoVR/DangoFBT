@@ -3370,6 +3370,17 @@ settings-about-updates-previous_error-title = Η προηγούμενη ενημ
 settings-about-updates-previous_error-dismiss = Παράβλεψη
 settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
 settings-about-updates-progress_unknown = Λήφθηκαν { $received }
+settings-about-updates-package_status = Κέλυφος { $shellVersion } (έκδοση { $shellBuild }) · Πακέτο { $packageVersion } (έκδοση { $packageBuild })
+settings-about-updates-fast_ota_badge = Γρήγορη ενημέρωση
+settings-about-updates-fast_ota_notice = Ελαφριά ενημέρωση πακέτου. Εφαρμόζεται με γρήγορη επανεκκίνηση χωρίς πρόγραμμα εγκατάστασης.
+settings-about-updates-package_next_launch = Έτοιμο — θα εφαρμοστεί στην επόμενη εκκίνηση.
+settings-about-updates-package_ready_notice = Αυτή η ενημέρωση έχει ληφθεί και θα εφαρμοστεί αυτόματα στην επόμενη εκκίνηση.
+settings-about-updates-staged_package_notice = Το πακέτο { $version } από το κανάλι { $channel } έχει ήδη ληφθεί και θα ενεργοποιηθεί στην επόμενη εκκίνηση.
+settings-about-updates-extensions_staged =
+    { $count ->
+    [one] 1 ενημέρωση επέκτασης είναι έτοιμη και θα εφαρμοστεί στην επόμενη εκκίνηση.
+    *[other] { $count } ενημερώσεις επεκτάσεων είναι έτοιμες και θα εφαρμοστούν στην επόμενη εκκίνηση.
+    }
 app_update-title = Ενημέρωση λογισμικού
 app_update-ready-title = Η ενημέρωση είναι έτοιμη
 app_update-target_version = Έκδοση προορισμού { $version }
@@ -3381,6 +3392,7 @@ app_update-download_background = Λήψη στο παρασκήνιο
 app_update-ready-question = Επανεκκίνηση τώρα για εγκατάσταση της νέας έκδοσης;
 app_update-ready-later_hint = Αν περιμένετε, η ληφθείσα ενημέρωση παραμένει έτοιμη για εγκατάσταση ανά πάσα στιγμή.
 app_update-ready-not_now = Όχι τώρα
+app_update-restart_later = Επανεκκίνηση αργότερα
 app_update-ready-restart_now = Επανεκκίνηση και εγκατάσταση
 app_update-steamvr_deferred_notice = Το SteamVR εκτελείται. Το { -app-name } θα ενημερωθεί και θα επανεκκινηθεί τώρα· αν άλλαξε το πρόγραμμα οδήγησης OpenVR, η ενημέρωσή του θα ολοκληρωθεί μόλις κλείσει το SteamVR.
 topbar-update-available = Ενημέρωση { $version }

@@ -3349,6 +3349,17 @@ settings-about-updates-previous_error-title = Vorige update is niet voltooid
 settings-about-updates-previous_error-dismiss = Negeren
 settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
 settings-about-updates-progress_unknown = { $received } gedownload
+settings-about-updates-package_status = Shell { $shellVersion } (build { $shellBuild }) · Pakket { $packageVersion } (build { $packageBuild })
+settings-about-updates-fast_ota_badge = Snelle update
+settings-about-updates-fast_ota_notice = Lichte pakketupdate. Wordt toegepast na een snelle herstart zonder installatieprogramma.
+settings-about-updates-package_next_launch = Gereed — wordt toegepast bij de volgende start.
+settings-about-updates-package_ready_notice = Deze update is gedownload en wordt bij de volgende start automatisch toegepast.
+settings-about-updates-staged_package_notice = Pakket { $version } van het kanaal { $channel } is al gedownload en wordt bij de volgende start geactiveerd.
+settings-about-updates-extensions_staged =
+    { $count ->
+    [one] 1 extensie-update staat klaar en wordt bij de volgende start toegepast.
+    *[other] { $count } extensie-updates staan klaar en worden bij de volgende start toegepast.
+    }
 app_update-title = Software-update
 app_update-ready-title = Update gereed
 app_update-target_version = Doelversie { $version }
@@ -3360,6 +3371,7 @@ app_update-download_background = Op de achtergrond downloaden
 app_update-ready-question = Nu opnieuw opstarten om de nieuwe versie te installeren?
 app_update-ready-later_hint = Als je wacht, blijft de gedownloade update klaarstaan om op elk moment te installeren.
 app_update-ready-not_now = Niet nu
+app_update-restart_later = Later opnieuw starten
 app_update-ready-restart_now = Herstarten en installeren
 app_update-steamvr_deferred_notice = SteamVR is actief. { -app-name } wordt nu bijgewerkt en herstart; als het OpenVR-stuurprogramma is gewijzigd, wordt dit automatisch bijgewerkt zodra SteamVR wordt gesloten.
 topbar-update-available = Update { $version }

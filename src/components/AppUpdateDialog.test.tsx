@@ -50,6 +50,7 @@ test("Switching to an earlier beta requires confirmation and keeping Main preser
   await app.waitFor("id:app-update-available-view");
   expect(app.shows("text:main#abc12345 → 26.12.0-beta.3")).toBe(true);
   expect(app.shows("text:/Older versions may not read your settings/")).toBe(true);
+  expect(app.shows("id:update-switch-notice >> text:/channel-backups/")).toBe(true);
   expect(app.shows("text:/stay subscribed to Beta/")).toBe(true);
   await app.press("id:app-update-later");
   await app.waitFor("id:app-update-dialog", { state: "gone" });
@@ -151,6 +152,9 @@ for (const mode of ["windows-portable", "portable-switch"] as const) {
       host: { params: { locale: "en", mode, steamvrRunning: true } },
     });
     await app.waitFor("id:app-update-available-view");
+    if (mode === "portable-switch") {
+      expect(app.shows("id:update-switch-notice >> text:/channel-backups/")).toBe(true);
+    }
     await app.press("id:app-update-download");
     await app.waitFor("id:app-update-ready-view");
     expect(app.shows("id:app-update-steamvr-deferred")).toBe(false);
@@ -251,4 +255,94 @@ test("standalone onboarding route keeps update pill responsive while wizard mode
   await wizard.waitFor("text:phase:available");
   expect(wizard.shows("id:topbar-update-pill")).toBe(false);
   expect(wizard.shows("id:app-update-dialog")).toBe(false);
+});
+
+test("[H1][L1] desktop package OTA dialog hides Cancel while downloading and uses honest Restart later wording once staged", async () => {
+  const aboutFixture = "../pages/settings/fixtures/aboutUpdates.tsx";
+  const app = await open(aboutFixture, {
+    ...desktop,
+    platform: "linux",
+    host: { params: { locale: "en", mode: "package-ota", deferPackageDownload: true } },
+  });
+
+  await app.waitFor("id:about-updates-package-status");
+  await app.press("id:about-updates-check");
+  await app.waitFor("text:phase:available");
+  await app.press("id:fixture-open-dialog");
+  await app.waitFor("id:app-update-available-view");
+
+  // Downloading a package must NOT show Cancel, while keeping Download in background.
+  await app.press("id:app-update-download");
+  await app.waitFor("id:app-update-downloading-view");
+  expect(app.shows("id:app-update-background")).toBe(true);
+  expect(app.shows("id:app-update-cancel")).toBe(false);
+
+  // Once staged on desktop, show honest package-ready notice and "Restart later" button.
+  await app.host.send("finishPackageDownload", true);
+  await app.waitFor("id:app-update-ready-view");
+  expect(app.shows("id:app-update-package-ready-notice")).toBe(true);
+  expect(app.shows("text:/apply automatically on the next launch/")).toBe(true);
+  expect(app.shows("text:/stays ready to install anytime/")).toBe(false);
+  expect(app.shows("id:app-update-not-now >> text:Restart later")).toBe(true);
+  expect(app.shows("text:Keep current version")).toBe(false);
+
+  await app.press("id:app-update-not-now");
+  await app.waitFor("id:app-update-dialog", { state: "gone" });
+  expect(app.shows("text:phase:ready-to-install")).toBe(true);
+});
+
+test("[L1] desktop package channel-switch dialog never offers Keep current version after staging", async () => {
+  const aboutFixture = "../pages/settings/fixtures/aboutUpdates.tsx";
+  const app = await open(aboutFixture, {
+    ...desktop,
+    platform: "linux",
+    host: { params: { locale: "en", mode: "package-switch-ota" } },
+  });
+
+  await app.waitFor("id:about-updates-package-status");
+  await app.press("id:about-updates-check");
+  await app.waitFor("text:phase:available");
+  await app.press("id:fixture-open-dialog");
+  await app.waitFor("id:app-update-available-view");
+  expect(app.shows("id:app-update-dialog >> id:update-switch-notice")).toBe(true);
+  expect(app.shows("id:app-update-dialog >> id:update-switch-notice >> text:/stay subscribed to Beta/")).toBe(true);
+  expect(app.shows("id:app-update-dialog >> text:/channel-backups/")).toBe(false);
+  expect(app.shows("id:app-update-later >> text:Keep current version")).toBe(true);
+
+  await app.press("id:app-update-download");
+  await app.waitFor("id:app-update-ready-view");
+  expect(app.shows("id:app-update-package-ready-notice")).toBe(true);
+  expect(app.shows("id:app-update-dialog >> id:about-updates-staged-package-notice")).toBe(false);
+  expect(app.shows("id:app-update-not-now >> text:Restart later")).toBe(true);
+  expect(app.shows("text:Keep current version")).toBe(false);
+  expect(app.shows("id:app-update-restart-now >> text:Switch and restart")).toBe(true);
+  await app.press("id:app-update-restart-now");
+  await app.waitFor("text:pkgRestart:1");
+});
+
+test("AppUpdateDialog shows persistent staged-package notice when opened after switching to an up-to-date channel", async () => {
+  const aboutFixture = "../pages/settings/fixtures/aboutUpdates.tsx";
+  const app = await open(aboutFixture, {
+    ...desktop,
+    platform: "linux",
+    host: { params: { locale: "en", mode: "package-switch-ota" } },
+  });
+
+  await app.waitFor("id:about-updates-package-status");
+  await app.press("id:about-updates-check");
+  await app.waitFor("text:phase:available");
+  await app.press("id:about-updates-primary-action");
+  await app.waitFor("text:phase:ready-to-install");
+
+  await app.press("id:about-updates-channel");
+  await app.waitFor("text:Stable");
+  await app.press("text:Stable");
+  await app.waitFor("text:channel:stable");
+  await app.waitFor("text:phase:up-to-date");
+
+  await app.press("id:fixture-open-dialog");
+  await app.waitFor("id:app-update-dialog");
+  expect(app.shows("id:app-update-dialog >> id:about-updates-staged-package-notice")).toBe(true);
+  expect(app.shows("id:app-update-dialog >> id:about-updates-staged-package-notice >> text:/26\\.12\\.2-beta\\.25/")).toBe(true);
+  expect(app.shows("id:app-update-dialog >> id:about-updates-staged-package-notice >> text:/Beta/")).toBe(true);
 });

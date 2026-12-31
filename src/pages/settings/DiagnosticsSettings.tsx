@@ -1,7 +1,18 @@
 import { Clipboard, cleanup, computed, effect, List, openUrl, Scroll, signal, Text, untracked, View, type ListRef, type ScrollEvent } from "nsh";
 import { formatLocalTimestamp, type DateFormatPreference } from "../../lib/dateFormat";
 import { APP_NAME, APP_VERSION, displayVersion, FIRMWARE_RELEASES_URL, RECEIVER_FIRMWARE_URL, RELEASES_URL, REPO_URL, TRACKER_FIRMWARE_URL } from "../../brand";
-import { channelLabel, LinkFailure, managedFormatLabel, ManualUpdateActions, manualUpdateGuidance, offerVersion, releaseStatus, SwitchNotice } from "../../components/AppUpdateActions";
+import {
+  channelLabel,
+  hiddenStagedPackage,
+  LinkFailure,
+  managedFormatLabel,
+  ManualUpdateActions,
+  manualUpdateGuidance,
+  offerVersion,
+  releaseStatus,
+  StagedPackageNotice,
+  SwitchNotice,
+} from "../../components/AppUpdateActions";
 import { trackerKeyId, type TrackerSummary } from "../../store";
 import { Badge, Button, Card, CardDescription, CardTitle, Dialog, Icon, Input, MarkdownText, Progress, RichLocalizedText, Select, Switch, Tabs, type Status } from "../../ui";
 import {
@@ -109,11 +120,13 @@ function AboutUpdatesSection(props: { store: SettingsFormProps["store"]; updates
   const env = () => props.updates.environment();
   const phase = () => props.updates.phase();
   const offer = () => props.updates.offer();
-  const running = computed(() => displayVersion(env().runningVersion, props.gitSha));
+  const runningPkg = () => props.updates.runningPackage();
+  const running = computed(() => displayVersion(env().runningVersion, runningPkg() ? undefined : props.gitSha));
   const target = computed(() => offerVersion(offer()));
   const installLabel = computed(() => t(offer()?.isSwitch ? "settings-about-updates-switch_install" : "settings-about-updates-install_restart"));
   const progress = () => props.updates.progress();
   const blockers = () => props.updates.blockers();
+  const hiddenStaged = computed(() => hiddenStagedPackage(props.updates));
   const isBusy = () => phase() === "checking" || phase() === "downloading" || phase() === "installing";
 
   const channelItems = computed(() =>
@@ -146,6 +159,9 @@ function AboutUpdatesSection(props: { store: SettingsFormProps["store"]; updates
           ? t("settings-about-updates-status-downloading", { version: target() })
           : null;
       case "ready-to-install":
+        if (props.updates.packageRestartDeferred()) {
+          return t("settings-about-updates-package_next_launch");
+        }
         return currentOffer
           ? t("settings-about-updates-status-ready", { version: target() })
           : null;
@@ -199,13 +215,16 @@ function AboutUpdatesSection(props: { store: SettingsFormProps["store"]; updates
     if (currentPhase === "installing") return "installing";
     if (!currentOffer.canAutoInstall) return null;
     if (currentPhase === "available") return "download";
-    if (currentPhase === "ready-to-install") return "install";
+    if (currentPhase === "ready-to-install") {
+      return props.updates.packageRestartDeferred() ? null : "install";
+    }
     return null;
   });
 
   const switchOffer = computed(() => {
     const current = offer();
     if (!current?.isSwitch) return null;
+    if (current.route === "package" && phase() === "ready-to-install") return null;
     const action = primaryActionKind();
     return action === "download" || action === "install" ? current : manualOffer();
   });
@@ -295,6 +314,21 @@ function AboutUpdatesSection(props: { store: SettingsFormProps["store"]; updates
               {t("settings-about-updates-running", { version: running() })}
             </Text>
           </If>
+          <If when={runningPkg()}>
+            {(pkg) => (
+              <Text
+                testID="about-updates-package-status"
+                class="font-mono text-(length:--type-xs) tabular-nums text-muted-foreground"
+              >
+                {t("settings-about-updates-package_status", {
+                  shellVersion: props.updates.shellVersion() || env().runningVersion,
+                  shellBuild: props.updates.shellBuild() ?? env().runningBuild,
+                  packageVersion: pkg().version,
+                  packageBuild: pkg().build,
+                })}
+              </Text>
+            )}
+          </If>
           <View testID="about-updates-distribution" class="flex-row flex-wrap items-center justify-between gap-2">
             <Text class="text-(length:--type-sm) text-muted-foreground">
               {t("settings-about-updates-distribution")}
@@ -357,42 +391,85 @@ function AboutUpdatesSection(props: { store: SettingsFormProps["store"]; updates
 
       <If when={statusText()}>
         {(status) => (
-          <View class="flex-row items-start gap-2 border-t border-border pt-3">
-            <Icon
-              name={
-                phase() === "failed"
-                  ? "alert-circle"
-                  : phase() === "up-to-date" || phase() === "ready-to-install"
-                    ? "check"
-                    : phase() === "checking" || phase() === "installing"
-                      ? "loader"
-                      : phase() === "downloading" || phase() === "available"
-                        ? "download"
-                        : "info"
-              }
-              size={15}
-              tone={
-                phase() === "failed"
-                  ? "destructive"
-                  : phase() === "up-to-date" || phase() === "ready-to-install"
-                    ? "success"
-                    : phase() === "available" || phase() === "downloading"
-                      ? "primary"
-                      : "muted-foreground"
-              }
-              class={phase() === "checking" || phase() === "installing" ? "mt-0.5 motion-safe:animate-spin" : "mt-0.5"}
-            />
-            <Text
-              testID="about-updates-status"
-              accessibilityLiveRegion="polite"
-              class={`min-w-0 flex-1 text-(length:--type-xs) leading-relaxed ${
-                phase() === "failed" ? "text-destructive" : "text-foreground"
-              }`}
-            >
-              {status()}
-            </Text>
+          <View class="gap-2 border-t border-border pt-3">
+            <View class="flex-row items-start gap-2">
+              <Icon
+                name={
+                  phase() === "failed"
+                    ? "alert-circle"
+                    : phase() === "up-to-date" || phase() === "ready-to-install"
+                      ? "check"
+                      : phase() === "checking" || phase() === "installing"
+                        ? "loader"
+                        : phase() === "downloading" || phase() === "available"
+                          ? "download"
+                          : "info"
+                }
+                size={15}
+                tone={
+                  phase() === "failed"
+                    ? "destructive"
+                    : phase() === "up-to-date" || phase() === "ready-to-install"
+                      ? "success"
+                      : phase() === "available" || phase() === "downloading"
+                        ? "primary"
+                        : "muted-foreground"
+                }
+                class={phase() === "checking" || phase() === "installing" ? "mt-0.5 motion-safe:animate-spin" : "mt-0.5"}
+              />
+              <View class="min-w-0 flex-1 flex-row flex-wrap items-center gap-2">
+                <Text
+                  testID="about-updates-status"
+                  accessibilityLiveRegion="polite"
+                  class={`min-w-0 text-(length:--type-xs) leading-relaxed ${
+                    phase() === "failed" ? "text-destructive" : "text-foreground"
+                  }`}
+                >
+                  {status()}
+                </Text>
+                <If when={offer()?.route === "package" && offer() !== waitingForNext()}>
+                  <Badge
+                    testID="about-updates-fast-ota-badge"
+                    label={t("settings-about-updates-fast_ota_badge")}
+                    class="bg-success/15"
+                    textClass="text-success font-semibold"
+                  />
+                </If>
+              </View>
+            </View>
+            <If when={offer()?.route === "package" && phase() === "available" && offer() !== waitingForNext()}>
+              <Text testID="about-updates-fast-ota-notice" class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
+                {t("settings-about-updates-fast_ota_notice")}
+              </Text>
+            </If>
+            <If when={offer()?.route === "package" && phase() === "ready-to-install" && !props.updates.packageRestartDeferred()}>
+              <Text testID="about-updates-package-ready-notice" class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
+                {t("settings-about-updates-package_ready_notice")}
+              </Text>
+            </If>
           </View>
         )}
+      </If>
+
+      <If when={hiddenStaged()}>
+        {(staged) => <StagedPackageNotice t={t} staged={staged()} />}
+      </If>
+
+      <If when={props.updates.stagedExtensionIds().length > 0}>
+        <View
+          testID="about-updates-extensions-staged"
+          class="flex-row items-start gap-2 rounded-md border border-border/70 bg-muted/30 p-3"
+        >
+          <Icon name="check" size={15} tone="success" class="mt-0.5 shrink-0" />
+          <Text
+            accessibilityLiveRegion="polite"
+            class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-foreground"
+          >
+            {t("settings-about-updates-extensions_staged", {
+              count: props.updates.stagedExtensionIds().length,
+            })}
+          </Text>
+        </View>
       </If>
 
       <If when={phase() === "downloading"}>
@@ -497,9 +574,9 @@ function AboutUpdatesSection(props: { store: SettingsFormProps["store"]; updates
           />
         )}
       </If>
-      <If when={primaryActionKind() !== null || phase() === "downloading" || phase() === "failed"}>
+      <If when={primaryActionKind() !== null || (phase() === "downloading" && offer()?.route !== "package") || phase() === "failed"}>
         <View class="flex-row flex-wrap items-center justify-end gap-2 pt-1">
-          <If when={phase() === "downloading"}>
+          <If when={phase() === "downloading" && offer()?.route !== "package"}>
             <Button
               testID="about-updates-cancel"
               variant="secondary"

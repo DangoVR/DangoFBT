@@ -13,13 +13,14 @@ use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
 use dangofbt_release::{
-    ApplyDeltaOptions, BuildDeltaOptions, BuildManifestOptions, CalVer, Channel,
-    CheckInputsOptions, CheckPromotionOptions, ComputeAbiFingerprintOptions,
-    DEFAULT_MAX_DELTA_PERCENT, DeltaKind, DeltaOutcome, InspectArchiveOptions, Platform,
-    ReleaseTrack, StandaloneInventory, VerifyFeedOptions, apply_delta, build_archive_delta,
-    build_delta, build_manifest, build_package_delta, check_inputs, check_promotion, cli,
-    compute_abi_fingerprint, derive_public_key, inspect_archive, validate_build_number,
-    validate_updater_config, verify_feed,
+    ApplyDeltaOptions, BuildDeltaOptions, BuildExtensionManifestOptions, BuildManifestOptions,
+    CalVer, Channel, CheckInputsOptions, CheckPromotionOptions, ComputeAbiFingerprintOptions,
+    DEFAULT_MAX_DELTA_PERCENT, DeltaKind, DeltaOutcome, Error, InspectArchiveOptions, Platform,
+    ReleaseTrack, StandaloneInventory, VerifyExtensionFeedOptions, VerifyFeedOptions, apply_delta,
+    build_archive_delta, build_delta, build_extension_manifest, build_manifest,
+    build_package_delta, check_inputs, check_promotion, cli, compute_abi_fingerprint,
+    derive_public_key, inspect_archive, validate_build_number, validate_updater_config,
+    verify_extension_feed, verify_feed,
 };
 
 static COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -118,7 +119,10 @@ fn make_updater_json_with_package_roots(
         );
     }
     if !package_roots.is_empty() {
-        obj.insert("packages".into(), json!({ "roots": package_roots }));
+        obj.insert(
+            "packages".into(),
+            json!({ "roots": package_roots, "source": "runtime" }),
+        );
     }
     serde_json::to_vec_pretty(&serde_json::Value::Object(obj)).expect("serialize updater json")
 }
@@ -1530,6 +1534,7 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
         previous_packages: vec![],
         shell_manifest: None,
         max_delta_percent: None,
+        native_abi_sha256: None,
     };
     for invalid in [
         BuildManifestOptions {
@@ -1691,6 +1696,7 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             previous_packages: vec![],
             shell_manifest: None,
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .is_err()
     );
@@ -1720,6 +1726,7 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
         previous_packages: vec![],
         shell_manifest: None,
         max_delta_percent: None,
+        native_abi_sha256: None,
     })
     .expect("beta manifest builds on beta channel");
     assert!(
@@ -1761,6 +1768,7 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             previous_packages: vec![],
             shell_manifest: None,
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .is_err()
     );
@@ -1792,6 +1800,7 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             previous_packages: vec![],
             shell_manifest: None,
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .is_err()
     );
@@ -1821,6 +1830,7 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             previous_packages: vec![],
             shell_manifest: None,
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .is_err()
     );
@@ -1855,6 +1865,7 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             previous_packages: vec![],
             shell_manifest: None,
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .is_err()
     );
@@ -1884,6 +1895,7 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             previous_packages: vec![],
             shell_manifest: None,
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .is_err()
     );
@@ -1913,6 +1925,7 @@ fn build_manifest_and_verify_feed_full_round_trip_and_rejections() {
             previous_packages: vec![],
             shell_manifest: None,
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .is_err()
     );
@@ -2068,6 +2081,7 @@ fn extra_edge_cases_lockfiles_inventory_macos_tar_traversal_and_redacted_debug()
         previous_packages: vec![],
         shell_manifest: None,
         max_delta_percent: None,
+        native_abi_sha256: None,
     };
     let debug_text = format!("{opts:?}");
     assert!(!debug_text.contains(&secret));
@@ -2262,6 +2276,7 @@ fn extra_edge_cases_lockfiles_inventory_macos_tar_traversal_and_redacted_debug()
             previous_packages: vec![],
             shell_manifest: None,
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .is_err()
     );
@@ -2494,6 +2509,7 @@ fn desktop_link_and_invalid_desktop_digests_are_rejected() {
             previous_packages: vec![],
             shell_manifest: None,
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .expect_err("desktop --link must fail");
         assert!(err.to_string().contains("mobile/store"));
@@ -2625,6 +2641,7 @@ fn planned_key_rotation_bridge_release_with_embedded_public_key() {
         previous_packages: vec![],
         shell_manifest: None,
         max_delta_percent: None,
+        native_abi_sha256: None,
     })
     .expect("bridge release should succeed");
     assert_eq!(built.platforms, vec!["windows-x86_64"]);
@@ -2669,6 +2686,7 @@ fn planned_key_rotation_bridge_release_with_embedded_public_key() {
             previous_packages: vec![],
             shell_manifest: None,
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .is_err()
     );
@@ -2723,6 +2741,7 @@ fn signed_previews_require_a_matching_build_and_source_before_promotion() {
         previous_packages: vec![],
         shell_manifest: None,
         max_delta_percent: None,
+        native_abi_sha256: None,
     };
     assert!(build_manifest(&candidate).is_err());
     candidate.expected_build = 21;
@@ -3008,6 +3027,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         previous_packages: vec![],
         shell_manifest: None,
         max_delta_percent: None,
+        native_abi_sha256: None,
     })
     .expect("build candidate");
 
@@ -3207,6 +3227,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         previous_packages: vec![],
         shell_manifest: None,
         max_delta_percent: None,
+        native_abi_sha256: None,
     })
     .unwrap();
 
@@ -3311,6 +3332,7 @@ fn check_promotion_enforces_monotonicity_and_advances_beta_on_newer_stable() {
         previous_packages: vec![],
         shell_manifest: None,
         max_delta_percent: None,
+        native_abi_sha256: None,
     })
     .unwrap();
 
@@ -4484,7 +4506,6 @@ fn compute_abi_fingerprint_determinism_tsx_invariance_and_native_sensitivity() {
         b"different-cache",
     );
     let mut ui_bumped = base_nsh_json.clone();
-    ui_bumped["version"] = json!("27.1.0-main.22");
     ui_bumped["build"] = json!(22);
     ui_bumped["appearance"] = json!("light");
     write_file(
@@ -4494,7 +4515,7 @@ fn compute_abi_fingerprint_determinism_tsx_invariance_and_native_sensitivity() {
     let after_non_native = compute_abi_fingerprint(&opts).expect("after non-native edits");
     assert_eq!(
         after_non_native, baseline,
-        "editing TSX, non-embedded images, docs, target/, tests/, or nsh.json version/build must not change nativeAbiSha256"
+        "editing TSX, non-embedded images, docs, target/, tests/, or nsh.json build/appearance must not change nativeAbiSha256"
     );
 
     // Restore nsh.json before testing native-affecting mutations.
@@ -5275,6 +5296,7 @@ fn fast_ota_manifest_carries_earlier_shell_and_rejects_cross_origin_or_tampered_
         previous_packages: vec![],
         shell_manifest: None,
         max_delta_percent: None,
+        native_abi_sha256: None,
     })
     .expect("build shell v21");
 
@@ -5317,6 +5339,7 @@ fn fast_ota_manifest_carries_earlier_shell_and_rejects_cross_origin_or_tampered_
         previous_packages: vec![pkg_v21.clone()],
         shell_manifest: Some(shell_feed.join("latest.json")),
         max_delta_percent: None,
+        native_abi_sha256: None,
     })
     .expect("build Fast OTA v25 carrying v21 Shell");
     assert!(built_ota.has_package);
@@ -5370,6 +5393,7 @@ fn fast_ota_manifest_carries_earlier_shell_and_rejects_cross_origin_or_tampered_
         previous_packages: vec![pkg_v21],
         shell_manifest: Some(shell_feed.join("latest.json")),
         max_delta_percent: None,
+        native_abi_sha256: None,
     })
     .expect("build Fast OTA with matching commitSha");
     let same_sha_doc: serde_json::Value =
@@ -5582,12 +5606,84 @@ fn inspect_archive_validates_updater_packages_config() {
         "packages.allowHttp=true allowed only for non-release dev inspection"
     );
 
-    // 3. Reject empty roots, duplicate roots, bad base64, and invalid source.
+    // 3. Reject missing source: "runtime" when packages.roots is non-empty, while allowing top-level source: "runtime".
+    let missing_source_doc = serde_json::to_vec(&json!({
+        "id": id,
+        "name": "DangoFBT",
+        "version": ver,
+        "build": build,
+        "url": "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+        "publicKey": pk,
+        "packages": {
+            "roots": [root_b]
+        }
+    }))
+    .unwrap();
+    let missing_err =
+        validate_updater_config(&missing_source_doc, id, ver, Some(build), Some(&pk), true)
+            .expect_err("packages.roots without source: runtime must be rejected");
+    assert!(
+        missing_err.to_string().contains("\"source\": \"runtime\""),
+        "expected clear runtime source error, got: {missing_err}"
+    );
+
+    let mut missing_src_files =
+        base_package_files(Platform::WindowsX86_64, id, ver, build, Some(&pk), true);
+    missing_src_files.insert(
+        "nsh/assets/nsh-updater.json".into(),
+        (missing_source_doc.clone(), 0o644),
+    );
+    let missing_src_zip = tmp.path().join("DangoFBT-missing-pkg-source.zip");
+    write_zip(&missing_src_zip, "DangoFBT", &missing_src_files, &[]);
+    assert!(
+        inspect_archive(&InspectArchiveOptions {
+            path: missing_src_zip,
+            platform: Platform::WindowsX86_64,
+            expected_id: id.into(),
+            expected_version: ver.into(),
+            expected_build: Some(build),
+            expected_public_key: Some(pk.clone()),
+            managed: false,
+            require_updater: true,
+            app_name: "DangoFBT".into(),
+        })
+        .is_err(),
+        "inspect_archive must reject archive whose packages lacks source: runtime"
+    );
+
+    let top_level_runtime_doc = serde_json::to_vec(&json!({
+        "id": id,
+        "name": "DangoFBT",
+        "version": ver,
+        "build": build,
+        "url": "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+        "source": "runtime",
+        "publicKey": pk,
+        "packages": {
+            "roots": [root_b]
+        }
+    }))
+    .unwrap();
+    assert!(
+        validate_updater_config(
+            &top_level_runtime_doc,
+            id,
+            ver,
+            Some(build),
+            Some(&pk),
+            true,
+        )
+        .is_ok(),
+        "top-level source: runtime must satisfy packages runtime-source requirement"
+    );
+
+    // 4. Reject empty roots, duplicate roots, bad base64, and invalid source.
     for bad_packages in [
         json!({ "roots": [] }),
-        json!({ "roots": [root_b, root_b] }),
-        json!({ "roots": ["not-valid-base64"] }),
-        json!({ "roots": [format!(" {root_b} ")] }),
+        json!({ "roots": [root_b] }),
+        json!({ "roots": [root_b, root_b], "source": "runtime" }),
+        json!({ "roots": ["not-valid-base64"], "source": "runtime" }),
+        json!({ "roots": [format!(" {root_b} ")], "source": "runtime" }),
         json!({ "roots": [root_b], "source": "github" }),
         json!({ "roots": [root_b], "allowHttp": true }),
     ] {
@@ -5662,6 +5758,7 @@ fn fast_ota_channel_policy_build_progression_and_promotion_checks() {
             previous_packages: vec![],
             shell_manifest: None,
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .expect("build shell manifest");
         out.join("latest.json")
@@ -5706,6 +5803,7 @@ fn fast_ota_channel_policy_build_progression_and_promotion_checks() {
             previous_packages: vec![],
             shell_manifest: Some(shell.to_path_buf()),
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
     };
 
@@ -5971,6 +6069,7 @@ fn package_compatibility_rejects_missing_roots_wrong_root_and_incompatible_host(
             previous_packages: vec![],
             shell_manifest: None,
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .is_err(),
         "Shell archive without packages.roots must be rejected when --package is given"
@@ -6019,6 +6118,7 @@ fn package_compatibility_rejects_missing_roots_wrong_root_and_incompatible_host(
             previous_packages: vec![],
             shell_manifest: None,
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .is_err(),
         "Shell archive trusting wrong root key must reject .nshpkg"
@@ -6100,6 +6200,7 @@ fn package_compatibility_rejects_missing_roots_wrong_root_and_incompatible_host(
                 previous_packages: vec![],
                 shell_manifest: None,
                 max_delta_percent: None,
+                native_abi_sha256: None,
             })
             .is_err(),
             "incompatible package requirement must be rejected: {label}"
@@ -6132,6 +6233,7 @@ fn package_compatibility_rejects_missing_roots_wrong_root_and_incompatible_host(
         previous_packages: vec![],
         shell_manifest: None,
         max_delta_percent: None,
+        native_abi_sha256: None,
     })
     .expect("build valid co-released Shell + Package");
 
@@ -6164,6 +6266,7 @@ fn package_compatibility_rejects_missing_roots_wrong_root_and_incompatible_host(
             previous_packages: vec![],
             shell_manifest: Some(shell_feed.join("latest.json")),
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .is_err(),
         "Fast OTA must reject wrong --package-root"
@@ -6194,6 +6297,7 @@ fn package_compatibility_rejects_missing_roots_wrong_root_and_incompatible_host(
         previous_packages: vec![],
         shell_manifest: None,
         max_delta_percent: None,
+        native_abi_sha256: None,
     })
     .expect("build Shell-only manifest without packages.roots");
     let no_caps_doc: serde_json::Value =
@@ -6226,6 +6330,7 @@ fn package_compatibility_rejects_missing_roots_wrong_root_and_incompatible_host(
             previous_packages: vec![],
             shell_manifest: Some(no_caps_shell_feed.join("latest.json")),
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .is_err(),
         "Fast OTA against Shell manifest without shellCapabilities must be rejected"
@@ -6553,6 +6658,7 @@ fn multi_platform_host_profile_nsh_lock_and_fast_ota_shell_capabilities_enforcem
             previous_packages: vec![],
             shell_manifest: None,
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .is_err(),
         "platform #2 with older nshVersion must reject minRuntime 0.11.1"
@@ -6600,6 +6706,7 @@ fn multi_platform_host_profile_nsh_lock_and_fast_ota_shell_capabilities_enforcem
             previous_packages: vec![],
             shell_manifest: None,
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .is_err(),
         "platform #2 without packages.roots must reject --package"
@@ -6647,6 +6754,7 @@ fn multi_platform_host_profile_nsh_lock_and_fast_ota_shell_capabilities_enforcem
         previous_packages: vec![],
         shell_manifest: None,
         max_delta_percent: None,
+        native_abi_sha256: None,
     })
     .expect("Shell-only manifest records both platforms' distinct roots");
 
@@ -6679,6 +6787,7 @@ fn multi_platform_host_profile_nsh_lock_and_fast_ota_shell_capabilities_enforcem
             previous_packages: vec![],
             shell_manifest: Some(shell_mixed_roots.join("latest.json")),
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .is_err(),
         "Fast OTA must reject when platform #2 recorded mismatched packageRoots"
@@ -6728,6 +6837,7 @@ fn multi_platform_host_profile_nsh_lock_and_fast_ota_shell_capabilities_enforcem
         previous_packages: vec![],
         shell_manifest: None,
         max_delta_percent: None,
+        native_abi_sha256: None,
     })
     .expect("build multi-platform Shell");
     assert!(
@@ -6754,6 +6864,7 @@ fn multi_platform_host_profile_nsh_lock_and_fast_ota_shell_capabilities_enforcem
             previous_packages: vec![],
             shell_manifest: Some(shell_missing_mod.join("latest.json")),
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .is_err(),
         "Fast OTA requiring custom-bridge must fail when macOS platform does not link it"
@@ -6802,6 +6913,7 @@ fn multi_platform_host_profile_nsh_lock_and_fast_ota_shell_capabilities_enforcem
         previous_packages: vec![],
         shell_manifest: None,
         max_delta_percent: None,
+        native_abi_sha256: None,
     })
     .expect("both platforms linking custom-bridge via nsh.lock/app.json pass");
 
@@ -6832,6 +6944,7 @@ fn multi_platform_host_profile_nsh_lock_and_fast_ota_shell_capabilities_enforcem
         previous_packages: vec![],
         shell_manifest: Some(shell_compat.join("latest.json")),
         max_delta_percent: None,
+        native_abi_sha256: None,
     })
     .expect("Fast OTA against compatible multi-platform shell passes");
     let ota_compat_doc: serde_json::Value =
@@ -6883,6 +6996,7 @@ fn check_promotion_permits_paired_same_core_same_commit_beta_and_nightly() {
             previous_packages: vec![],
             shell_manifest: None,
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .expect("build test feed");
         out
@@ -7155,6 +7269,7 @@ fn build_manifest_atomic_staging_leaves_no_partial_files_on_failure() {
             previous_packages: vec![],
             shell_manifest: None,
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .is_err()
     );
@@ -7231,6 +7346,7 @@ fn build_manifest_atomic_staging_leaves_no_partial_files_on_failure() {
             previous_packages: vec![],
             shell_manifest: None,
             max_delta_percent: None,
+            native_abi_sha256: None,
         })
         .expect_err("second delta with non-UTF-8 file must fail");
         assert!(
@@ -7246,4 +7362,1224 @@ fn build_manifest_atomic_staging_leaves_no_partial_files_on_failure() {
             "failing second delta must leave ZERO partial deltas, manifests, or staging dirs in out_dir, found: {leftover:?}"
         );
     }
+}
+
+#[test]
+fn compute_abi_fingerprint_survives_full_self_version_bump_and_detects_real_native_changes() {
+    let tmp = TempDir::new("abi-self-version-bump");
+    let repo = tmp.path().join("repo");
+
+    let write_versioned_repo = |app_ver: &str,
+                                build: u64,
+                                ind_ver: &str,
+                                serde_ver: &str,
+                                external_nsh_dep_ver: &str,
+                                rs_body: &str| {
+        write_file(
+            &repo.join("nsh.json"),
+            serde_json::to_vec_pretty(&json!({
+                "name": "DangoFBT",
+                "id": "dev.dangovr.dangofbt",
+                "version": app_ver,
+                "build": build,
+                "features": ["websocket", "crypto"],
+                "dependencies": {
+                    "dangofbt-native": { "path": "ext/dangofbt-native", "version": format!("={app_ver}") },
+                    "dangofbt-devices-nshm": { "path": "ext/dangofbt-devices-nshm", "version": format!("={app_ver}"), "targets": ["windows", "linux"] },
+                    "external-plugin-nshm": { "version": external_nsh_dep_ver }
+                }
+            }))
+            .unwrap()
+            .as_slice(),
+        );
+        write_file(
+            &repo.join("nsh.lock"),
+            serde_json::to_vec_pretty(&json!({
+                "version": 2,
+                "packages": [
+                    {
+                        "name": "dangofbt-devices-nshm",
+                        "version": app_ver,
+                        "path": "ext/dangofbt-devices-nshm",
+                        "module": "dangofbt-devices-nshm"
+                    },
+                    {
+                        "name": "dangofbt-native",
+                        "version": app_ver,
+                        "path": "ext/dangofbt-native",
+                        "module": "dangofbt-native"
+                    },
+                    {
+                        "name": "external-plugin-nshm",
+                        "version": external_nsh_dep_ver,
+                        "checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                ]
+            }))
+            .unwrap()
+            .as_slice(),
+        );
+        write_file(
+            &repo.join("Cargo.toml"),
+            format!(
+                r#"[workspace]
+resolver = "2"
+members = [
+    "crates/dangofbt-domain",
+    "crates/dangofbt-protocol",
+    "crates/dangofbt-openvr-driver",
+    "crates/dangofbt-engine",
+    "crates/dangofbt-host",
+]
+exclude = ["ext/dangofbt-native", "ext/dangofbt-devices-nshm"]
+
+[workspace.package]
+version = "{app_ver}"
+edition = "2024"
+
+[workspace.dependencies]
+serde = "{serde_ver}"
+dangofbt-engine = {{ path = "crates/dangofbt-engine", version = "={app_ver}" }}
+"#
+            )
+            .as_bytes(),
+        );
+        for ind in [
+            "dangofbt-domain",
+            "dangofbt-protocol",
+            "dangofbt-openvr-driver",
+        ] {
+            write_file(
+                &repo.join(format!("crates/{ind}/Cargo.toml")),
+                format!(
+                    "[package]\nname = \"{ind}\"\nversion = \"{ind_ver}\"\nedition.workspace = true\n"
+                )
+                .as_bytes(),
+            );
+        }
+        write_file(
+            &repo.join("crates/dangofbt-engine/Cargo.toml"),
+            b"[package]\nname = \"dangofbt-engine\"\nversion.workspace = true\nedition.workspace = true\n",
+        );
+        write_file(
+            &repo.join("crates/dangofbt-host/Cargo.toml"),
+            format!(
+                "[package]\nname = \"dangofbt-host\"\nversion = \"{app_ver}\"\nedition.workspace = true\n\n[dependencies]\ndangofbt-engine = {{ path = \"../dangofbt-engine\", version = \"{app_ver}\" }}\nserde = {{ version = \"{serde_ver}\" }}\n"
+            )
+            .as_bytes(),
+        );
+        write_file(
+            &repo.join("crates/dangofbt-engine/src/lib.rs"),
+            rs_body.as_bytes(),
+        );
+        write_file(
+            &repo.join("Cargo.lock"),
+            format!(
+                r#"version = 4
+
+[[package]]
+name = "dangofbt-domain"
+version = "{ind_ver}"
+
+[[package]]
+name = "dangofbt-protocol"
+version = "{ind_ver}"
+
+[[package]]
+name = "dangofbt-openvr-driver"
+version = "{ind_ver}"
+
+[[package]]
+name = "dangofbt-engine"
+version = "{app_ver}"
+dependencies = [
+ "dangofbt-domain",
+ "serde",
+]
+
+[[package]]
+name = "dangofbt-host"
+version = "{app_ver}"
+dependencies = [
+ "dangofbt-engine {app_ver}",
+ "serde",
+]
+
+[[package]]
+name = "serde"
+version = "{serde_ver}"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1111111111111111111111111111111111111111111111111111111111111111"
+"#
+            )
+            .as_bytes(),
+        );
+        for ext in ["dangofbt-native", "dangofbt-devices-nshm"] {
+            write_file(
+                &repo.join(format!("ext/{ext}/Cargo.toml")),
+                format!(
+                    r#"[package]
+name = "{ext}"
+version = "{app_ver}"
+edition = "2024"
+
+[dependencies]
+dangofbt-engine = {{ path = "../../crates/dangofbt-engine", version = "={app_ver}" }}
+serde = "{serde_ver}"
+"#
+                )
+                .as_bytes(),
+            );
+            write_file(
+                &repo.join(format!("ext/{ext}/Cargo.lock")),
+                format!(
+                    r#"version = 4
+
+[[package]]
+name = "{ext}"
+version = "{app_ver}"
+dependencies = [
+ "dangofbt-engine",
+ "serde",
+]
+
+[[package]]
+name = "dangofbt-engine"
+version = "{app_ver}"
+
+[[package]]
+name = "dangofbt-domain"
+version = "{ind_ver}"
+
+[[package]]
+name = "serde"
+version = "{serde_ver}"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1111111111111111111111111111111111111111111111111111111111111111"
+"#
+                )
+                .as_bytes(),
+            );
+            write_file(
+                &repo.join(format!("ext/{ext}/src/lib.rs")),
+                b"pub fn init() {}\n",
+            );
+        }
+    };
+
+    // Start at 26.12.0-beta.9 where independent crates ALSO happen to be at 26.12.0-beta.9
+    // (mirroring the real repository state).
+    write_versioned_repo(
+        "26.12.0-beta.9",
+        20,
+        "26.12.0-beta.9",
+        "1.0.219",
+        "0.4.0",
+        "pub fn solve() -> u32 { 1 }\n",
+    );
+    let opts = ComputeAbiFingerprintOptions {
+        repo_root: repo.clone(),
+    };
+    let fp_beta9 = compute_abi_fingerprint(&opts).expect("beta.9 abi fingerprint");
+
+    // Manual Beta bump: 26.12.0-beta.9 -> 26.12.0-beta.10 with ZERO Rust/third-party/independent changes.
+    write_versioned_repo(
+        "26.12.0-beta.10",
+        21,
+        "26.12.0-beta.9",
+        "1.0.219",
+        "0.4.0",
+        "pub fn solve() -> u32 { 1 }\n",
+    );
+    let fp_beta10 = compute_abi_fingerprint(&opts).expect("beta.10 abi fingerprint");
+    assert_eq!(
+        fp_beta9.native_abi_sha256, fp_beta10.native_abi_sha256,
+        "bumping internal app self-version 26.12.0-beta.9 -> 26.12.0-beta.10 across all manifests and lockfiles must preserve nativeAbiSha256"
+    );
+
+    // 1. Editing 1 .rs file MUST change nativeAbiSha256.
+    write_versioned_repo(
+        "26.12.0-beta.10",
+        21,
+        "26.12.0-beta.9",
+        "1.0.219",
+        "0.4.0",
+        "pub fn solve() -> u32 { 2 }\n",
+    );
+    let fp_rs_change = compute_abi_fingerprint(&opts).expect("rs edit abi fingerprint");
+    assert_ne!(
+        fp_rs_change.native_abi_sha256, fp_beta9.native_abi_sha256,
+        "editing a Rust source file must change nativeAbiSha256"
+    );
+
+    // 2. Editing 1 third-party crates.io dependency version MUST change nativeAbiSha256.
+    write_versioned_repo(
+        "26.12.0-beta.10",
+        21,
+        "26.12.0-beta.9",
+        "1.0.220",
+        "0.4.0",
+        "pub fn solve() -> u32 { 1 }\n",
+    );
+    let fp_dep_change = compute_abi_fingerprint(&opts).expect("third-party dep abi fingerprint");
+    assert_ne!(
+        fp_dep_change.native_abi_sha256, fp_beta9.native_abi_sha256,
+        "updating a third-party dependency version must change nativeAbiSha256"
+    );
+
+    // 3. Editing a non-path nsh.json dependency version MUST change nativeAbiSha256.
+    write_versioned_repo(
+        "26.12.0-beta.10",
+        21,
+        "26.12.0-beta.9",
+        "1.0.219",
+        "0.5.0",
+        "pub fn solve() -> u32 { 1 }\n",
+    );
+    let fp_ext_nsh_change =
+        compute_abi_fingerprint(&opts).expect("non-path nsh dep abi fingerprint");
+    assert_ne!(
+        fp_ext_nsh_change.native_abi_sha256, fp_beta9.native_abi_sha256,
+        "updating a non-path nsh.json dependency version must change nativeAbiSha256"
+    );
+
+    // 4. Bumping an independent crate version MUST change nativeAbiSha256.
+    write_versioned_repo(
+        "26.12.0-beta.10",
+        21,
+        "26.12.0-beta.10",
+        "1.0.219",
+        "0.4.0",
+        "pub fn solve() -> u32 { 1 }\n",
+    );
+    let fp_ind_change = compute_abi_fingerprint(&opts).expect("independent crate abi fingerprint");
+    assert_ne!(
+        fp_ind_change.native_abi_sha256, fp_beta9.native_abi_sha256,
+        "bumping an independent crate version must change nativeAbiSha256"
+    );
+}
+
+#[test]
+fn build_and_verify_extension_manifest_round_trip_and_security_guards() {
+    let tmp = TempDir::new("ext-manifest");
+    let (manifest_secret, manifest_public) = test_keypair(61);
+    let ext_root_sk =
+        nsh_package::SecretKey::from_base64(&B64.encode([71u8; 32])).expect("ext root sk");
+    let ext_root_pk = ext_root_sk.public().to_base64();
+    let other_root_pk = nsh_package::SecretKey::from_base64(&B64.encode([79u8; 32]))
+        .expect("other root sk")
+        .public()
+        .to_base64();
+    let ext_rel_sk =
+        nsh_package::SecretKey::from_base64(&B64.encode([72u8; 32])).expect("ext rel sk");
+    let ext_cert = nsh_package::certify(
+        &ext_root_sk,
+        &ext_rel_sk.public(),
+        &[
+            "dev.dangovr.slimenrf".into(),
+            "dev.dangovr.slimenrf.*".into(),
+        ],
+        0,
+        u64::MAX,
+    );
+
+    let ext_id = "dev.dangovr.slimenrf";
+    let ext_ver = "26.12.0-beta.10";
+    let host_id = "dev.dangovr.dangofbt";
+    let ext_app = nsh_package::App {
+        id: ext_id.into(),
+        name: "SlimeNRF Manager".into(),
+        version: ext_ver.into(),
+        build: 21,
+    };
+    let ext_contents = nsh_package::Contents::new(ext_app, "export default function init() {}\n")
+        .extension(nsh_package::Extension::new(
+            host_id,
+            nsh_package::ApiVersion::new(2, 0),
+        ))
+        .require(
+            "dangofbt-devices-nshm",
+            nsh_package::NshmRequirement::new("26.12.0-beta.9"),
+        )
+        .part("websocket");
+    let ext_pkg_bytes =
+        nsh_package::build(&ext_contents, &ext_rel_sk, &ext_cert).expect("build ext nshpkg");
+    let ext_pkg_path = tmp.path().join(format!("{ext_id}.nshpkg"));
+    write_file(&ext_pkg_path, &ext_pkg_bytes);
+
+    let notes_en = tmp.path().join("notes.en.md");
+    let notes_zh = tmp.path().join("notes.zh-Hans.md");
+    write_file(&notes_en, b"- SlimeNRF Manager update.\n");
+    write_file(&notes_zh, "- SlimeNRF 管理器更新。\n".as_bytes());
+
+    let out_dir = tmp.path().join("staging/extensions").join(ext_id);
+    let base_url = format!("https://updates.dangovr.dev/dangofbt/extensions/{ext_id}");
+
+    let report = build_extension_manifest(&BuildExtensionManifestOptions {
+        package: ext_pkg_path.clone(),
+        expected_id: Some(ext_id.into()),
+        expected_host: host_id.into(),
+        expected_api: Some("2.0".into()),
+        extension_roots: vec![ext_root_pk.clone()],
+        base_url: base_url.clone(),
+        notes_path: Some(notes_en.clone()),
+        localized_notes: vec![("zh-Hans".into(), notes_zh.clone())],
+        secret_key: manifest_secret.clone(),
+        expected_public_key: manifest_public.clone(),
+        out_dir: out_dir.clone(),
+    })
+    .expect("build signed extension manifest");
+
+    assert_eq!(report.id, ext_id);
+    assert_eq!(report.version, ext_ver);
+    assert_eq!(report.build, 21);
+    assert_eq!(report.host, host_id);
+    assert_eq!(report.api, "2.0");
+    assert!(report.manifest_path.is_file());
+    assert!(report.signature_path.is_file());
+    assert!(report.package_path.is_file());
+    assert!(report.checksums_path.is_file());
+    assert_eq!(
+        report.package_path,
+        out_dir.join(format!("v{ext_ver}/{ext_id}-{ext_ver}.nshpkg"))
+    );
+
+    // Check serialized Manifest JSON matches NSH 0.11.1 checkForExtension format.
+    let manifest_json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&report.manifest_path).unwrap()).unwrap();
+    assert_eq!(manifest_json["id"], ext_id);
+    assert_eq!(manifest_json["version"], ext_ver);
+    assert_eq!(manifest_json["platforms"], json!({}));
+    assert_eq!(manifest_json["package"]["build"], 21);
+    assert_eq!(
+        manifest_json["package"]["url"],
+        format!("{base_url}/v{ext_ver}/{ext_id}-{ext_ver}.nshpkg")
+    );
+    assert_eq!(
+        manifest_json["package"]["requires"]["dangofbt-devices-nshm"]["version"],
+        "26.12.0-beta.9"
+    );
+    assert_eq!(manifest_json["package"]["parts"], json!(["websocket"]));
+
+    // Offline verification succeeds via both library API and CLI.
+    let verified = verify_extension_feed(&VerifyExtensionFeedOptions {
+        feed_dir: out_dir.clone(),
+        expected_id: ext_id.into(),
+        expected_host: host_id.into(),
+        expected_api: Some("2.1".into()),
+        expected_public_key: manifest_public.clone(),
+        extension_roots: vec![ext_root_pk.clone()],
+        expected_version: Some(ext_ver.into()),
+    })
+    .expect("verify extension feed");
+    assert_eq!(verified.id, ext_id);
+    assert_eq!(verified.verified_files, 4);
+    assert_eq!(verified.localized_locales, vec!["zh-Hans".to_owned()]);
+
+    let secret_file = tmp.path().join("manifest.secret");
+    write_file(&secret_file, manifest_secret.as_bytes());
+    let cli_out = tmp.path().join("cli-ext-out");
+    let build_msg = cli::run(&[
+        "build-extension-manifest".into(),
+        "--package".into(),
+        ext_pkg_path.display().to_string(),
+        "--expected-id".into(),
+        ext_id.into(),
+        "--expected-host".into(),
+        host_id.into(),
+        "--expected-api".into(),
+        "2.0".into(),
+        "--extension-root".into(),
+        ext_root_pk.clone(),
+        "--base-url".into(),
+        base_url.clone(),
+        "--notes".into(),
+        notes_en.display().to_string(),
+        "--secret-key-file".into(),
+        secret_file.display().to_string(),
+        "--expected-public-key".into(),
+        manifest_public.clone(),
+        "--out".into(),
+        cli_out.display().to_string(),
+    ])
+    .expect("cli build-extension-manifest");
+    assert!(build_msg.contains("build-extension-manifest ok:"));
+
+    let verify_msg = cli::run(&[
+        "verify-extension-feed".into(),
+        "--feed-dir".into(),
+        cli_out.display().to_string(),
+        "--expected-id".into(),
+        ext_id.into(),
+        "--expected-host".into(),
+        host_id.into(),
+        "--expected-api".into(),
+        "2.0".into(),
+        "--expected-public-key".into(),
+        manifest_public.clone(),
+        "--extension-root".into(),
+        ext_root_pk.clone(),
+    ])
+    .expect("cli verify-extension-feed");
+    assert!(verify_msg.contains("verify-extension-feed ok:"));
+
+    // Guard checks: reject untrusted extension root, wrong host, incompatible API major, and app packages.
+    assert!(
+        build_extension_manifest(&BuildExtensionManifestOptions {
+            package: ext_pkg_path.clone(),
+            expected_id: Some(ext_id.into()),
+            expected_host: host_id.into(),
+            expected_api: Some("2.0".into()),
+            extension_roots: vec![other_root_pk],
+            base_url: base_url.clone(),
+            notes_path: Some(notes_en.clone()),
+            localized_notes: vec![],
+            secret_key: manifest_secret.clone(),
+            expected_public_key: manifest_public.clone(),
+            out_dir: tmp.path().join("bad-root"),
+        })
+        .is_err(),
+        "unrelated extension root must fail verification"
+    );
+    assert!(
+        build_extension_manifest(&BuildExtensionManifestOptions {
+            package: ext_pkg_path.clone(),
+            expected_id: Some(ext_id.into()),
+            expected_host: "dev.other.host".into(),
+            expected_api: Some("2.0".into()),
+            extension_roots: vec![ext_root_pk.clone()],
+            base_url: base_url.clone(),
+            notes_path: Some(notes_en.clone()),
+            localized_notes: vec![],
+            secret_key: manifest_secret.clone(),
+            expected_public_key: manifest_public.clone(),
+            out_dir: tmp.path().join("bad-host"),
+        })
+        .is_err(),
+        "mismatched host app id must fail"
+    );
+    assert!(
+        build_extension_manifest(&BuildExtensionManifestOptions {
+            package: ext_pkg_path.clone(),
+            expected_id: Some(ext_id.into()),
+            expected_host: host_id.into(),
+            expected_api: Some("1.9".into()),
+            extension_roots: vec![ext_root_pk.clone()],
+            base_url: base_url.clone(),
+            notes_path: Some(notes_en.clone()),
+            localized_notes: vec![],
+            secret_key: manifest_secret.clone(),
+            expected_public_key: manifest_public.clone(),
+            out_dir: tmp.path().join("bad-api"),
+        })
+        .is_err(),
+        "incompatible host API major must fail"
+    );
+
+    let app_pkg_bytes = build_test_nshpkg(host_id, ext_ver, 21, "export default 1;\n", 71);
+    let app_pkg_path = tmp.path().join("app.nshpkg");
+    write_file(&app_pkg_path, &app_pkg_bytes);
+    assert!(
+        build_extension_manifest(&BuildExtensionManifestOptions {
+            package: app_pkg_path,
+            expected_id: None,
+            expected_host: host_id.into(),
+            expected_api: Some("2.0".into()),
+            extension_roots: vec![package_root_pubkey(71)],
+            base_url,
+            notes_path: Some(notes_en),
+            localized_notes: vec![],
+            secret_key: manifest_secret,
+            expected_public_key: manifest_public.clone(),
+            out_dir: tmp.path().join("bad-app-pkg"),
+        })
+        .is_err(),
+        "app .nshpkg must be rejected by build-extension-manifest"
+    );
+
+    // Tampering SHA256SUMS.txt must fail verify_extension_feed.
+    let mut sums = fs::read_to_string(&report.checksums_path).unwrap();
+    sums.push_str("0000000000000000000000000000000000000000000000000000000000000000  extra.bin\n");
+    write_file(&report.checksums_path, sums.as_bytes());
+    assert!(
+        verify_extension_feed(&VerifyExtensionFeedOptions {
+            feed_dir: out_dir,
+            expected_id: ext_id.into(),
+            expected_host: host_id.into(),
+            expected_api: Some("2.0".into()),
+            expected_public_key: manifest_public,
+            extension_roots: vec![ext_root_pk],
+            expected_version: Some(ext_ver.into()),
+        })
+        .is_err(),
+        "tampered SHA256SUMS.txt must fail verify_extension_feed"
+    );
+}
+
+#[test]
+fn compute_abi_fingerprint_tracks_extensions_api_source_and_roots() {
+    let tmp = TempDir::new("abi-extensions-fields");
+    let repo = tmp.path().join("repo");
+    create_synthetic_repo(
+        &repo,
+        "27.1.0-main.30",
+        30,
+        "26.12.0",
+        "## [27.1.0-main.30]\n- Preview.\n",
+        "## [27.1.0-main.30]\n- 预览。\n",
+    );
+
+    let base_nsh = json!({
+        "name": "DangoFBT",
+        "id": "dev.dangovr.dangofbt",
+        "version": "27.1.0-main.30",
+        "build": 30,
+        "features": ["websocket", "crypto"],
+        "extensions": {
+            "api": "2.0",
+            "source": "runtime",
+            "roots": ["Ywmm8ejPay1Z2RWUalddeI2eU1Dd1HjmQHb16OOTh1A="]
+        },
+        "dependencies": {
+            "dangofbt-native": { "path": "ext/dangofbt-native", "version": "=27.1.0-main.30" }
+        }
+    });
+    write_file(
+        &repo.join("nsh.json"),
+        serde_json::to_vec_pretty(&base_nsh).unwrap().as_slice(),
+    );
+
+    let opts = ComputeAbiFingerprintOptions {
+        repo_root: repo.clone(),
+    };
+    let baseline = compute_abi_fingerprint(&opts).expect("baseline abi fingerprint");
+
+    // 1. Changing extensions.api (2.0 -> 3.0) MUST change nativeAbiSha256.
+    let mut api_changed = base_nsh.clone();
+    api_changed["extensions"]["api"] = json!("3.0");
+    write_file(
+        &repo.join("nsh.json"),
+        serde_json::to_vec_pretty(&api_changed).unwrap().as_slice(),
+    );
+    let fp_api = compute_abi_fingerprint(&opts).expect("api changed fingerprint");
+    assert_ne!(
+        fp_api.native_abi_sha256, baseline.native_abi_sha256,
+        "changing extensions.api must change nativeAbiSha256"
+    );
+
+    // 2. Changing extensions.source MUST change nativeAbiSha256.
+    let mut source_changed = base_nsh.clone();
+    source_changed["extensions"]["source"] = json!("bundled");
+    write_file(
+        &repo.join("nsh.json"),
+        serde_json::to_vec_pretty(&source_changed)
+            .unwrap()
+            .as_slice(),
+    );
+    let fp_source = compute_abi_fingerprint(&opts).expect("source changed fingerprint");
+    assert_ne!(
+        fp_source.native_abi_sha256, baseline.native_abi_sha256,
+        "changing extensions.source must change nativeAbiSha256"
+    );
+
+    // 3. Rotating extensions.roots MUST change nativeAbiSha256.
+    let mut roots_changed = base_nsh.clone();
+    roots_changed["extensions"]["roots"] = json!(["t+aWwfi6JU1wT4sRdQTRZwT4Mw4dA+CpKuc0gUAEJk0="]);
+    write_file(
+        &repo.join("nsh.json"),
+        serde_json::to_vec_pretty(&roots_changed)
+            .unwrap()
+            .as_slice(),
+    );
+    let fp_roots = compute_abi_fingerprint(&opts).expect("roots changed fingerprint");
+    assert_ne!(
+        fp_roots.native_abi_sha256, baseline.native_abi_sha256,
+        "rotating extensions.roots must change nativeAbiSha256"
+    );
+
+    // 4. Removing extensions altogether MUST also change nativeAbiSha256.
+    let mut no_ext = base_nsh;
+    no_ext.as_object_mut().unwrap().remove("extensions");
+    write_file(
+        &repo.join("nsh.json"),
+        serde_json::to_vec_pretty(&no_ext).unwrap().as_slice(),
+    );
+    let fp_no_ext = compute_abi_fingerprint(&opts).expect("no extensions fingerprint");
+    assert_ne!(
+        fp_no_ext.native_abi_sha256, baseline.native_abi_sha256,
+        "removing extensions config must change nativeAbiSha256"
+    );
+}
+
+#[test]
+fn build_manifest_binds_signed_native_abi_sha256_and_enforces_fast_ota_match() {
+    let tmp = TempDir::new("signed-native-abi");
+    let (secret, public) = test_keypair(81);
+    let pkg_root_pk = package_root_pubkey(82);
+    let abi_a = "a".repeat(64);
+    let abi_b = "b".repeat(64);
+
+    let shell_ver = "27.2.0-main.40";
+    let ota_ver_1 = "27.2.0-main.41";
+    let ota_ver_2 = "27.2.0-main.42";
+    let shell_sha = "1".repeat(40);
+    let ota_sha_1 = "2".repeat(40);
+    let ota_sha_2 = "3".repeat(40);
+
+    let win_zip = tmp
+        .path()
+        .join(format!("DangoFBT-{shell_ver}-windows-x86_64.zip"));
+    let linux_tar = tmp
+        .path()
+        .join(format!("DangoFBT-{shell_ver}-linux-x86_64.tar.gz"));
+    let updater_with_roots = make_updater_json_with_package_roots(
+        "dev.dangovr.dangofbt",
+        shell_ver,
+        40,
+        &public,
+        false,
+        &[pkg_root_pk.as_str()],
+    );
+    let mut win_files = base_package_files(
+        Platform::WindowsX86_64,
+        "dev.dangovr.dangofbt",
+        shell_ver,
+        40,
+        Some(&public),
+        true,
+    );
+    win_files.insert(
+        "nsh/assets/nsh-updater.json".into(),
+        (updater_with_roots.clone(), 0o644),
+    );
+    write_zip(&win_zip, "DangoFBT", &win_files, &[]);
+
+    let mut linux_files = base_package_files(
+        Platform::LinuxX86_64,
+        "dev.dangovr.dangofbt",
+        shell_ver,
+        40,
+        Some(&public),
+        true,
+    );
+    linux_files.insert(
+        "nsh/assets/nsh-updater.json".into(),
+        (updater_with_roots, 0o644),
+    );
+    write_tar_gz(&linux_tar, "DangoFBT", &linux_files);
+
+    let notes_en = tmp.path().join("notes.en.md");
+    write_file(&notes_en, b"- Signed ABI release.\n");
+
+    let shell_pkg = tmp.path().join(format!("DangoFBT-{shell_ver}.nshpkg"));
+    write_file(
+        &shell_pkg,
+        &build_test_nshpkg(
+            "dev.dangovr.dangofbt",
+            shell_ver,
+            40,
+            &synthetic_js_bundle(10, "export default 1;\n"),
+            82,
+        ),
+    );
+    let ota_pkg_1 = tmp.path().join(format!("DangoFBT-{ota_ver_1}.nshpkg"));
+    write_file(
+        &ota_pkg_1,
+        &build_test_nshpkg(
+            "dev.dangovr.dangofbt",
+            ota_ver_1,
+            41,
+            &synthetic_js_bundle(10, "export default 2;\n"),
+            82,
+        ),
+    );
+    let ota_pkg_2 = tmp.path().join(format!("DangoFBT-{ota_ver_2}.nshpkg"));
+    write_file(
+        &ota_pkg_2,
+        &build_test_nshpkg(
+            "dev.dangovr.dangofbt",
+            ota_ver_2,
+            42,
+            &synthetic_js_bundle(10, "export default 3;\n"),
+            82,
+        ),
+    );
+
+    // Invalid (uppercase or short) --native-abi-sha256 must be rejected.
+    for bad_abi in [
+        "A".repeat(64),
+        "a".repeat(63),
+        format!("{}g", "a".repeat(63)),
+    ] {
+        assert!(
+            build_manifest(&BuildManifestOptions {
+                id: "dev.dangovr.dangofbt".into(),
+                version: shell_ver.into(),
+                channel: Channel::Nightly,
+                base_url: format!("https://updates.dangovr.dev/dangofbt/releases/v{shell_ver}"),
+                notes_path: notes_en.clone(),
+                localized_notes: vec![],
+                assets: vec![
+                    ("windows-x86_64".into(), win_zip.clone()),
+                    ("linux-x86_64".into(), linux_tar.clone()),
+                ],
+                links: vec![],
+                secret_key: secret.clone(),
+                expected_public_key: public.clone(),
+                embedded_public_key: None,
+                require_platforms: vec!["windows-x86_64".into(), "linux-x86_64".into()],
+                out_dir: tmp.path().join("bad-abi-out"),
+                expected_build: 40,
+                commit_sha: shell_sha.clone(),
+                release_page: None,
+                package: Some(shell_pkg.clone()),
+                package_roots: vec![pkg_root_pk.clone()],
+                previous_assets: vec![],
+                previous_packages: vec![],
+                shell_manifest: None,
+                max_delta_percent: None,
+                native_abi_sha256: Some(bad_abi.clone()),
+            })
+            .is_err(),
+            "invalid native_abi_sha256 {bad_abi:?} must be rejected"
+        );
+    }
+
+    // 1. Full Shell manifest built via CLI with --native-abi-sha256 binds nativeAbiSha256 into signed latest.json.
+    let secret_file = tmp.path().join("updater.secret");
+    write_file(&secret_file, secret.as_bytes());
+    let shell_out = tmp.path().join("shell-feed");
+    cli::run(&[
+        "build-manifest".into(),
+        "--id".into(),
+        "dev.dangovr.dangofbt".into(),
+        "--version".into(),
+        shell_ver.into(),
+        "--channel".into(),
+        "nightly".into(),
+        "--base-url".into(),
+        format!("https://updates.dangovr.dev/dangofbt/releases/v{shell_ver}"),
+        "--notes".into(),
+        notes_en.display().to_string(),
+        "--asset".into(),
+        format!("windows-x86_64={}", win_zip.display()),
+        "--asset".into(),
+        format!("linux-x86_64={}", linux_tar.display()),
+        "--package".into(),
+        shell_pkg.display().to_string(),
+        "--package-root".into(),
+        pkg_root_pk.clone(),
+        "--secret-key-file".into(),
+        secret_file.display().to_string(),
+        "--expected-public-key".into(),
+        public.clone(),
+        "--require-platform".into(),
+        "windows-x86_64".into(),
+        "--require-platform".into(),
+        "linux-x86_64".into(),
+        "--expected-build".into(),
+        "40".into(),
+        "--commit-sha".into(),
+        shell_sha.clone(),
+        "--native-abi-sha256".into(),
+        abi_a.clone(),
+        "--out".into(),
+        shell_out.display().to_string(),
+    ])
+    .expect("cli build-manifest with --native-abi-sha256");
+
+    let shell_json: serde_json::Value =
+        serde_json::from_slice(&fs::read(shell_out.join("latest.json")).unwrap()).unwrap();
+    assert_eq!(shell_json["nativeAbiSha256"], abi_a);
+
+    let verified_shell = verify_feed(&VerifyFeedOptions {
+        feed_dir: shell_out.clone(),
+        expected_id: "dev.dangovr.dangofbt".into(),
+        expected_public_key: public.clone(),
+        channel: Channel::Nightly,
+        assets_dir: None,
+        require_platforms: vec!["windows-x86_64".into(), "linux-x86_64".into()],
+        expected_version: Some(shell_ver.into()),
+        package_roots: vec![pkg_root_pk.clone()],
+    })
+    .expect("verify shell feed with signed nativeAbiSha256");
+    assert_eq!(
+        verified_shell.native_abi_sha256.as_deref(),
+        Some(abi_a.as_str())
+    );
+
+    // 2. Fast OTA (--shell-manifest) automatically carries forward signed nativeAbiSha256 even when omitted.
+    let ota_out_1 = tmp.path().join("ota-feed-1");
+    build_manifest(&BuildManifestOptions {
+        id: "dev.dangovr.dangofbt".into(),
+        version: ota_ver_1.into(),
+        channel: Channel::Nightly,
+        base_url: format!("https://updates.dangovr.dev/dangofbt/releases/v{ota_ver_1}"),
+        notes_path: notes_en.clone(),
+        localized_notes: vec![],
+        assets: vec![],
+        links: vec![],
+        secret_key: secret.clone(),
+        expected_public_key: public.clone(),
+        embedded_public_key: None,
+        require_platforms: vec!["windows-x86_64".into(), "linux-x86_64".into()],
+        out_dir: ota_out_1.clone(),
+        expected_build: 41,
+        commit_sha: ota_sha_1,
+        release_page: None,
+        package: Some(ota_pkg_1.clone()),
+        package_roots: vec![pkg_root_pk.clone()],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: Some(shell_out.join("latest.json")),
+        max_delta_percent: None,
+        native_abi_sha256: None,
+    })
+    .expect("fast ota auto-carries signed nativeAbiSha256");
+
+    let ota_json_1: serde_json::Value =
+        serde_json::from_slice(&fs::read(ota_out_1.join("latest.json")).unwrap()).unwrap();
+    assert_eq!(ota_json_1["nativeAbiSha256"], abi_a);
+
+    // 3. Chained Fast OTA with matching --native-abi-sha256 succeeds and preserves signed nativeAbiSha256.
+    let ota_out_2 = tmp.path().join("ota-feed-2");
+    build_manifest(&BuildManifestOptions {
+        id: "dev.dangovr.dangofbt".into(),
+        version: ota_ver_2.into(),
+        channel: Channel::Nightly,
+        base_url: format!("https://updates.dangovr.dev/dangofbt/releases/v{ota_ver_2}"),
+        notes_path: notes_en.clone(),
+        localized_notes: vec![],
+        assets: vec![],
+        links: vec![],
+        secret_key: secret.clone(),
+        expected_public_key: public.clone(),
+        embedded_public_key: None,
+        require_platforms: vec!["windows-x86_64".into(), "linux-x86_64".into()],
+        out_dir: ota_out_2.clone(),
+        expected_build: 42,
+        commit_sha: ota_sha_2.clone(),
+        release_page: None,
+        package: Some(ota_pkg_2.clone()),
+        package_roots: vec![pkg_root_pk.clone()],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: Some(ota_out_1.join("latest.json")),
+        max_delta_percent: None,
+        native_abi_sha256: Some(abi_a.clone()),
+    })
+    .expect("chained fast ota with matching nativeAbiSha256");
+
+    let verified_ota_2 = verify_feed(&VerifyFeedOptions {
+        feed_dir: ota_out_2.clone(),
+        expected_id: "dev.dangovr.dangofbt".into(),
+        expected_public_key: public.clone(),
+        channel: Channel::Nightly,
+        assets_dir: None,
+        require_platforms: vec!["windows-x86_64".into(), "linux-x86_64".into()],
+        expected_version: Some(ota_ver_2.into()),
+        package_roots: vec![pkg_root_pk.clone()],
+    })
+    .expect("verify chained fast ota");
+    assert_eq!(
+        verified_ota_2.native_abi_sha256.as_deref(),
+        Some(abi_a.as_str())
+    );
+
+    // 4. Fast OTA with mismatched --native-abi-sha256 MUST fail fast!
+    let mismatch_err = build_manifest(&BuildManifestOptions {
+        id: "dev.dangovr.dangofbt".into(),
+        version: ota_ver_2.into(),
+        channel: Channel::Nightly,
+        base_url: format!("https://updates.dangovr.dev/dangofbt/releases/v{ota_ver_2}"),
+        notes_path: notes_en.clone(),
+        localized_notes: vec![],
+        assets: vec![],
+        links: vec![],
+        secret_key: secret.clone(),
+        expected_public_key: public.clone(),
+        embedded_public_key: None,
+        require_platforms: vec!["windows-x86_64".into(), "linux-x86_64".into()],
+        out_dir: tmp.path().join("ota-mismatch"),
+        expected_build: 42,
+        commit_sha: ota_sha_2.clone(),
+        release_page: None,
+        package: Some(ota_pkg_2.clone()),
+        package_roots: vec![pkg_root_pk.clone()],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: Some(shell_out.join("latest.json")),
+        max_delta_percent: None,
+        native_abi_sha256: Some(abi_b.clone()),
+    })
+    .expect_err("mismatched --native-abi-sha256 against carried shell must fail");
+    assert!(
+        mismatch_err.to_string().contains("nativeAbiSha256"),
+        "unexpected error: {mismatch_err}"
+    );
+
+    // 5. Fast OTA with --native-abi-sha256 against a Shell manifest lacking nativeAbiSha256 MUST fail fast!
+    let legacy_shell_out = tmp.path().join("legacy-shell");
+    build_manifest(&BuildManifestOptions {
+        id: "dev.dangovr.dangofbt".into(),
+        version: shell_ver.into(),
+        channel: Channel::Nightly,
+        base_url: format!("https://updates.dangovr.dev/dangofbt/releases/v{shell_ver}"),
+        notes_path: notes_en.clone(),
+        localized_notes: vec![],
+        assets: vec![
+            ("windows-x86_64".into(), win_zip),
+            ("linux-x86_64".into(), linux_tar),
+        ],
+        links: vec![],
+        secret_key: secret.clone(),
+        expected_public_key: public.clone(),
+        embedded_public_key: None,
+        require_platforms: vec!["windows-x86_64".into(), "linux-x86_64".into()],
+        out_dir: legacy_shell_out.clone(),
+        expected_build: 40,
+        commit_sha: shell_sha,
+        release_page: None,
+        package: Some(shell_pkg),
+        package_roots: vec![pkg_root_pk.clone()],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: None,
+        max_delta_percent: None,
+        native_abi_sha256: None,
+    })
+    .expect("legacy shell without nativeAbiSha256");
+
+    let missing_err = build_manifest(&BuildManifestOptions {
+        id: "dev.dangovr.dangofbt".into(),
+        version: ota_ver_2.into(),
+        channel: Channel::Nightly,
+        base_url: format!("https://updates.dangovr.dev/dangofbt/releases/v{ota_ver_2}"),
+        notes_path: notes_en,
+        localized_notes: vec![],
+        assets: vec![],
+        links: vec![],
+        secret_key: secret,
+        expected_public_key: public.clone(),
+        embedded_public_key: None,
+        require_platforms: vec!["windows-x86_64".into(), "linux-x86_64".into()],
+        out_dir: tmp.path().join("ota-missing-shell-abi"),
+        expected_build: 42,
+        commit_sha: ota_sha_2,
+        release_page: None,
+        package: Some(ota_pkg_2),
+        package_roots: vec![pkg_root_pk.clone()],
+        previous_assets: vec![],
+        previous_packages: vec![],
+        shell_manifest: Some(legacy_shell_out.join("latest.json")),
+        max_delta_percent: None,
+        native_abi_sha256: Some(abi_a),
+    })
+    .expect_err(
+        "carried shell missing signed nativeAbiSha256 must fail when --native-abi-sha256 is set",
+    );
+    assert!(
+        missing_err.to_string().contains("nativeAbiSha256"),
+        "unexpected error: {missing_err}"
+    );
+
+    // 6. Tampering nativeAbiSha256 in latest.json breaks Ed25519 signature verification!
+    let mut tampered = fs::read_to_string(ota_out_2.join("latest.json")).unwrap();
+    tampered = tampered.replace(&"a".repeat(64), &abi_b);
+    write_file(&ota_out_2.join("latest.json"), tampered.as_bytes());
+    assert!(
+        verify_feed(&VerifyFeedOptions {
+            feed_dir: ota_out_2,
+            expected_id: "dev.dangovr.dangofbt".into(),
+            expected_public_key: public,
+            channel: Channel::Nightly,
+            assets_dir: None,
+            require_platforms: vec!["windows-x86_64".into(), "linux-x86_64".into()],
+            expected_version: Some(ota_ver_2.into()),
+            package_roots: vec![pkg_root_pk],
+        })
+        .is_err(),
+        "tampering nativeAbiSha256 must fail Ed25519 signature verification"
+    );
+}
+
+#[test]
+fn extension_manifest_optional_notes_and_immutable_version_files() {
+    let tmp = TempDir::new("ext-immutable-notes");
+    let (manifest_secret, manifest_public) = test_keypair(91);
+    let ext_root_sk =
+        nsh_package::SecretKey::from_base64(&B64.encode([92u8; 32])).expect("ext root sk");
+    let ext_root_pk = ext_root_sk.public().to_base64();
+    let ext_rel_sk =
+        nsh_package::SecretKey::from_base64(&B64.encode([93u8; 32])).expect("ext rel sk");
+    let ext_cert = nsh_package::certify(
+        &ext_root_sk,
+        &ext_rel_sk.public(),
+        &[
+            "dev.dangovr.slimenrf".into(),
+            "dev.dangovr.slimenrf.*".into(),
+        ],
+        0,
+        u64::MAX,
+    );
+
+    let ext_id = "dev.dangovr.slimenrf";
+    let ext_ver = "26.12.0-beta.11";
+    let host_id = "dev.dangovr.dangofbt";
+    let make_ext_pkg = |js_body: &str, build: u64| {
+        let app = nsh_package::App {
+            id: ext_id.into(),
+            name: "SlimeNRF Manager".into(),
+            version: ext_ver.into(),
+            build,
+        };
+        let contents = nsh_package::Contents::new(app, js_body)
+            .extension(nsh_package::Extension::new(
+                host_id,
+                nsh_package::ApiVersion::new(2, 0),
+            ))
+            .part("websocket");
+        nsh_package::build(&contents, &ext_rel_sk, &ext_cert).expect("build ext nshpkg")
+    };
+
+    let pkg_v1 = tmp.path().join("ext-v1.nshpkg");
+    let pkg_v1_bytes = make_ext_pkg("export default function init() { return 1; }\n", 22);
+    write_file(&pkg_v1, &pkg_v1_bytes);
+
+    let pkg_v1_mutated = tmp.path().join("ext-v1-mutated.nshpkg");
+    let pkg_v1_mutated_bytes = make_ext_pkg("export default function init() { return 2; }\n", 22);
+    write_file(&pkg_v1_mutated, &pkg_v1_mutated_bytes);
+
+    let base_url = format!("https://updates.dangovr.dev/dangofbt/extensions/{ext_id}");
+
+    // 1. Omitting --notes and --localized-notes produces deterministic version-tied inline note and zero notes.*.md files.
+    let no_notes_dir = tmp.path().join("ext-no-notes");
+    let report = build_extension_manifest(&BuildExtensionManifestOptions {
+        package: pkg_v1.clone(),
+        expected_id: Some(ext_id.into()),
+        expected_host: host_id.into(),
+        expected_api: Some("2.0".into()),
+        extension_roots: vec![ext_root_pk.clone()],
+        base_url: base_url.clone(),
+        notes_path: None,
+        localized_notes: vec![],
+        secret_key: manifest_secret.clone(),
+        expected_public_key: manifest_public.clone(),
+        out_dir: no_notes_dir.clone(),
+    })
+    .expect("build extension manifest without notes");
+    assert!(report.localized_notes_paths.is_empty());
+
+    let manifest_json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&report.manifest_path).unwrap()).unwrap();
+    assert_eq!(
+        manifest_json["notes"],
+        format!("Official DangoFBT extension {ext_id} v{ext_ver}")
+    );
+    assert!(
+        manifest_json.get("localizedNotes").is_none()
+            || manifest_json["localizedNotes"] == json!({})
+    );
+
+    let version_entries: Vec<String> = fs::read_dir(no_notes_dir.join(format!("v{ext_ver}")))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(version_entries, vec![format!("{ext_id}-{ext_ver}.nshpkg")]);
+
+    let verified = verify_extension_feed(&VerifyExtensionFeedOptions {
+        feed_dir: no_notes_dir.clone(),
+        expected_id: ext_id.into(),
+        expected_host: host_id.into(),
+        expected_api: Some("2.0".into()),
+        expected_public_key: manifest_public.clone(),
+        extension_roots: vec![ext_root_pk.clone()],
+        expected_version: Some(ext_ver.into()),
+    })
+    .expect("verify extension feed without notes");
+    assert_eq!(verified.verified_files, 3);
+    assert!(verified.localized_locales.is_empty());
+
+    // 2. Identical rerun succeeds idempotently (including with localized notes).
+    let with_notes_dir = tmp.path().join("ext-with-notes");
+    let notes_zh_a = tmp.path().join("notes.zh-Hans.a.md");
+    let notes_zh_b = tmp.path().join("notes.zh-Hans.b.md");
+    write_file(&notes_zh_a, "- 初次说明。\n".as_bytes());
+    write_file(&notes_zh_b, "- 被篡改的说明。\n".as_bytes());
+
+    let first = build_extension_manifest(&BuildExtensionManifestOptions {
+        package: pkg_v1.clone(),
+        expected_id: Some(ext_id.into()),
+        expected_host: host_id.into(),
+        expected_api: Some("2.0".into()),
+        extension_roots: vec![ext_root_pk.clone()],
+        base_url: base_url.clone(),
+        notes_path: None,
+        localized_notes: vec![("zh-Hans".into(), notes_zh_a.clone())],
+        secret_key: manifest_secret.clone(),
+        expected_public_key: manifest_public.clone(),
+        out_dir: with_notes_dir.clone(),
+    })
+    .expect("initial extension build");
+
+    let rerun = build_extension_manifest(&BuildExtensionManifestOptions {
+        package: pkg_v1.clone(),
+        expected_id: Some(ext_id.into()),
+        expected_host: host_id.into(),
+        expected_api: Some("2.0".into()),
+        extension_roots: vec![ext_root_pk.clone()],
+        base_url: base_url.clone(),
+        notes_path: None,
+        localized_notes: vec![("zh-Hans".into(), notes_zh_a.clone())],
+        secret_key: manifest_secret.clone(),
+        expected_public_key: manifest_public.clone(),
+        out_dir: with_notes_dir.clone(),
+    })
+    .expect("idempotent identical rerun must succeed");
+    assert_eq!(rerun.manifest_sha256, first.manifest_sha256);
+
+    // 3. Same version with changed package bytes MUST return Error::Validation and preserve original file.
+    let err_pkg = build_extension_manifest(&BuildExtensionManifestOptions {
+        package: pkg_v1_mutated,
+        expected_id: Some(ext_id.into()),
+        expected_host: host_id.into(),
+        expected_api: Some("2.0".into()),
+        extension_roots: vec![ext_root_pk.clone()],
+        base_url: base_url.clone(),
+        notes_path: None,
+        localized_notes: vec![("zh-Hans".into(), notes_zh_a)],
+        secret_key: manifest_secret.clone(),
+        expected_public_key: manifest_public.clone(),
+        out_dir: with_notes_dir.clone(),
+    })
+    .expect_err("overwriting immutable .nshpkg with different bytes must fail");
+    assert!(
+        matches!(err_pkg, Error::Validation(_)),
+        "expected Error::Validation, got: {err_pkg:?}"
+    );
+    assert_eq!(fs::read(&first.package_path).unwrap(), pkg_v1_bytes);
+
+    // 4. Same version with changed localized notes bytes MUST return Error::Validation and preserve original notes.
+    let err_notes = build_extension_manifest(&BuildExtensionManifestOptions {
+        package: pkg_v1,
+        expected_id: Some(ext_id.into()),
+        expected_host: host_id.into(),
+        expected_api: Some("2.0".into()),
+        extension_roots: vec![ext_root_pk],
+        base_url,
+        notes_path: None,
+        localized_notes: vec![("zh-Hans".into(), notes_zh_b)],
+        secret_key: manifest_secret,
+        expected_public_key: manifest_public,
+        out_dir: with_notes_dir.clone(),
+    })
+    .expect_err("overwriting immutable notes.zh-Hans.md with different bytes must fail");
+    assert!(
+        matches!(err_notes, Error::Validation(_)),
+        "expected Error::Validation, got: {err_notes:?}"
+    );
+    assert_eq!(
+        fs::read(with_notes_dir.join(format!("v{ext_ver}/notes.zh-Hans.md"))).unwrap(),
+        "- 初次说明。\n".as_bytes()
+    );
 }

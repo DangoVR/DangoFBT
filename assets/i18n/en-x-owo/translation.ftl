@@ -3361,6 +3361,17 @@ settings-about-updates-previous_error-title = Pwevious update did not finish
 settings-about-updates-previous_error-dismiss = Dismiss
 settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
 settings-about-updates-progress_unknown = { $received } downwoaded
+settings-about-updates-package_status = Sheww { $shellVersion } (buiwd { $shellBuild }) · Package { $packageVersion } (buiwd { $packageBuild })
+settings-about-updates-fast_ota_badge = Quick update
+settings-about-updates-fast_ota_notice = Wightweight package update. Appwies on a quick westawt without wunning an instawwer~
+settings-about-updates-package_next_launch = Weady — appwies on next waunch~
+settings-about-updates-package_ready_notice = This update is downwoaded and wiww appwy automaticawwy on the next waunch~
+settings-about-updates-staged_package_notice = Package { $version } fwom { $channel } is awweady downwoaded and wiww activate on the next waunch~
+settings-about-updates-extensions_staged =
+    { $count ->
+    [one] 1 extension update is staged and wiww appwy on next waunch~
+    *[other] { $count } extension updates awe staged and wiww appwy on next waunch~
+    }
 app_update-title = Softwawe update
 app_update-ready-title = Update weady
 app_update-target_version = Tawget vewsion { $version }
@@ -3372,6 +3383,7 @@ app_update-download_background = Downwoad in backgwound
 app_update-ready-question = Westawt now to instaww the new vewsion?
 app_update-ready-later_hint = If you wait, the downwoaded update stays weady to instaww anytime.
 app_update-ready-not_now = Not now
+app_update-restart_later = Westawt watew
 app_update-ready-restart_now = Westawt and instaww
 app_update-steamvr_deferred_notice = SteamVR is wunning. { -app-name } wiww update and westawt now; if the OpenVR dwivew changed, it wiww finish updating aftew SteamVR cwoses.
 topbar-update-available = Update { $version }

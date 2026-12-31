@@ -102,6 +102,50 @@ if data.get("get-task-allow") is True and not allow_dev_sign:
 PY
 }
 
+strip_ipados_updater_packages() {
+  local target_path="$1"
+  python3 - "$target_path" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+target = Path(sys.argv[1])
+if target.is_file():
+    candidates = [target]
+elif target.is_dir():
+    candidates = sorted(
+        p for p in target.rglob("*.json")
+        if not p.is_symlink() and p.is_file() and p.name in {"nsh-updater.json", "app.json", "nsh.json"}
+    )
+else:
+    sys.exit(f"Missing iPadOS bundle or config path: {target}")
+
+for cfg_path in candidates:
+    raw = cfg_path.read_bytes()
+    try:
+        doc = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        sys.exit(f"{cfg_path}: invalid JSON while stripping updater.packages: {exc}")
+    if not isinstance(doc, dict):
+        continue
+    changed = False
+    if "packages" in doc:
+        del doc["packages"]
+        changed = True
+    updater = doc.get("updater")
+    if isinstance(updater, dict) and "packages" in updater:
+        del updater["packages"]
+        changed = True
+    if changed:
+        cfg_path.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    verify = json.loads(cfg_path.read_bytes())
+    if isinstance(verify, dict):
+        if "packages" in verify or (isinstance(verify.get("updater"), dict) and "packages" in verify["updater"]):
+            sys.exit(f"{cfg_path}: updater.packages must not remain in iPadOS bundle")
+PY
+}
+
 configure_ipados_build() {
   local variant=$1
   unset DANGOFBT_MOBILE_PACKAGE_ID
@@ -222,6 +266,7 @@ main() {
   fi
   mkdir "$stage/Payload"
   mv "$stage/base/DangoFBT.app" "$bundle"
+  strip_ipados_updater_packages "$bundle"
   ditto ios/Settings.bundle "$bundle/Settings.bundle"
   if [[ "$variant" == development ]]; then
     cp "$IPADOS_APP_PROFILE" "$bundle/embedded.mobileprovision"

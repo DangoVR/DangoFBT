@@ -216,6 +216,122 @@ def write_sha256sums(bundle, manifest=None):
     return digests
 
 
+def _parse_hex64(value, label, *, lowercase_only=False):
+    if not isinstance(value, str):
+        raise ValueError(f"{label} must be a 64-character hex SHA-256 digest")
+    candidate = value if lowercase_only else value.lower()
+    if not _HEX_64.fullmatch(candidate):
+        kind = "lowercase hex" if lowercase_only else "hex"
+        raise ValueError(f"{label} must be a 64-character {kind} SHA-256 digest")
+    return candidate
+
+
+def _parse_positive_size(value, label):
+    if type(value) is not int or value <= 0:
+        raise ValueError(f"{label} must be a positive integer")
+    return value
+
+
+def _expected_manifest_digests(manifest):
+    """Return {filename: (sha256, size_or_none)} for current-release files declared in latest.json."""
+    package = manifest.get("package")
+    shell_version = manifest["version"]
+    release_version = package["version"] if package is not None else shell_version
+    is_fast_ota = package is not None and release_version != shell_version
+
+    expected = {}
+
+    def record(name, sha256_val, size_val, label, *, require_size=True):
+        sha = _parse_hex64(sha256_val, f"{label}.sha256")
+        size = _parse_positive_size(size_val, f"{label}.size") if require_size else None
+        prev = expected.get(name)
+        if prev is not None and prev != (sha, size):
+            raise ValueError(f"Conflicting manifest declarations for {name!r}")
+        expected[name] = (sha, size)
+
+    for locale, entry in manifest.get("localizedNotes", {}).items():
+        name = _safe_url_filename(entry["url"], version=release_version if package is not None else None)
+        record(name, entry.get("sha256"), None, f"localizedNotes.{locale}", require_size=False)
+
+    if package is not None:
+        pkg_name = _safe_url_filename(package["url"], version=release_version, required_suffix=".nshpkg")
+        record(pkg_name, package.get("sha256"), package.get("size"), "package")
+        for idx, delta in enumerate(package.get("deltas", [])):
+            delta_name = _safe_url_filename(delta["url"], version=release_version, required_suffix=".delta")
+            record(delta_name, delta.get("sha256"), delta.get("size"), f"package.deltas[{idx}]")
+
+    for platform, asset in manifest.get("platforms", {}).items():
+        if package is not None:
+            if asset.get("sha256") is not None or asset.get("size") is not None or platform == "android":
+                asset_name = _safe_url_filename(
+                    asset["url"],
+                    version=release_version,
+                    earlier_version=shell_version if is_fast_ota else None,
+                )
+                if asset_name is not None:
+                    if asset.get("sha256") is not None or asset.get("size") is not None:
+                        record(asset_name, asset.get("sha256"), asset.get("size"), f"platforms.{platform}")
+                    for idx, delta in enumerate(asset.get("deltas", [])):
+                        delta_name = _safe_url_filename(delta["url"], version=release_version, required_suffix=".delta")
+                        record(delta_name, delta.get("sha256"), delta.get("size"), f"platforms.{platform}.deltas[{idx}]")
+                else:
+                    for delta in asset.get("deltas", []):
+                        delta_name = _safe_url_filename(
+                            delta["url"],
+                            version=release_version,
+                            required_suffix=".delta",
+                            earlier_version=shell_version,
+                        )
+                        if delta_name is not None:
+                            raise ValueError(
+                                f"Carried earlier platform {platform!r} must not place delta {delta_name!r} in v{release_version}"
+                            )
+        else:
+            if asset.get("sha256") is not None or asset.get("size") is not None:
+                asset_name = _safe_url_filename(asset["url"])
+                record(asset_name, asset.get("sha256"), asset.get("size"), f"platforms.{platform}")
+            for idx, delta in enumerate(asset.get("deltas", [])):
+                delta_name = _safe_url_filename(delta["url"], version=release_version, required_suffix=".delta")
+                record(delta_name, delta.get("sha256"), delta.get("size"), f"platforms.{platform}.deltas[{idx}]")
+
+    return expected
+
+
+def verify_manifest_digests(directory, manifest):
+    """Verify every current-release file on disk against the sha256 and size declared in latest.json."""
+    directory = Path(directory)
+    signed_abi = manifest.get("nativeAbiSha256")
+    if signed_abi is not None:
+        _parse_hex64(signed_abi, "nativeAbiSha256", lowercase_only=True)
+        abi_path = directory / "abi-fingerprint.json"
+        if abi_path.is_file() and not abi_path.is_symlink():
+            doc = validate_abi_fingerprint(abi_path)
+            if doc["nativeAbiSha256"] != signed_abi:
+                raise ValueError(
+                    f"abi-fingerprint.json nativeAbiSha256 {doc['nativeAbiSha256']} does not match signed latest.json {signed_abi}"
+                )
+
+    expected = _expected_manifest_digests(manifest)
+    verified = {}
+    for name, (expected_sha, expected_size) in sorted(expected.items()):
+        path = directory / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Missing required release file declared in latest.json: {name}")
+        actual_size = path.stat().st_size
+        if expected_size is not None and actual_size != expected_size:
+            raise ValueError(
+                f"Size mismatch for {name}: on disk {actual_size} bytes, latest.json declares {expected_size} bytes"
+            )
+        with path.open("rb") as source:
+            actual_sha = hashlib.file_digest(source, "sha256").hexdigest()
+        if actual_sha != expected_sha:
+            raise ValueError(
+                f"SHA-256 mismatch for {name}: on disk {actual_sha}, latest.json declares {expected_sha}"
+            )
+        verified[name] = (actual_size, actual_sha)
+    return verified
+
+
 def stage_current_release_files(source_dir, bundle, manifest=None):
     """Stage only current-release allowlisted files from source_dir into bundle, plus metadata and SHA256SUMS.txt."""
     source_dir = Path(source_dir)
@@ -223,6 +339,7 @@ def stage_current_release_files(source_dir, bundle, manifest=None):
     if manifest is None:
         manifest = json.loads((source_dir / "latest.json").read_bytes())
     names = sorted(allowlisted_bundle_names(source_dir, manifest))
+    verify_manifest_digests(source_dir, manifest)
     bundle.mkdir(parents=True, exist_ok=True)
     same_dir = source_dir.resolve() == bundle.resolve()
     for name in names:
@@ -253,6 +370,7 @@ def bundle_files(bundle, manifest):
         raise ValueError("Candidate bundle must contain only regular files")
     if sums.keys() != names or {p.name for p in entries} != names | {"metadata.json", "SHA256SUMS.txt"}:
         raise ValueError("Candidate files or checksums differ from the release allowlist")
+    verify_manifest_digests(bundle, manifest)
     files = {}
     for path in entries:
         with path.open("rb") as source:
@@ -356,5 +474,24 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--stage", type=Path)
     mode.add_argument("--publish", action="store_true")
+    mode.add_argument(
+        "--list-checksum-files",
+        action="store_true",
+        help="Print sorted allowlisted current-release filenames for SHA256SUMS.txt",
+    )
+    mode.add_argument(
+        "--finalize-bundle",
+        action="store_true",
+        help="Write metadata.json and SHA256SUMS.txt from the shared allowlist and verify bundle integrity",
+    )
     args = parser.parse_args()
-    verify_page(args.bundle, args.publish, args.stage)
+    if args.list_checksum_files:
+        manifest = json.loads((args.bundle / "latest.json").read_bytes())
+        for name in sorted(allowlisted_bundle_names(args.bundle, manifest)):
+            print(name)
+    elif args.finalize_bundle:
+        manifest = json.loads((args.bundle / "latest.json").read_bytes())
+        stage_current_release_files(args.bundle, args.bundle, manifest)
+        bundle_files(args.bundle, manifest)
+    else:
+        verify_page(args.bundle, args.publish, args.stage)

@@ -146,6 +146,10 @@ class ReleasePageTests(unittest.TestCase):
     def test_bundle_allows_nshpkg_deltas_and_optional_abi_sidecar(self):
         version = "27.1.0-beta.2"
         base = f"https://updates.example.org/dangofbt/releases/v{version}"
+        zip_bytes = b"zip-bytes"
+        win_delta = b"win-delta"
+        pkg_bytes = b"pkg-bytes"
+        pkg_delta = b"pkg-delta"
         manifest = {
             "id": "dev.dangovr.dangofbt",
             "version": version,
@@ -155,15 +159,15 @@ class ReleasePageTests(unittest.TestCase):
             "platforms": {
                 "windows-x86_64": {
                     "url": f"{base}/DangoFBT-{version}-windows-x86_64.zip",
-                    "sha256": "1" * 64,
-                    "size": 100,
+                    "sha256": hashlib.sha256(zip_bytes).hexdigest(),
+                    "size": len(zip_bytes),
                     "deltas": [
                         {
                             "from": "27.1.0-beta.1",
                             "base": "2" * 64,
                             "url": f"{base}/DangoFBT-{version}-windows-x86_64-from-27.1.0-beta.1.delta",
-                            "sha256": "3" * 64,
-                            "size": 20,
+                            "sha256": hashlib.sha256(win_delta).hexdigest(),
+                            "size": len(win_delta),
                             "result": "4" * 64,
                         }
                     ],
@@ -173,26 +177,26 @@ class ReleasePageTests(unittest.TestCase):
                 "version": version,
                 "build": 11,
                 "url": f"{base}/DangoFBT-{version}.nshpkg",
-                "sha256": "5" * 64,
-                "size": 50,
+                "sha256": hashlib.sha256(pkg_bytes).hexdigest(),
+                "size": len(pkg_bytes),
                 "minRuntime": "0.11.0",
                 "deltas": [
                     {
                         "from": "27.1.0-beta.1",
                         "base": "6" * 64,
                         "url": f"{base}/DangoFBT-{version}-from-27.1.0-beta.1.delta",
-                        "sha256": "7" * 64,
-                        "size": 10,
+                        "sha256": hashlib.sha256(pkg_delta).hexdigest(),
+                        "size": len(pkg_delta),
                         "result": "8" * 64,
                     }
                 ],
             },
         }
         extras = {
-            f"DangoFBT-{version}-windows-x86_64.zip": b"zip-bytes",
-            f"DangoFBT-{version}-windows-x86_64-from-27.1.0-beta.1.delta": b"win-delta",
-            f"DangoFBT-{version}.nshpkg": b"pkg-bytes",
-            f"DangoFBT-{version}-from-27.1.0-beta.1.delta": b"pkg-delta",
+            f"DangoFBT-{version}-windows-x86_64.zip": zip_bytes,
+            f"DangoFBT-{version}-windows-x86_64-from-27.1.0-beta.1.delta": win_delta,
+            f"DangoFBT-{version}.nshpkg": pkg_bytes,
+            f"DangoFBT-{version}-from-27.1.0-beta.1.delta": pkg_delta,
             "abi-fingerprint.json": b'{"nativeAbiSha256":"' + b"9" * 64 + b'","fileCount":10}\n',
         }
         with tempfile.TemporaryDirectory() as directory:
@@ -215,6 +219,8 @@ class ReleasePageTests(unittest.TestCase):
         ota_version = "27.1.0-main.25"
         cur_base = f"https://updates.example.org/dangofbt/releases/v{ota_version}"
         old_base = f"https://updates.example.org/dangofbt/releases/v{shell_version}"
+        ota_pkg = b"ota-pkg"
+        ota_delta = b"ota-delta"
         manifest = {
             "id": "dev.dangovr.dangofbt",
             "version": shell_version,
@@ -233,24 +239,24 @@ class ReleasePageTests(unittest.TestCase):
                 "version": ota_version,
                 "build": 25,
                 "url": f"{cur_base}/DangoFBT-{ota_version}.nshpkg",
-                "sha256": "5" * 64,
-                "size": 50,
+                "sha256": hashlib.sha256(ota_pkg).hexdigest(),
+                "size": len(ota_pkg),
                 "minRuntime": "0.11.0",
                 "deltas": [
                     {
                         "from": shell_version,
                         "base": "6" * 64,
                         "url": f"{cur_base}/DangoFBT-{ota_version}-from-{shell_version}.delta",
-                        "sha256": "7" * 64,
-                        "size": 10,
+                        "sha256": hashlib.sha256(ota_delta).hexdigest(),
+                        "size": len(ota_delta),
                         "result": "8" * 64,
                     }
                 ],
             },
         }
         extras = {
-            f"DangoFBT-{ota_version}.nshpkg": b"ota-pkg",
-            f"DangoFBT-{ota_version}-from-{shell_version}.delta": b"ota-delta",
+            f"DangoFBT-{ota_version}.nshpkg": ota_pkg,
+            f"DangoFBT-{ota_version}-from-{shell_version}.delta": ota_delta,
         }
         with tempfile.TemporaryDirectory() as directory:
             bundle = self._write_bundle(directory, manifest, extras)
@@ -306,6 +312,9 @@ class ReleasePageTests(unittest.TestCase):
         ota_version = "27.1.0-main.25"
         cur_base = f"https://updates.example.org/dangofbt/releases/v{ota_version}"
         old_base = f"https://updates.example.org/dangofbt/releases/v{shell_version}"
+        notes_zh = b"- notes\n"
+        ota_pkg = b"ota-pkg"
+        ota_delta = b"ota-delta"
         manifest = {
             "id": "dev.dangovr.dangofbt",
             "version": shell_version,
@@ -316,7 +325,7 @@ class ReleasePageTests(unittest.TestCase):
             "localizedNotes": {
                 "zh-Hans": {
                     "url": f"{cur_base}/notes.zh-Hans.md",
-                    "sha256": "c" * 64,
+                    "sha256": hashlib.sha256(notes_zh).hexdigest(),
                 }
             },
             "platforms": {
@@ -330,16 +339,16 @@ class ReleasePageTests(unittest.TestCase):
                 "version": ota_version,
                 "build": 25,
                 "url": f"{cur_base}/DangoFBT-{ota_version}.nshpkg",
-                "sha256": "5" * 64,
-                "size": 50,
+                "sha256": hashlib.sha256(ota_pkg).hexdigest(),
+                "size": len(ota_pkg),
                 "minRuntime": "0.11.0",
                 "deltas": [
                     {
                         "from": shell_version,
                         "base": "6" * 64,
                         "url": f"{cur_base}/DangoFBT-{ota_version}-from-{shell_version}.delta",
-                        "sha256": "7" * 64,
-                        "size": 10,
+                        "sha256": hashlib.sha256(ota_delta).hexdigest(),
+                        "size": len(ota_delta),
                         "result": "8" * 64,
                     }
                 ],

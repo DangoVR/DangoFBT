@@ -3420,6 +3420,19 @@ settings-about-updates-previous_error-title = Предыдущее обновл�
 settings-about-updates-previous_error-dismiss = Скрыть
 settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
 settings-about-updates-progress_unknown = Загружено { $received }
+settings-about-updates-package_status = Оболочка { $shellVersion } (сборка { $shellBuild }) · Пакет { $packageVersion } (сборка { $packageBuild })
+settings-about-updates-fast_ota_badge = Быстрое обновление
+settings-about-updates-fast_ota_notice = Лёгкое обновление пакета. Применяется после быстрого перезапуска без запуска установщика.
+settings-about-updates-package_next_launch = Готово — применится при следующем запуске.
+settings-about-updates-package_ready_notice = Это обновление уже загружено и применится автоматически при следующем запуске.
+settings-about-updates-staged_package_notice = Пакет { $version } из канала { $channel } уже загружен и активируется при следующем запуске.
+settings-about-updates-extensions_staged =
+    { $count ->
+    [one] Подготовлено { $count } обновление расширения — оно применится при следующем запуске.
+    [few] Подготовлено { $count } обновления расширений — они применятся при следующем запуске.
+    [many] Подготовлено { $count } обновлений расширений — они применятся при следующем запуске.
+    *[other] Подготовлено { $count } обновлений расширений — они применятся при следующем запуске.
+    }
 app_update-title = Обновление программы
 app_update-ready-title = Обновление готово
 app_update-target_version = Целевая версия { $version }
@@ -3431,6 +3444,7 @@ app_update-download_background = Загрузить в фоне
 app_update-ready-question = Перезапустить сейчас для установки новой версии?
 app_update-ready-later_hint = Загруженное обновление сохранится и его можно будет установить позже в любой момент.
 app_update-ready-not_now = Не сейчас
+app_update-restart_later = Перезапустить позже
 app_update-ready-restart_now = Перезапустить и установить
 app_update-steamvr_deferred_notice = SteamVR запущен. { -app-name } обновится и перезапустится сейчас; если драйвер OpenVR изменился, его обновление завершится автоматически после закрытия SteamVR.
 topbar-update-available = Обновить { $version }

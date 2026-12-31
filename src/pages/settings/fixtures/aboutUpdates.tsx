@@ -1,6 +1,7 @@
 import { cleanup, host, mount, platform, signal, Text, View, windowSize } from "nsh";
 import { NativeI18n } from "dangofbt-native";
 import { APP_NAME, RELEASES_URL } from "../../../brand";
+import { AppUpdateDialog } from "../../../components/AppUpdateDialog";
 import {
   createAppUpdateController,
   type AppUpdateActivityBlockers,
@@ -13,9 +14,10 @@ import { SettingsRouter } from "../SettingsRouter";
 import type { SettingsBackend } from "../settingsBackend";
 
 function AboutUpdatesFixture() {
-  const { mode, locale = "en" } = (host.params ?? {}) as {
-    mode?: "older" | "unpublished" | "android-switch" | "no-updater" | "preview";
+  const { mode, locale = "en", deferPackageDownload = false } = (host.params ?? {}) as {
+    mode?: "older" | "unpublished" | "android-switch" | "no-updater" | "preview" | "package-ota" | "mobile-package-ota" | "package-switch-ota";
     locale?: string;
+    deferPackageDownload?: boolean;
   };
   const store = createEngineStore({
     onOverview: () => () => {},
@@ -30,9 +32,11 @@ function AboutUpdatesFixture() {
   cleanup(() => store.dispose());
 
   const router = createRouter("/settings/about", windowSize().width);
-  const comparison = mode !== undefined && mode !== "no-updater";
+  const isPackageSwitch = mode === "package-switch-ota";
+  const isPackageOta = mode === "package-ota" || mode === "mobile-package-ota" || isPackageSwitch;
+  const comparison = mode !== undefined && mode !== "no-updater" && !isPackageOta;
   const runningVersion = mode === "older" ? "26.12.0-beta.10" : comparison ? "27.12.10-main.65535" : "26.12.0";
-  const runningBuild = comparison && mode !== "older" ? 65535 : 123;
+  const runningBuild = comparison && mode !== "older" ? 65535 : isPackageOta ? 20 : 123;
   const buildInfo = {
     name: APP_NAME,
     version: runningVersion,
@@ -40,28 +44,30 @@ function AboutUpdatesFixture() {
     gitSha: "abc12345".repeat(5),
     buildTime: "2026-12-20T12:00:00Z",
   };
-  const channel = signal<UpdateChannel>(comparison ? "beta" : "stable");
+  const channel = signal<UpdateChannel>(comparison || isPackageSwitch ? "beta" : "stable");
   const autoCheck = signal(false);
   const lastCheckAt = signal(0);
   const quitCount = signal(0);
   const handoffCount = signal(0);
+  const packageRestartCount = signal(0);
   const blockers = signal<AppUpdateActivityBlockers>({
-    bvhRecording: true,
+    bvhRecording: !isPackageOta,
     motionRecording: false,
     calibrating: false,
     firmwareFlashing: false,
-    steamvrRunning: false,
-    connectedTrackers: 2,
+    steamvrRunning: isPackageOta,
+    connectedTrackers: isPackageOta ? 0 : 2,
   });
 
   let downloadAttempt = 0;
   let cancelDownloadReject: ((err: Error) => void) | null = null;
+  let finishPackageDownload: (() => void) | null = null;
 
-  const isManagedSystem = !comparison && platform.os === "linux";
-  const mobile = mode === "android-switch" || (mode === "preview" && platform.os === "android");
-  const isSetup = (!comparison || mode === "preview") && !isManagedSystem && !mobile;
+  const isManagedSystem = !comparison && !isPackageOta && platform.os === "linux";
+  const mobile = mode === "android-switch" || mode === "mobile-package-ota" || (mode === "preview" && platform.os === "android");
+  const isSetup = (!comparison || mode === "preview") && !isManagedSystem && !mobile && !isPackageOta;
   const releaseVersion = (ch: string) => ch === "nightly" ? "27.1.0-main.124"
-    : ch === "beta" ? (comparison ? "26.12.0-beta.9" : "27.1.0-beta.1") : "26.12.1";
+    : ch === "beta" ? (isPackageSwitch ? "26.12.2-beta.25" : comparison ? "26.12.0-beta.9" : "27.1.0-beta.1") : isPackageOta ? "26.12.2" : "26.12.1";
 
   const updates = createAppUpdateController({
     session: {
@@ -76,19 +82,28 @@ function AboutUpdatesFixture() {
         runningBuild,
         defaultChannel: mode === "older" ? "beta" : comparison ? "nightly" : "stable",
         availableChannels: ["stable", "beta", "nightly"],
+        channelUrls: {
+          stable: "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+          beta: "https://updates.dangovr.dev/dangofbt/beta/latest.json",
+          nightly: "https://updates.dangovr.dev/dangofbt/nightly/latest.json",
+        },
+        extensionsOrigin: isPackageOta ? "https://updates.dangovr.dev/dangofbt/extensions" : null,
         extraUserEntries: [],
         failureLog: isSetup ? "2026-12-19 installer helper exit 1603" : null,
       }),
       appUpdateActivityBlockers: () => blockers(),
       checkAppUpdate: async (ch) => {
         if (mode === "unpublished") return { status: "unpublished" };
+        if (isPackageSwitch && ch === "stable") {
+          return { status: "current", channel: ch, version: "26.12.1", build: 21, notes: null };
+        }
         const version = releaseVersion(ch);
         const notes = isManagedSystem ? "Managed release notes." : `Release notes for ${ch} update.`;
         return {
           status: mode === "older" ? "older" : ch === "stable" ? "newer" : "switch",
           channel: ch,
           version,
-          build: comparison && ch === "beta" ? 120 : 124,
+          build: isPackageSwitch ? 25 : isPackageOta ? 22 : comparison && ch === "beta" ? 120 : 124,
           commitSha: "def67890".repeat(5),
           notes,
           releasePage: ch === "nightly"
@@ -139,6 +154,51 @@ function AboutUpdatesFixture() {
     },
     platformOs: mobile ? "android" : isSetup ? "windows" : platform.os,
     desktopSelfUpdateSupported: !mobile,
+    updater: isPackageOta ? {
+      shellInfo: () => ({ version: "26.12.0", build: 20, nshVersion: "0.11.1", packages: true }),
+      runningPackage: () => ({ version: "26.12.1", build: 21 }),
+      checkForUpdate: async () => null,
+      downloadUpdate: async () => {},
+      installAndRestart: async () => {},
+      checkForPackage: async (pkgOpts) => {
+        if (isPackageSwitch) {
+          if (!pkgOpts?.url?.includes("/beta/")) return null;
+          return {
+            version: "26.12.2-beta.25",
+            build: 25,
+            notes: "Beta Fast OTA switch notes.",
+            size: 320_000,
+          };
+        }
+        return {
+          version: "26.12.2",
+          build: 22,
+          notes: "Fast OTA hotfix notes.",
+          size: 320_000,
+        };
+      },
+      downloadPackage: async (onProgress) => {
+        onProgress?.({ received: 160_000, total: 320_000 });
+        if (deferPackageDownload) {
+          await new Promise<void>((resolve) => {
+            finishPackageDownload = () => {
+              onProgress?.({ received: 320_000, total: 320_000 });
+              resolve();
+            };
+          });
+          return;
+        }
+        onProgress?.({ received: 320_000, total: 320_000 });
+      },
+      restartToPackage: async () => {
+        packageRestartCount.set(packageRestartCount() + 1);
+      },
+      installedExtensions: () => [
+        { id: "dev.dangovr.slimenrf", version: "1.0.0", build: 1, api: "2.0", state: "running" },
+      ],
+      checkForExtension: async (id) => ({ id, version: "1.1.0", build: 2, notes: "Extension fix", size: 48_000 }),
+      downloadExtension: async () => {},
+    } : undefined,
     locale: () => store.locale(),
     channel: () => channel(),
     autoCheckUpdates: () => autoCheck(),
@@ -153,6 +213,11 @@ function AboutUpdatesFixture() {
     openDownloadUrl: async () => ({ opened: !isManagedSystem }),
   });
   cleanup(() => updates.dispose());
+  host.on("finishPackageDownload", () => {
+    const done = finishPackageDownload;
+    finishPackageDownload = null;
+    done?.();
+  });
 
   const settings: SettingsBackend = {
     values: () => ({
@@ -203,7 +268,33 @@ function AboutUpdatesFixture() {
         <Text testID="fixture-quit" class="text-(length:--type-xs) text-muted-foreground">
           {`quit:${quitCount()}`}
         </Text>
+        <Text testID="fixture-pkg-restart" class="text-(length:--type-xs) text-muted-foreground">
+          {`pkgRestart:${packageRestartCount()}`}
+        </Text>
+        <If when={isPackageOta}>
+          <Button
+            testID="fixture-open-dialog"
+            size="sm"
+            variant="ghost"
+            label="open-dialog"
+            onPress={() => updates.openPrompt()}
+          />
+          <Button
+            testID="fixture-finish-package-download"
+            size="sm"
+            variant="ghost"
+            label="finish-pkg-dl"
+            onPress={() => {
+              const done = finishPackageDownload;
+              finishPackageDownload = null;
+              done?.();
+            }}
+          />
+        </If>
       </View>
+      <If when={isPackageOta}>
+        <AppUpdateDialog updates={updates} buildInfo={buildInfo} t={store.t} />
+      </If>
     </View>
   );
 }

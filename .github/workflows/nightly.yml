@@ -32,10 +32,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CI_RUN_ID: ${{ github.event.workflow_run.id }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          MAIN_FAST_OTA: ${{ vars.DANGOFBT_MAIN_FAST_OTA == 'true' }}
         run: |
           set -euo pipefail
           selected=$(python3 tools/dangofbt-release/preview_source.py --repo "$GITHUB_REPOSITORY" \
             --repo-root . --ci-run-id "$CI_RUN_ID" --sha "$HEAD_SHA")
           if [[ "$selected" == true ]]; then
-            gh workflow run release.yml --ref main -f channel=nightly -f ci_run_id="$CI_RUN_ID" -f ref="$HEAD_SHA"
+            gh workflow run release.yml --ref main -f channel=nightly -f ci_run_id="$CI_RUN_ID" -f ref="$HEAD_SHA" -f auto_fast_ota="$MAIN_FAST_OTA"
           fi

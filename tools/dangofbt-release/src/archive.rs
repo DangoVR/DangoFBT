@@ -227,6 +227,12 @@ pub fn validate_updater_config(
                 ));
             }
         }
+        if config.source != Some(nsh_updater::UpdateSource::Runtime) && !config.runtime_packages() {
+            return Err(Error::Archive(
+                "nsh-updater.json packages with non-empty roots requires \"source\": \"runtime\" (on packages or top-level updater) for Beta/Nightly checkForPackage({ url })"
+                    .into(),
+            ));
+        }
         if require_app_source && packages.allow_http {
             return Err(Error::Archive(
                 "nsh-updater.json packages.allowHttp must be false in release archives".into(),

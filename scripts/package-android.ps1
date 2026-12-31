@@ -304,7 +304,41 @@ Write-Host "`n== $NshExe $($argsList -join ' ')" -ForegroundColor Cyan
 $previousPackageId = $env:DANGOFBT_MOBILE_PACKAGE_ID
 $previousBuildTime = $env:DANGOFBT_BUILD_TIME_UTC
 $previousGitSha = $env:DANGOFBT_BUILD_GIT_SHA
+$nshJsonPath = Join-Path $PWD "nsh.json"
+$originalNshJsonBytes = $null
 try {
+    $overridePublicKey = if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_UPDATER_PUBLIC_KEY)) { $env:DANGOFBT_UPDATER_PUBLIC_KEY.Trim() } else { $null }
+    $overrideUrl = if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_UPDATER_URL)) { $env:DANGOFBT_UPDATER_URL.Trim() } else { $null }
+    $overrideBetaUrl = if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_UPDATER_BETA_URL)) { $env:DANGOFBT_UPDATER_BETA_URL.Trim() } else { $null }
+    $overrideNightlyUrl = if (-not [string]::IsNullOrWhiteSpace($env:DANGOFBT_UPDATER_NIGHTLY_URL)) { $env:DANGOFBT_UPDATER_NIGHTLY_URL.Trim() } else { $null }
+    $hasUpdaterOverride = ($null -ne $overridePublicKey) -or ($null -ne $overrideUrl) -or ($null -ne $overrideBetaUrl) -or ($null -ne $overrideNightlyUrl)
+    if ($hasUpdaterOverride -and (Test-Path -LiteralPath $nshJsonPath -PathType Leaf)) {
+        $utf8NoBom = [Text.UTF8Encoding]::new($false)
+        $originalNshJsonBytes = [IO.File]::ReadAllBytes($nshJsonPath)
+        $manifest = [IO.File]::ReadAllText($nshJsonPath, $utf8NoBom) | ConvertFrom-Json
+        if (-not $manifest.PSObject.Properties['updater'] -or $null -eq $manifest.updater) {
+            $manifest | Add-Member -NotePropertyName 'updater' -NotePropertyValue ([PSCustomObject]@{}) -Force
+        }
+        if ($null -ne $overridePublicKey) {
+            $manifest.updater | Add-Member -NotePropertyName 'publicKey' -NotePropertyValue $overridePublicKey -Force
+        }
+        if ($null -ne $overrideUrl) {
+            $manifest.updater | Add-Member -NotePropertyName 'url' -NotePropertyValue $overrideUrl -Force
+        }
+        if (($null -ne $overrideBetaUrl) -or ($null -ne $overrideNightlyUrl)) {
+            if (-not $manifest.updater.PSObject.Properties['channels'] -or $null -eq $manifest.updater.channels) {
+                $manifest.updater | Add-Member -NotePropertyName 'channels' -NotePropertyValue ([PSCustomObject]@{}) -Force
+            }
+            if ($null -ne $overrideBetaUrl) {
+                $manifest.updater.channels | Add-Member -NotePropertyName 'beta' -NotePropertyValue $overrideBetaUrl -Force
+            }
+            if ($null -ne $overrideNightlyUrl) {
+                $manifest.updater.channels | Add-Member -NotePropertyName 'nightly' -NotePropertyValue $overrideNightlyUrl -Force
+            }
+        }
+        [IO.File]::WriteAllText($nshJsonPath, (($manifest | ConvertTo-Json -Depth 20) + "`n"), $utf8NoBom)
+    }
+
     $env:DANGOFBT_MOBILE_PACKAGE_ID = if ($ReleaseUpdates -or ($hasKeystore -and -not $debugKey)) { $AndroidId } else { $null }
     if ([string]::IsNullOrWhiteSpace($previousBuildTime)) {
         $env:DANGOFBT_BUILD_TIME_UTC = if ([string]::IsNullOrWhiteSpace($env:SLIMEVR_BUILD_TIME_UTC)) {
@@ -326,6 +360,9 @@ try {
     & $NshExe @argsList
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
+    if ($null -ne $originalNshJsonBytes) {
+        [IO.File]::WriteAllBytes($nshJsonPath, $originalNshJsonBytes)
+    }
     $env:DANGOFBT_MOBILE_PACKAGE_ID = $previousPackageId
     $env:DANGOFBT_BUILD_TIME_UTC = $previousBuildTime
     $env:DANGOFBT_BUILD_GIT_SHA = $previousGitSha

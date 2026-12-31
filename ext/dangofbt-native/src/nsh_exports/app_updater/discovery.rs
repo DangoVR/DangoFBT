@@ -124,8 +124,7 @@ pub(in crate::nsh_exports) fn validate_update_url(
     }
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub(super) fn derive_announcements_url(updater_url: &str) -> Option<String> {
+pub(super) fn derive_feed_origin(updater_url: &str) -> Option<String> {
     let trimmed = updater_url.trim();
     let without_query = trimmed.split(['?', '#']).next()?;
     let (scheme, rest) = without_query.split_once("://")?;
@@ -142,9 +141,18 @@ pub(super) fn derive_announcements_url(updater_url: &str) -> Option<String> {
         return None;
     }
     let base_path = &without_manifest[..channel_slash];
-    Some(format!(
-        "{scheme}://{authority}{base_path}/announcements/latest.json"
-    ))
+    let origin = format!("{scheme}://{authority}{base_path}");
+    validate_update_url(&origin, is_loopback_http_url(&origin)).ok()?;
+    Some(origin)
+}
+
+pub(super) fn derive_extensions_origin(updater_url: &str) -> Option<String> {
+    derive_feed_origin(updater_url).map(|origin| format!("{origin}/extensions"))
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(super) fn derive_announcements_url(updater_url: &str) -> Option<String> {
+    derive_feed_origin(updater_url).map(|origin| format!("{origin}/announcements/latest.json"))
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

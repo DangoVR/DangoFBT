@@ -105,6 +105,8 @@ fn build_environment_json(config_dir: &std::path::Path) -> JsonValue {
         "runningBuild": running_build(),
         "defaultChannel": default_update_channel(),
         "availableChannels": assessment.available_channels,
+        "channelUrls": assessment.channel_urls,
+        "extensionsOrigin": assessment.extensions_origin,
         "extraUserEntries": assessment.extra_user_entries,
         "failureLog": failure_log,
     })

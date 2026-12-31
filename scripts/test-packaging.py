@@ -940,8 +940,24 @@ class TestWindowsAndAndroidScriptInvariants(unittest.TestCase):
             "--keystore",
             "--key-alias",
             "$env:NSH_KEYSTORE_PASSWORD",
+            "DANGOFBT_UPDATER_PUBLIC_KEY",
+            "DANGOFBT_UPDATER_URL",
+            "DANGOFBT_UPDATER_BETA_URL",
+            "DANGOFBT_UPDATER_NIGHTLY_URL",
+            "originalNshJsonBytes",
+            "ConvertTo-Json -Depth 20",
+            "[IO.File]::WriteAllBytes($nshJsonPath, $originalNshJsonBytes)",
         ):
             self.assertIn(token, text)
+        # Override mutation and restoration must stay inside try/finally around nsh package.
+        self.assertLess(
+            text.index("$originalNshJsonBytes = [IO.File]::ReadAllBytes($nshJsonPath)"),
+            text.index("& $NshExe @argsList"),
+        )
+        self.assertLess(
+            text.index("finally {"),
+            text.index("[IO.File]::WriteAllBytes($nshJsonPath, $originalNshJsonBytes)"),
+        )
         # Keystore password must come solely from env var (no CLI parameter, no argv flag).
         self.assertNotIn("$KeystorePassword", text)
         self.assertNotIn("--keystore-password", text)
@@ -990,6 +1006,91 @@ class TestMobileBuilds(unittest.TestCase):
                     else:
                         self.assertEqual(proc.returncode, 0, proc.stderr)
                         self.assertIn(f"updates=[{expected}] {'a' * 40} 2026-12-01T12:34:56Z", proc.stdout)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "requires PowerShell")
+    def test_android_updater_overrides_preserve_packages_and_restore_nsh_json(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "scripts").mkdir()
+            script = shutil.copy(PACKAGE_ANDROID_PS1, root / "scripts")
+            # Warmup bypass so the mock probe only handles `nsh package`.
+            (root / ".nsh" / "types" / "nsh").mkdir(parents=True)
+            (root / ".nsh" / "tsconfig.json").write_text("{}", encoding="utf-8")
+            (root / ".nsh" / "types" / "nsh" / "globals.d.ts").write_text("", encoding="utf-8")
+            (root / ".nsh" / "types" / "dangofbt-native.d.ts").write_text("", encoding="utf-8")
+
+            original_manifest = {
+                "name": "DangoFBT",
+                "id": "dev.dangovr.dangofbt",
+                "version": "26.12.0-beta.9",
+                "build": 20,
+                "updater": {
+                    "url": "https://old.example/stable/latest.json",
+                    "channels": {
+                        "beta": "https://old.example/beta/latest.json",
+                        "nightly": "https://old.example/nightly/latest.json",
+                    },
+                    "publicKey": TEST_KEY_A,
+                    "packages": {
+                        "roots": [TEST_KEY_C],
+                        "source": "runtime",
+                    },
+                },
+            }
+            original_bytes = (json.dumps(original_manifest, indent=2) + "\n").encode("utf-8")
+            nsh_json_path = root / "nsh.json"
+            nsh_json_path.write_bytes(original_bytes)
+
+            captured_path = root / "seen-nsh.json"
+            probe = root / "capture-manifest.ps1"
+            probe.write_text(
+                'Copy-Item -LiteralPath "nsh.json" -Destination "' + str(captured_path) + '" -Force\n'
+                'if ($env:MOCK_NSH_FAIL -eq "1") { exit 42 }\n'
+                "exit 0\n",
+                encoding="utf-8",
+            )
+
+            base_env = clean_updater_env({
+                "USERPROFILE": folder,
+                "ANDROID_HOME": folder,
+                "ANDROID_NDK_HOME": folder,
+                "LIBCLANG_PATH": folder,
+                "DANGOFBT_UPDATER_PUBLIC_KEY": TEST_KEY_B,
+                "DANGOFBT_UPDATER_URL": "https://override.example/stable/latest.json",
+                "DANGOFBT_UPDATER_BETA_URL": "https://override.example/beta/latest.json",
+                "DANGOFBT_UPDATER_NIGHTLY_URL": "https://override.example/nightly/latest.json",
+                "DANGOFBT_BUILD_GIT_SHA": "a" * 40,
+                "DANGOFBT_BUILD_TIME_UTC": "2026-12-01T12:34:56Z",
+            })
+
+            # 1. Success path: overrides applied during `nsh package`, packages preserved, nsh.json restored bit-for-bit.
+            ok = subprocess.run(
+                ["pwsh", "-NoProfile", "-File", script, "-SkipGlueCheck", "-ReleaseUpdates", "-NshExe", probe],
+                cwd=root,
+                env=base_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr + ok.stdout)
+            seen = json.loads(captured_path.read_text(encoding="utf-8"))
+            self.assertEqual(seen["updater"]["publicKey"], TEST_KEY_B)
+            self.assertEqual(seen["updater"]["url"], "https://override.example/stable/latest.json")
+            self.assertEqual(seen["updater"]["channels"]["beta"], "https://override.example/beta/latest.json")
+            self.assertEqual(seen["updater"]["channels"]["nightly"], "https://override.example/nightly/latest.json")
+            self.assertEqual(seen["updater"]["packages"], {"roots": [TEST_KEY_C], "source": "runtime"})
+            self.assertEqual(nsh_json_path.read_bytes(), original_bytes)
+
+            # 2. Failure path: non-zero `nsh package` exit still restores nsh.json unconditionally.
+            fail_env = dict(base_env, MOCK_NSH_FAIL="1")
+            failed = subprocess.run(
+                ["pwsh", "-NoProfile", "-File", script, "-SkipGlueCheck", "-ReleaseUpdates", "-NshExe", probe],
+                cwd=root,
+                env=fail_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(failed.returncode, 42)
+            self.assertEqual(nsh_json_path.read_bytes(), original_bytes)
 
     def test_ipados_build_identity(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

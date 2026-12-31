@@ -15,7 +15,53 @@ This creates two files:
 - `dangofbt-updates.pub`: 32-byte base64 Ed25519 public key configured in `nsh.json` (`updater.publicKey`), embedded into packaged apps (`nsh/assets/nsh-updater.json`), and stored as repository variable `DANGOFBT_UPDATER_PUBLIC_KEY`.
 - `dangofbt-updates.secret`: 32-byte base64 Ed25519 signing seed. Keep it outside any git repository (`0600`) and store an encrypted recovery copy offline. For CI signing, set `DANGOFBT_UPDATER_SECRET_KEY` only in the signing environments below.
 
-If NSH `.nshpkg` or TSX OTA bundles (`updater.packages.roots`) are enabled later, keep that two-tier offline root and certified release keypair (`nsh keygen` and `nsh certify --apps dev.dangovr.dangofbt`) separate from the full-app manifest keypair.
+### Signed `.nshpkg` package and extension keys
+
+Keep `.nshpkg` code-package signing separate from the Ed25519 manifest keypair using NSH's two-tier root + certified release key model:
+
+```sh
+# 1. App package (.nshpkg) root (offline) + certified release key for dev.dangovr.dangofbt
+nsh keygen dangofbt-pkg-root
+nsh keygen dangofbt-pkg-release
+nsh certify \
+  --root dangofbt-pkg-root.secret \
+  --key dangofbt-pkg-release.pub \
+  --apps dev.dangovr.dangofbt \
+  -o dangofbt-pkg-release.cert
+
+# 2. Optional official extensions root (offline) + certified release key for SlimeNRF extensions
+nsh keygen dangofbt-ext-root
+nsh keygen dangofbt-ext-release
+nsh certify \
+  --root dangofbt-ext-root.secret \
+  --key dangofbt-ext-release.pub \
+  --apps dev.dangovr.slimenrf \
+  --apps 'dev.dangovr.slimenrf.*' \
+  -o dangofbt-ext-release.cert
+```
+
+Configure the resulting keys as follows:
+
+- Put `dangofbt-pkg-root.pub` in `nsh.json` under `updater.packages` with BOTH `"roots"` and `"source": "runtime"` (required by NSH 0.11.1 `checkForPackage({ url })` for Beta/Nightly channel overrides and enforced by `dangofbt-release inspect-archive`), and set repository variable `DANGOFBT_PKG_ROOT_PUBLIC_KEY`. Keep `dangofbt-pkg-root.secret` offline:
+
+```json
+"updater": {
+  "url": "https://updates.dangovr.dev/dangofbt/stable/latest.json",
+  "channels": {
+    "beta": "https://updates.dangovr.dev/dangofbt/beta/latest.json",
+    "nightly": "https://updates.dangovr.dev/dangofbt/nightly/latest.json"
+  },
+  "publicKey": "<dangofbt-updates.pub>",
+  "packages": {
+    "roots": ["<dangofbt-pkg-root.pub>"],
+    "source": "runtime"
+  }
+}
+```
+
+- Store `dangofbt-pkg-release.secret` and `dangofbt-pkg-release.cert` as environment secrets `DANGOFBT_PKG_SIGN_KEY` and `DANGOFBT_PKG_SIGN_CERT` in both `main-sign` and `release-sign`, then set repository variable `DANGOFBT_PKG_SIGN_ENABLED=true`.
+- For optional official extensions (`extensions/slimenrf-manager`, `extensions/slimenrf-devtools`), put `dangofbt-ext-root.pub` in `nsh.json` (`extensions.roots`) and optional repository variable `DANGOFBT_EXT_ROOT_PUBLIC_KEY`, store `dangofbt-ext-release.secret` and `dangofbt-ext-release.cert` as environment secrets `DANGOFBT_EXT_SIGN_KEY` and `DANGOFBT_EXT_SIGN_CERT` in both `main-sign` and `release-sign`, and set repository variable `DANGOFBT_EXT_SIGN_ENABLED=true` (requires `DANGOFBT_PKG_SIGN_ENABLED=true` because `build-package` builds both app and extension `.nshpkg` artifacts).
+- `nsh certify` uses dot-delimited wildcards (`dev.dangovr.slimenrf.*`), so cover both `dev.dangovr.slimenrf` and `dev.dangovr.slimenrf.*` explicitly rather than `dev.dangovr.slimenrf*`.
 
 Key hygiene rules:
 
@@ -38,17 +84,18 @@ Leave `embedded_public_key` empty for ordinary releases. Even on Main, supplying
 
 | Job | GitHub Environment | Trust boundary and access |
 |---|---|---|
-| `validate` | *(none)* | Uses trusted tooling from `github.sha` to read the requested source as data in a separate directory. Can read CI runs and write build reservations. No signing secrets. |
-| `build-windows`, `build-linux`, `build-macos`, `build-android`, `build-server` | *(none)* | Build the validated source SHA with the same stamped manifests, lockfiles, UTC timestamp and public key. Read-only token, no signing secrets. |
+| `validate` | *(none)* | Uses trusted tooling from `github.sha` to read the requested source as data in a separate directory, compute `nativeAbiSha256`, verify live-channel ABI equivalence against the cryptographically verified signed `latest.json` (`nativeAbiSha256`) on `fast_ota=true` or `auto_fast_ota=true`, read CI runs, and write build reservations. No signing secrets. |
+| `build-windows`, `build-linux`, `build-macos`, `build-android`, `build-server`, `build-package` | *(none)* | Build the validated source SHA with the same stamped manifests, lockfiles, UTC timestamp and public key. `build-package` builds ephemerally signed `.nshpkg` outputs (and optional official extensions) with throwaway keys so untrusted `build.rs` code never sees production secrets. Read-only token, no signing secrets. |
 | `sign-windows`, `sign-macos` | `main-sign` or `release-sign` | When enabled, build `dangofbt-release` from `github.sha` only, never `github.ref` or `inputs.ref`. Run Windows Authenticode signing or macOS Developer ID signing and notarization. |
-| `stage-release` | `main-sign` or `release-sign` | Builds `dangofbt-release` from `github.sha` only. Downloads artifacts into isolated directories, aligns and signs the Android APK, inspects Windows and macOS archives, signs the Ed25519 update manifest, and assembles the candidate with an explicit allowlist. |
-| `promote-channel` | `main-promote` or `release-promote` | Serializes promotions globally (`release-promote-production`). Checks out only `github.sha`, validates `promote_run_id` provenance via the GitHub API, derives version and build from the signed manifest and verified archives, and verifies anonymous HTTPS downloads before switching feeds. |
+| `stage-release` | `main-sign` or `release-sign` | Builds `dangofbt-release` from `github.sha` only. Downloads artifacts into isolated directories, aligns and signs the Android APK, re-signs `.nshpkg` packages (and optional extensions) via `nsh publish <pkg>` without running source code, verifies with `nsh verify --root`, builds signed official extension feeds (`staged-extensions-candidate`) via `build-extension-manifest`, fetches verified prior baselines for native zstd deltas, inspects Windows and macOS archives, signs the Ed25519 update manifest, and finalizes `metadata.json` and `SHA256SUMS.txt` through `release_page.py`. |
+| `promote-channel` | `main-promote` or `release-promote` | Serializes promotions globally (`release-promote-production`). Checks out only `github.sha`, validates `promote_run_id` provenance via the GitHub API, derives version and build from the signed manifest and verified archives, requests the promotion service (which verifies hosted files over HTTPS before switching feeds atomically), and verifies the published release files via anonymous HTTPS downloads and `verify-feed` after switching feeds. |
 
 Configure repository variables under **Settings → Secrets and variables → Actions → Variables**:
 
 | Variable | Example or default | Purpose |
 |---|---|---|
 | `DANGOFBT_MAIN_PREVIEWS` | unset | Set to `true` to automatically build, sign, and publish eligible `main` pushes after CI passes. Manual releases use the same build ledger and lock even while previews are off. |
+| `DANGOFBT_MAIN_FAST_OTA` | unset | Set to `true` so [Main preview](../.github/workflows/nightly.yml) dispatches Release with `auto_fast_ota=true`: when `DANGOFBT_PKG_SIGN_ENABLED=true` and the live `nightly` signed `latest.json`'s `nativeAbiSha256` matches the new commit, `validate` automatically selects Fast OTA before build reservation and falls back to a full native Shell build otherwise. |
 | `DANGOFBT_UPDATER_PUBLIC_KEY` | `<base64 32-byte key>` | Embedded in `nsh-updater.json` and verified against the signing key |
 | `DANGOFBT_UPDATER_URL` | `https://updates.dangovr.dev/dangofbt/stable/latest.json` | Default stable manifest URL embedded in packages |
 | `DANGOFBT_UPDATER_BETA_URL` | `https://updates.dangovr.dev/dangofbt/beta/latest.json` | Beta channel manifest URL embedded in packages |
@@ -60,6 +107,10 @@ Configure repository variables under **Settings → Secrets and variables → Ac
 | `DANGOFBT_WIN_SIGN_PUBLISHER` | `DangoVR` | Optional expected leaf Authenticode signer CN or O verified after signing |
 | `DANGOFBT_PREVIOUS_SIGNED_DRIVER_DIR` | *(optional)* | Directory containing the previous signed `driver_dangofbt.dll` for unchanged-driver reuse. Supported locally by `scripts/package-windows.ps1`. In `.github/workflows/release.yml`, `sign-windows` does not wire reuse; when `DANGOFBT_WIN_SIGN_ENABLED=true`, it signs a fresh `driver_dangofbt.dll`, and otherwise `stage-release` stages unsigned Windows artifacts. |
 | `DANGOFBT_MACOS_SIGN_ENABLED` | `true` *(or unset)* | Enable `sign-macos` across channels for Developer ID signing and notarization. Otherwise `stage-release` inspects and stages the ad-hoc signed `.app` ZIP from `build-macos`. |
+| `DANGOFBT_PKG_SIGN_ENABLED` | `true` *(or unset)* | Enable `build-package` and `.nshpkg` re-signing in `stage-release` (`Manifest.package` + Fast OTA). |
+| `DANGOFBT_PKG_ROOT_PUBLIC_KEY` | `<base64 32-byte key>` | Root public key (`dangofbt-pkg-root.pub`) matching `nsh.json` `updater.packages.roots`, verified via `nsh verify --root` and `dangofbt-release --package-root`. |
+| `DANGOFBT_EXT_SIGN_ENABLED` | `true` *(or unset)* | Optionally build, re-sign, and stage signed feeds (`dist-extensions` and `staged-extensions-candidate`) for official SlimeNRF extensions alongside `build-package`. Requires `DANGOFBT_PKG_SIGN_ENABLED=true`. |
+| `DANGOFBT_EXT_ROOT_PUBLIC_KEY` | *(optional)* | Override root public key (`dangofbt-ext-root.pub`) used to verify signed official extensions (defaults to `extensions.roots[0]` in the validated `release-inputs/nsh.json`, and must be present in that validated host's `extensions.roots`). |
 
 Set these as **environment secrets**, not repository secrets. Use the same Ed25519 seed and Android signing identity in both signing environments. Main builds include Android by default. Configure each enabled platform signer in both environments before enabling previews.
 
@@ -69,6 +120,8 @@ Set these as **environment secrets**, not repository secrets. Use the same Ed255
 | `main-sign`, `release-sign` | `DANGOFBT_ANDROID_KEYSTORE_B64`, `DANGOFBT_ANDROID_KEY_ALIAS`, `NSH_KEYSTORE_PASSWORD` | Android release keystore (base64 JKS or PKCS12), alias, and password |
 | `main-sign`, `release-sign` | `DANGOFBT_WIN_SIGN_TOOL` | Authenticode command when `DANGOFBT_WIN_SIGN_ENABLED=true` |
 | `main-sign`, `release-sign` | `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `DANGOFBT_MACOS_SIGN_IDENTITY`, `DANGOFBT_APPLE_ID`, `DANGOFBT_APPLE_TEAM_ID`, `DANGOFBT_APPLE_APP_SPECIFIC_PASSWORD` | Developer ID and notarization credentials when `DANGOFBT_MACOS_SIGN_ENABLED=true` |
+| `main-sign`, `release-sign` | `DANGOFBT_PKG_SIGN_KEY`, `DANGOFBT_PKG_SIGN_CERT` | Certified `.nshpkg` release signing seed and certificate when `DANGOFBT_PKG_SIGN_ENABLED=true` |
+| `main-sign`, `release-sign` | `DANGOFBT_EXT_SIGN_KEY`, `DANGOFBT_EXT_SIGN_CERT` | Certified extension signing seed and certificate when `DANGOFBT_EXT_SIGN_ENABLED=true` |
 | `main-promote` | `DANGOFBT_PROMOTION_SECRET` | Match the service's `DANGOFBT_MAIN_PROMOTION_SECRET` for Main only. |
 | `release-promote` | `DANGOFBT_PROMOTION_SECRET` | Match the service's `DANGOFBT_PROMOTION_SECRET` for Beta and Stable only. |
 
@@ -86,7 +139,7 @@ The app and download page show `main#` followed by the first eight characters of
 2. Allow Actions to dispatch Release and write the `release-builds` branch. Prevent force pushes and deletion of that branch.
 3. For the one-time cutover, keep automatic previews off. Record the highest build ever issued across all channels, including Nightly. With approval, retire the old `nightly` feed pointer under the shared promotion lock. Confirm `nightly/latest.json` returns HTTP 404 after the cache expires. Keeping historical Nightly files is optional. Deletion requires explicit approval.
 4. Confirm the highest build across the remaining live feeds and `release-builds` is at least the historical maximum. The first Main build must exceed it. Use an existing published Beta or Stable ancestor of the target commit for the first comparison. No new Beta is required.
-5. Set `DANGOFBT_MAIN_PREVIEWS=true`. After `ci.yml` succeeds for a push to `main` in `DangoVR/DangoFBT`, [Main preview](../.github/workflows/nightly.yml) dispatches Release with `ci_run_id` and the exact source SHA as `ref`. Only the latest successful commit on the current first-parent history qualifies. Failed or pending newer runs do not displace it. Forks, PRs, and manual CI runs cannot qualify. A merge qualifies only after the resulting push passes CI.
+5. Set `DANGOFBT_MAIN_PREVIEWS=true` (and optionally `DANGOFBT_MAIN_FAST_OTA=true` once `DANGOFBT_PKG_SIGN_ENABLED=true`). After `ci.yml` succeeds for a push to `main` in `DangoVR/DangoFBT`, [Main preview](../.github/workflows/nightly.yml) dispatches Release with `ci_run_id`, the exact source SHA as `ref`, and `auto_fast_ota` set from `DANGOFBT_MAIN_FAST_OTA == 'true'`. Only the latest successful commit on the current first-parent history qualifies. Failed or pending newer runs do not displace it. Forks, PRs, and manual CI runs cannot qualify. A merge qualifies only after the resulting push passes CI.
 
 Release builds fresh packages from that SHA, signs them in `main-sign`, and publishes through `main-promote` without waiting for a reviewer. It generates English and Simplified Chinese notes from the original commit titles since the previous preview, or the nearest published Beta or Stable ancestor on first use. No version commit or hand-written changelog section is needed.
 
@@ -134,6 +187,14 @@ cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- check-in
 10. Promote the exact verified candidate **without rebuilding**:
    - If you dispatched with `promote=true`, approve the waiting `release-promote` gate on that same run.
    - If you staged from a `v*` tag push or a `promote=false` run, dispatch `workflow_dispatch` with `channel=<beta|stable>`, `promote=true`, and `promote_run_id=<staged_run_id>`. `promote-channel` downloads `staged-release-candidate` from that run, checks version and build progression, verifies anonymous HTTPS downloads of the files, and switches the channel. Stable can advance an older Beta feed with the same signed pair. Neither release changes Main.
+
+### Fast OTA packages and automatic native zstd deltas
+
+Every release run computes a deterministic native ABI fingerprint (`dangofbt-release compute-abi-fingerprint --repo-root release-source --json`, covering Rust/native inputs and native-affecting `nsh.json` fields including `extensions.api`, `extensions.source`, and `extensions.roots`) before manifest stamping, binds `nativeAbiSha256` directly into the Ed25519-signed `latest.json` via `build-manifest --native-abi-sha256`, and also stages an optional informational `abi-fingerprint.json` (`{"nativeAbiSha256": "...", "fileCount": N}`, cross-checked against `latest.json` and listed in `SHA256SUMS.txt` while `metadata.json` retains its exact four signed identity fields).
+
+- **Forced Fast OTA (`fast_ota: true`)**: Dispatch **Release** with `fast_ota=true` (requires `DANGOFBT_PKG_SIGN_ENABLED=true` and `DANGOFBT_PKG_ROOT_PUBLIC_KEY`). Before reserving a build number, `validate` fetches and cryptographically verifies the live channel's `latest.json` and `latest.json.sig` with `dangofbt-release verify-feed`, confirms `shellCapabilities` is present, and compares the signed `.nativeAbiSha256` inside `latest.json` directly against the requested source's fingerprint (never trusting an unauthenticated sidecar file). If the native ABI changed, `nativeAbiSha256` is absent, or no verified live Shell exists yet, `validate` fails fast and requires a full native Shell build. When the ABI matches, all seven native build and native signing jobs are skipped, `build-package` builds the `.nshpkg` against the carried Shell's native module versions, and `stage-release` re-signs it with production keys and runs `build-manifest --shell-manifest ... --native-abi-sha256 ... --package ... --package-root ...` (carrying the verified Shell's signed `nativeAbiSha256` into the new signed `latest.json`).
+- **Automatic Main preview Fast OTA (`auto_fast_ota: true` / `DANGOFBT_MAIN_FAST_OTA=true`)**: Setting repository variable `DANGOFBT_MAIN_FAST_OTA=true` causes [Main preview](../.github/workflows/nightly.yml) to pass `auto_fast_ota=true` to Release. When `DANGOFBT_PKG_SIGN_ENABLED=true` (and no `embedded_public_key` key rotation is active), `validate` runs the same signed `latest.json` `.nativeAbiSha256` check against the live `nightly` feed before reserving a build number: on an exact match it automatically selects `fast_ota=true`, and when the ABI changed, signing is disabled, or no compatible live Shell exists yet, it falls back cleanly to a full native Shell build (`fast_ota=false`).
+- **Automatic native zstd deltas**: On full native Shell builds, `stage-release` performs a best-effort fetch of up to two prior baseline releases starting from `$UPDATES_ORIGIN/<channel>/latest.json` (plus the earlier baseline referenced in its signed `deltas[].from`, or `stable/latest.json` on Beta). Each baseline manifest is verified with `dangofbt-release verify-feed` against `DANGOFBT_UPDATER_PUBLIC_KEY`, and every downloaded baseline archive (`windows-x86_64`, `linux-x86_64`, `macos-aarch64`) and `.nshpkg` is verified for exact byte size and SHA-256 against the signed manifest before being passed to `build-manifest` via `--previous` and `--previous-package`. On Fast OTA builds, up to two verified prior `.nshpkg` baselines are fetched for `--previous-package`. Missing channels or transient baseline fetch failures fall back cleanly to zero deltas without failing the release.
 
 ### Signing the release identity
 
@@ -193,6 +254,9 @@ https://updates.dangovr.dev/dangofbt/
 │       ├── DangoFBT-27.1.0-windows-x86_64.zip
 │       ├── DangoFBT-27.1.0-windows-x86_64-setup.exe
 │       ├── DangoFBT-27.1.0-linux-x86_64.tar.gz
+│       ├── DangoFBT-27.1.0.nshpkg                      # when DANGOFBT_PKG_SIGN_ENABLED=true
+│       ├── DangoFBT-27.1.0-*-from-<prev>.delta         # optional zstd deltas from live baselines
+│       ├── abi-fingerprint.json
 │       ├── notes.zh-Hans.md
 │       ├── SHA256SUMS.txt
 │       ├── metadata.json
@@ -204,9 +268,16 @@ https://updates.dangovr.dev/dangofbt/
 ├── beta/
 │   ├── latest.json
 │   └── latest.json.sig
-└── stable/
-    ├── latest.json
-    └── latest.json.sig
+├── stable/
+│   ├── latest.json
+│   └── latest.json.sig
+└── extensions/                                         # when DANGOFBT_EXT_SIGN_ENABLED=true
+    └── <ext_id>/
+        ├── v<ext_version>/
+        │   └── <ext_id>-<ext_version>.nshpkg           # optional extension-specific notes.<locale>.md only when explicitly provided
+        ├── SHA256SUMS.txt
+        ├── latest.json
+        └── latest.json.sig
 ```
 
 Publishing invariants:
@@ -220,6 +291,31 @@ Publishing invariants:
 - **Anonymous verification.** The service checks the candidate against the signed manifest, verifies the hosted files over HTTPS, and switches each channel to its complete feed directory in one atomic operation. Never upload a live manifest and its signature separately. Assets, localized notes and the Main download page are served from `/releases/v<version>/`.
 - **Revalidated channel pointers.** Serve `/<channel>/latest.json` and `/<channel>/latest.json.sig` with `Cache-Control: public, max-age=60, must-revalidate`.
 - **Channel isolation.** Unreleased channels return HTTP 404. `check-promotion` checks the build numbers on all three feeds. `advance_beta` allows Stable to advance an older published Beta feed. Only a verified Main build can change `nightly`.
+
+### Signed official extension feeds
+
+When `DANGOFBT_EXT_SIGN_ENABLED=true` (with `DANGOFBT_PKG_SIGN_ENABLED=true`), `stage-release` reads `extensions.api` and `extensions.roots` from the validated `release-inputs/nsh.json` artifact (verifying that any `DANGOFBT_EXT_ROOT_PUBLIC_KEY` override is trusted by that host's `extensions.roots`), builds and verifies a signed feed for each official extension under `staging/extensions/<id>/`, and uploads `staged-extensions-candidate`. `stage-release` intentionally does **not** attach unrelated app release notes to extension feeds: when `--notes` is omitted, `build-extension-manifest` writes a deterministic version-tied inline note (`"Official DangoFBT extension <id> v<version>"`) and emits zero versioned `notes.*.md` files (pass `--notes` / `--localized-notes` only when an extension explicitly provides its own release notes for a bumped extension version). `build-extension-manifest` also refuses to overwrite any existing immutable file under `v<ext_version>/` with different bytes while allowing idempotent identical reruns. Publish each `<id>/` directory at `<origin>/extensions/<id>/` so clients calling `checkForExtension(id, { url: "<origin>/extensions/<id>/latest.json" })` verify the detached Ed25519 signature (`latest.json.sig`) with `DANGOFBT_UPDATER_PUBLIC_KEY` and verify the downloaded `.nshpkg` against `extensions.roots`. Keep versioned files under `v<ext_version>/` immutable (`Cache-Control: public, max-age=31536000, immutable`) and serve `<id>/latest.json` and `<id>/latest.json.sig` with `Cache-Control: public, max-age=60, must-revalidate`:
+
+```sh
+cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- build-extension-manifest \
+  --package dist-extensions/dev.dangovr.slimenrf.nshpkg \
+  --expected-id dev.dangovr.slimenrf \
+  --expected-host dev.dangovr.dangofbt \
+  --expected-api 2.0 \
+  --extension-root "$DANGOFBT_EXT_ROOT_PUBLIC_KEY" \
+  --base-url "${DANGOFBT_UPDATES_ORIGIN%/}/extensions/dev.dangovr.slimenrf" \
+  --secret-key-env DANGOFBT_UPDATER_SECRET_KEY \
+  --expected-public-key "$DANGOFBT_UPDATER_PUBLIC_KEY" \
+  --out staging/extensions/dev.dangovr.slimenrf
+
+cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- verify-extension-feed \
+  --feed-dir staging/extensions/dev.dangovr.slimenrf \
+  --expected-id dev.dangovr.slimenrf \
+  --expected-host dev.dangovr.dangofbt \
+  --expected-api 2.0 \
+  --expected-public-key "$DANGOFBT_UPDATER_PUBLIC_KEY" \
+  --extension-root "$DANGOFBT_EXT_ROOT_PUBLIC_KEY"
+```
 
 ### Signed announcement feeds
 

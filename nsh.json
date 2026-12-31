@@ -9,6 +9,7 @@
   ],
   "extensions": {
     "api": "2.0",
+    "source": "runtime",
     "roots": [
       "Ywmm8ejPay1Z2RWUalddeI2eU1Dd1HjmQHb16OOTh1A="
     ]

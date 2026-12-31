@@ -3350,6 +3350,17 @@ settings-about-updates-previous_error-title = Önceki güncelleme tamamlanamadı
 settings-about-updates-previous_error-dismiss = Kapat
 settings-about-updates-progress_known = { $received } / { $total } (%{ $percent })
 settings-about-updates-progress_unknown = { $received } indirildi
+settings-about-updates-package_status = Kabuk { $shellVersion } (derleme { $shellBuild }) · Paket { $packageVersion } (derleme { $packageBuild })
+settings-about-updates-fast_ota_badge = Hızlı güncelleme
+settings-about-updates-fast_ota_notice = Hafif paket güncellemesi. Kurulum programı çalıştırmadan hızlı bir yeniden başlatmayla uygulanır.
+settings-about-updates-package_next_launch = Hazır — bir sonraki başlatmada uygulanacak.
+settings-about-updates-package_ready_notice = Bu güncelleme indirildi ve bir sonraki başlatmada otomatik olarak uygulanacak.
+settings-about-updates-staged_package_notice = { $channel } kanalından { $version } paketi zaten indirildi ve bir sonraki başlatmada etkinleştirilecek.
+settings-about-updates-extensions_staged =
+    { $count ->
+    [one] 1 uzantı güncellemesi hazırlandı ve bir sonraki başlatmada uygulanacak.
+    *[other] { $count } uzantı güncellemesi hazırlandı ve bir sonraki başlatmada uygulanacak.
+    }
 app_update-title = Yazılım güncellemesi
 app_update-ready-title = Güncelleme hazır
 app_update-target_version = Hedef sürüm { $version }
@@ -3361,6 +3372,7 @@ app_update-download_background = Arka planda indir
 app_update-ready-question = Yeni sürümü yüklemek için şimdi yeniden başlatılsın mı?
 app_update-ready-later_hint = Beklerseniz indirilen güncelleme istediğiniz zaman yüklenmeye hazır olarak saklanır.
 app_update-ready-not_now = Şimdi değil
+app_update-restart_later = Daha sonra yeniden başlat
 app_update-ready-restart_now = Yeniden başlat ve yükle
 app_update-steamvr_deferred_notice = SteamVR çalışıyor. { -app-name } şimdi güncellenip yeniden başlatılacak; OpenVR sürücüsü değiştiyse SteamVR kapatıldıktan sonra otomatik olarak güncellenecek.
 topbar-update-available = Güncelle { $version }

@@ -3432,6 +3432,16 @@ settings-about-updates-previous_error-title = Previous update did not finish
 settings-about-updates-previous_error-dismiss = Dismiss
 settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
 settings-about-updates-progress_unknown = { $received } downloaded
+settings-about-updates-package_status = Shell { $shellVersion } (build { $shellBuild }) · Package { $packageVersion } (build { $packageBuild })
+settings-about-updates-fast_ota_badge = Quick update
+settings-about-updates-fast_ota_notice = Lightweight package update. Applies on a quick restart without running an installer.
+settings-about-updates-package_next_launch = Ready — applies on next launch.
+settings-about-updates-package_ready_notice = This update is downloaded and will apply automatically on the next launch.
+settings-about-updates-staged_package_notice = Package { $version } from { $channel } is already downloaded and will activate on the next launch.
+settings-about-updates-extensions_staged = { $count ->
+    [one] 1 extension update is staged and will apply on next launch.
+   *[other] { $count } extension updates are staged and will apply on next launch.
+}
 app_update-title = Software update
 app_update-ready-title = Update ready
 app_update-target_version = Target version { $version }
@@ -3443,6 +3453,7 @@ app_update-download_background = Download in background
 app_update-ready-question = Restart now to install the new version?
 app_update-ready-later_hint = If you wait, the downloaded update stays ready to install anytime.
 app_update-ready-not_now = Not now
+app_update-restart_later = Restart later
 app_update-ready-restart_now = Restart and install
 app_update-steamvr_deferred_notice = SteamVR is running. { -app-name } will update and restart now; if the OpenVR driver changed, it will finish updating after SteamVR closes.
 topbar-update-available = Update { $version }

@@ -1,8 +1,8 @@
 import { Clipboard, signal, Text, View } from "nsh";
-import type { AppUpdateController, ManagedPackageFormat, UpdateChannel, UpdateOffer } from "../desktop/updates";
+import type { AppUpdateController, ManagedPackageFormat, StagedPackage, UpdateChannel, UpdateOffer } from "../desktop/updates";
 import { displayVersion } from "../brand";
 import type { Translate } from "../store";
-import { Button } from "../ui";
+import { Button, Icon } from "../ui";
 
 export function managedFormatLabel(t: Translate, format: ManagedPackageFormat | null): string {
   switch (format) {
@@ -45,10 +45,48 @@ export function releaseStatus(t: Translate, updates: AppUpdateController, curren
   }
 }
 
+export function hiddenStagedPackage(updates: AppUpdateController): StagedPackage | null {
+  const staged = updates.stagedPackage();
+  if (!staged) return null;
+  const currentPhase = updates.phase();
+  const currentOffer = updates.offer();
+  if (
+    currentOffer !== null
+    && currentOffer.route === "package"
+    && (currentPhase === "ready-to-install" || currentPhase === "installing")
+    && currentOffer.version === staged.version
+    && currentOffer.build === staged.build
+    && currentOffer.channel === staged.channel
+  ) {
+    return null;
+  }
+  return staged;
+}
+
+export function StagedPackageNotice(props: { t: Translate; staged: StagedPackage }) {
+  return (
+    <View
+      testID="about-updates-staged-package-notice"
+      class="flex-row items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-3"
+    >
+      <Icon name="alert-triangle" size={15} tone="warning" class="mt-0.5 shrink-0" />
+      <Text
+        accessibilityLiveRegion="polite"
+        class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-warning-text"
+      >
+        {props.t("settings-about-updates-staged_package_notice", {
+          version: props.staged.version,
+          channel: channelLabel(props.t, props.staged.channel),
+        })}
+      </Text>
+    </View>
+  );
+}
+
 export function SwitchNotice(props: { t: Translate; offer: UpdateOffer }) {
   return (
     <View testID="update-switch-notice" class="gap-1">
-      <If when={props.offer.canAutoInstall}>
+      <If when={props.offer.canAutoInstall && props.offer.route !== "package"}>
         <Text class="text-(length:--type-sm) leading-relaxed text-foreground">
           {props.t("settings-about-updates-switch_backup")}
         </Text>

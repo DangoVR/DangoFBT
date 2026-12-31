@@ -3355,6 +3355,17 @@ settings-about-updates-previous_error-title = Edellinen päivitys ei valmistunut
 settings-about-updates-previous_error-dismiss = Hylkää
 settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
 settings-about-updates-progress_unknown = { $received } ladattu
+settings-about-updates-package_status = Kuori { $shellVersion } (koontiversio { $shellBuild }) · Paketti { $packageVersion } (koontiversio { $packageBuild })
+settings-about-updates-fast_ota_badge = Pikapäivitys
+settings-about-updates-fast_ota_notice = Kevyt pakettipäivitys. Otetaan käyttöön nopealla uudelleenkäynnistyksellä ilman asennusohjelmaa.
+settings-about-updates-package_next_launch = Valmis — otetaan käyttöön seuraavalla käynnistyksellä.
+settings-about-updates-package_ready_notice = Tämä päivitys on ladattu, ja se otetaan automaattisesti käyttöön seuraavalla käynnistyksellä.
+settings-about-updates-staged_package_notice = Paketti { $version } kanavalta { $channel } on jo ladattu, ja se otetaan käyttöön seuraavalla käynnistyksellä.
+settings-about-updates-extensions_staged =
+    { $count ->
+    [one] 1 laajennuksen päivitys on valmiina ja otetaan käyttöön seuraavalla käynnistyksellä.
+    *[other] { $count } laajennuksen päivitystä on valmiina ja otetaan käyttöön seuraavalla käynnistyksellä.
+    }
 app_update-title = Ohjelmistopäivitys
 app_update-ready-title = Päivitys valmis
 app_update-target_version = Kohdeversio { $version }
@@ -3366,6 +3377,7 @@ app_update-download_background = Lataa taustalla
 app_update-ready-question = Käynnistetäänkö uudelleen nyt uuden version asentamiseksi?
 app_update-ready-later_hint = Jos odotat, ladattu päivitys säilyy valmiina asennettavaksi milloin tahansa.
 app_update-ready-not_now = Ei nyt
+app_update-restart_later = Käynnistä uudelleen myöhemmin
 app_update-ready-restart_now = Käynnistä uudelleen ja asenna
 app_update-steamvr_deferred_notice = SteamVR on käynnissä. { -app-name } päivittyy ja käynnistyy uudelleen nyt; jos OpenVR-ajuri muuttui, päivitys viimeistellään SteamVR:n sulkemisen jälkeen.
 topbar-update-available = Päivitä { $version }

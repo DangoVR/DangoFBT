@@ -704,6 +704,27 @@ mod desktop_tests {
             assessed.available_channels,
             vec!["stable", "beta", "nightly"]
         );
+        assert_eq!(
+            assessed.channel_urls,
+            BTreeMap::from([
+                (
+                    "beta".to_owned(),
+                    "https://updates.dangovr.dev/dangofbt/beta/latest.json".to_owned(),
+                ),
+                (
+                    "nightly".to_owned(),
+                    "https://updates.dangovr.dev/dangofbt/nightly/latest.json".to_owned(),
+                ),
+                (
+                    "stable".to_owned(),
+                    "https://updates.dangovr.dev/dangofbt/stable/latest.json".to_owned(),
+                ),
+            ])
+        );
+        assert_eq!(
+            assessed.extensions_origin.as_deref(),
+            Some("https://updates.dangovr.dev/dangofbt/extensions")
+        );
         assert!(assessed.extra_user_entries.is_empty());
 
         // Stale config version mismatch disables automated installs.
@@ -715,6 +736,8 @@ mod desktop_tests {
         assert_eq!(stale.distribution, DistributionKind::WindowsInstalled);
         assert!(!stale.updater_configured);
         assert!(!stale.can_install_windows_setup);
+        assert!(stale.channel_urls.is_empty());
+        assert_eq!(stale.extensions_origin, None);
     }
 
     #[test]
@@ -2325,6 +2348,8 @@ mod desktop_tests {
             can_install_windows_setup: true,
             can_install_standalone: false,
             available_channels: vec!["stable".into()],
+            channel_urls: BTreeMap::new(),
+            extensions_origin: None,
             extra_user_entries: Vec::new(),
         };
         let offer = VerifiedOffer {
@@ -2544,7 +2569,7 @@ mod desktop_tests {
     #[test]
     fn announcements_endpoint_derivation_and_packaged_config_override() {
         use crate::nsh_exports::app_updater::discovery::{
-            derive_announcements_url, resolve_announcements_endpoint_from,
+            derive_announcements_url, derive_extensions_origin, resolve_announcements_endpoint_from,
         };
         use crate::nsh_exports::app_updater::ownership::resources_dir_for_exe_dir;
 
@@ -2552,6 +2577,25 @@ mod desktop_tests {
             derive_announcements_url("https://updates.dangovr.dev/dangofbt/stable/latest.json")
                 .as_deref(),
             Some("https://updates.dangovr.dev/dangofbt/announcements/latest.json")
+        );
+        assert_eq!(
+            derive_extensions_origin("https://updates.dangovr.dev/dangofbt/stable/latest.json")
+                .as_deref(),
+            Some("https://updates.dangovr.dev/dangofbt/extensions")
+        );
+        assert_eq!(
+            derive_extensions_origin("http://127.0.0.1:8080/beta/latest.json").as_deref(),
+            Some("http://127.0.0.1:8080/extensions")
+        );
+        assert_eq!(
+            derive_extensions_origin("http://insecure.example/dangofbt/stable/latest.json"),
+            None
+        );
+        assert_eq!(
+            derive_extensions_origin(
+                "https://user:pass@updates.dangovr.dev/dangofbt/stable/latest.json"
+            ),
+            None
         );
         assert_eq!(
             derive_announcements_url(

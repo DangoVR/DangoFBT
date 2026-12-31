@@ -3356,6 +3356,18 @@ settings-about-updates-previous_error-title = העדכון הקודם לא הס�
 settings-about-updates-previous_error-dismiss = התעלם
 settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
 settings-about-updates-progress_unknown = הורדו { $received }
+settings-about-updates-package_status = מעטפת { $shellVersion } (גרסת בנייה { $shellBuild }) · חבילה { $packageVersion } (גרסת בנייה { $packageBuild })
+settings-about-updates-fast_ota_badge = עדכון מהיר
+settings-about-updates-fast_ota_notice = עדכון חבילה קל שמוחל בהפעלה מחדש מהירה ללא תוכנית התקנה.
+settings-about-updates-package_next_launch = מוכן — יוחל בהפעלה הבאה.
+settings-about-updates-package_ready_notice = עדכון זה הורד ויוחל באופן אוטומטי בהפעלה הבאה.
+settings-about-updates-staged_package_notice = החבילה { $version } מערוץ { $channel } כבר הורדה ותופעל בהפעלה הבאה.
+settings-about-updates-extensions_staged =
+    { $count ->
+    [one] עדכון הרחבה אחד הוכן ויוחל בהפעלה הבאה.
+    [two] שני עדכוני הרחבות הוכנו ויוחלו בהפעלה הבאה.
+    *[other] { $count } עדכוני הרחבות הוכנו ויוחלו בהפעלה הבאה.
+    }
 app_update-title = עדכון תוכנה
 app_update-ready-title = העדכון מוכן
 app_update-target_version = גרסת יעד { $version }
@@ -3367,6 +3379,7 @@ app_update-download_background = הורד ברקע
 app_update-ready-question = להפעיל מחדש כעת כדי להתקין את הגרסה החדשה?
 app_update-ready-later_hint = אם תמתין, העדכון שהורד יישאר מוכן להתקנה בכל עת.
 app_update-ready-not_now = לא עכשיו
+app_update-restart_later = הפעל מחדש מאוחר יותר
 app_update-ready-restart_now = הפעל מחדש והתקן
 app_update-steamvr_deferred_notice = SteamVR פועל. { -app-name } יתעדכן ויופעל מחדש כעת; אם מנהל ההתקן של OpenVR השתנה, העדכון שלו יושלם אוטומטית לאחר סגירת SteamVR.
 topbar-update-available = עדכון { $version }

@@ -3418,6 +3418,19 @@ settings-about-updates-previous_error-title = Попереднє оновлен�
 settings-about-updates-previous_error-dismiss = Закрити
 settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
 settings-about-updates-progress_unknown = Завантажено { $received }
+settings-about-updates-package_status = Оболонка { $shellVersion } (збірка { $shellBuild }) · Пакет { $packageVersion } (збірка { $packageBuild })
+settings-about-updates-fast_ota_badge = Швидке оновлення
+settings-about-updates-fast_ota_notice = Легке оновлення пакета. Застосовується після швидкого перезапуску без інсталятора.
+settings-about-updates-package_next_launch = Готово — буде застосовано під час наступного запуску.
+settings-about-updates-package_ready_notice = Це оновлення вже завантажено, воно автоматично застосується під час наступного запуску.
+settings-about-updates-staged_package_notice = Пакет { $version } із каналу { $channel } уже завантажено, він активується під час наступного запуску.
+settings-about-updates-extensions_staged =
+    { $count ->
+    [one] Підготовлено { $count } оновлення розширення — воно застосується під час наступного запуску.
+    [few] Підготовлено { $count } оновлення розширень — вони застосуються під час наступного запуску.
+    [many] Підготовлено { $count } оновлень розширень — вони застосуються під час наступного запуску.
+    *[other] Підготовлено { $count } оновлень розширень — вони застосуються під час наступного запуску.
+    }
 app_update-title = Оновлення програми
 app_update-ready-title = Оновлення готове
 app_update-target_version = Цільова версія { $version }
@@ -3429,6 +3442,7 @@ app_update-download_background = Завантажити у фоні
 app_update-ready-question = Перезапустити зараз, щоб встановити нову версію?
 app_update-ready-later_hint = Завантажене оновлення збережеться та буде готове до встановлення в будь-який час.
 app_update-ready-not_now = Не зараз
+app_update-restart_later = Перезапустити пізніше
 app_update-ready-restart_now = Перезапустити та встановити
 app_update-steamvr_deferred_notice = SteamVR запущено. { -app-name } оновиться й перезапуститься зараз; якщо драйвер OpenVR змінився, оновлення завершиться автоматично після закриття SteamVR.
 topbar-update-available = Оновити { $version }

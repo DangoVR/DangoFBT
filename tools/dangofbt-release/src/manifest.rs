@@ -20,8 +20,8 @@ use crate::delta::{
 };
 use crate::{
     CalVer, Channel, Error, InspectArchiveOptions, Platform, ReleaseTrack, derive_public_key,
-    inspect_archive, is_valid_sha256_hex, sha256_file, sha256_hex, url_origin,
-    validate_build_number, validate_https_url, validate_public_key,
+    inspect_archive, is_valid_lowercase_sha256_hex, is_valid_sha256_hex, sha256_file, sha256_hex,
+    url_origin, validate_build_number, validate_https_url, validate_public_key,
 };
 
 static STAGE_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -81,10 +81,12 @@ struct ReleaseManifest {
     #[serde(skip_serializing_if = "Option::is_none")]
     release_page: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    native_abi_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     shell_capabilities: Option<BTreeMap<String, PlatformShellCapability>>,
 }
 
-struct StagingDir {
+pub(crate) struct StagingDir {
     out_dir: PathBuf,
     path: PathBuf,
     created_out_dir: bool,
@@ -92,7 +94,7 @@ struct StagingDir {
 }
 
 impl StagingDir {
-    fn new(out_dir: &Path) -> Result<Self, Error> {
+    pub(crate) fn new(out_dir: &Path) -> Result<Self, Error> {
         let out_dir_existed = out_dir.exists();
         fs::create_dir_all(out_dir).map_err(|e| Error::io(out_dir, e))?;
         let seq = STAGE_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -107,11 +109,11 @@ impl StagingDir {
         })
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
-    fn mark_published(&mut self) {
+    pub(crate) fn mark_published(&mut self) {
         self.published = true;
     }
 }
@@ -229,6 +231,7 @@ impl ReleaseManifest {
                 if self.release_page.is_none()
                     && self.manifest.package.is_none()
                     && self.package_commit_sha.is_none()
+                    && self.native_abi_sha256.is_none()
                     && self.shell_capabilities.is_none()
                     && shell_ver.preview_build().is_none() =>
             {
@@ -255,6 +258,13 @@ impl ReleaseManifest {
                     "packageCommitSha must be a full 40-digit hexadecimal SHA".into(),
                 ));
             }
+        }
+        if let Some(abi) = self.native_abi_sha256.as_deref()
+            && !is_valid_lowercase_sha256_hex(abi)
+        {
+            return Err(Error::Manifest(format!(
+                "nativeAbiSha256 {abi:?} must be a lowercase 64-character hexadecimal SHA-256 digest"
+            )));
         }
         self.validate_shell_capabilities()?;
         if self.manifest.package.is_some() {
@@ -553,6 +563,9 @@ pub struct BuildManifestOptions {
     /// Maximum allowed delta size as a percentage of the full target file (`1..=100`;
     /// `None` defaults to 65).
     pub max_delta_percent: Option<u8>,
+    /// Optional lowercase 64-character hex native ABI SHA-256 fingerprint bound into
+    /// the signed `latest.json` Shell manifest (`nativeAbiSha256`).
+    pub native_abi_sha256: Option<String>,
 }
 
 impl fmt::Debug for BuildManifestOptions {
@@ -580,6 +593,7 @@ impl fmt::Debug for BuildManifestOptions {
             .field("previous_packages", &self.previous_packages)
             .field("shell_manifest", &self.shell_manifest)
             .field("max_delta_percent", &self.max_delta_percent)
+            .field("native_abi_sha256", &self.native_abi_sha256)
             .finish()
     }
 }
@@ -643,6 +657,8 @@ pub struct VerifyFeedReport {
     pub package_commit_sha: Option<String>,
     /// Verified release page URL.
     pub release_page: Option<String>,
+    /// Verified signed native ABI SHA-256 fingerprint bound into `latest.json`, if present.
+    pub native_abi_sha256: Option<String>,
     /// Verified platform keys.
     pub platforms: Vec<String>,
     /// Verified localized notes locales.
@@ -692,6 +708,7 @@ struct CarriedShell {
     version: String,
     build: u64,
     commit_sha: String,
+    native_abi_sha256: Option<String>,
     capabilities: BTreeMap<String, PlatformShellCapability>,
 }
 
@@ -705,6 +722,18 @@ pub fn build_manifest(opts: &BuildManifestOptions) -> Result<BuildManifestReport
 
     let max_delta_percent = opts.max_delta_percent.unwrap_or(DEFAULT_MAX_DELTA_PERCENT);
     validate_max_delta_percent(max_delta_percent)?;
+
+    let requested_native_abi_sha256 = match &opts.native_abi_sha256 {
+        Some(raw) => {
+            if !is_valid_lowercase_sha256_hex(raw) {
+                return Err(Error::Manifest(format!(
+                    "--native-abi-sha256 {raw:?} must be a lowercase 64-character hexadecimal SHA-256 digest"
+                )));
+            }
+            Some(raw.clone())
+        }
+        None => None,
+    };
 
     if !opts.previous_packages.is_empty() && opts.package.is_none() {
         return Err(Error::InvalidArgument(
@@ -923,6 +952,7 @@ pub fn build_manifest(opts: &BuildManifestOptions) -> Result<BuildManifestReport
             version: shell.manifest.version,
             build: shell_build,
             commit_sha: shell_commit_sha,
+            native_abi_sha256: shell.native_abi_sha256,
             capabilities: shell_caps,
         });
     }
@@ -1199,18 +1229,47 @@ pub fn build_manifest(opts: &BuildManifestOptions) -> Result<BuildManifestReport
             .is_nightly()
             .then(|| format!("{base_url}/index.html"))
     });
-    let (manifest_version, manifest_build, manifest_commit_sha, package_commit_sha) =
-        if let Some(shell) = carried_shell {
-            let pkg_commit = (opts.commit_sha != shell.commit_sha).then(|| opts.commit_sha.clone());
-            (shell.version, shell.build, shell.commit_sha, pkg_commit)
-        } else {
-            (
-                opts.version.clone(),
-                opts.expected_build,
-                opts.commit_sha.clone(),
-                None,
-            )
+    let (
+        manifest_version,
+        manifest_build,
+        manifest_commit_sha,
+        package_commit_sha,
+        manifest_native_abi_sha256,
+    ) = if let Some(shell) = carried_shell {
+        let carried_abi = match (shell.native_abi_sha256, requested_native_abi_sha256) {
+            (Some(shell_abi), Some(expected_abi)) => {
+                if shell_abi != expected_abi {
+                    return Err(Error::Manifest(format!(
+                        "--native-abi-sha256 {expected_abi:?} does not match carried shell signed nativeAbiSha256 {shell_abi:?}"
+                    )));
+                }
+                Some(shell_abi)
+            }
+            (None, Some(_)) => {
+                return Err(Error::Manifest(
+                    "carried shell manifest is missing signed \"nativeAbiSha256\"; cannot verify --native-abi-sha256"
+                        .into(),
+                ));
+            }
+            (shell_abi, None) => shell_abi,
         };
+        let pkg_commit = (opts.commit_sha != shell.commit_sha).then(|| opts.commit_sha.clone());
+        (
+            shell.version,
+            shell.build,
+            shell.commit_sha,
+            pkg_commit,
+            carried_abi,
+        )
+    } else {
+        (
+            opts.version.clone(),
+            opts.expected_build,
+            opts.commit_sha.clone(),
+            None,
+            requested_native_abi_sha256,
+        )
+    };
     let manifest_calver = CalVer::parse(&manifest_version)?;
 
     // Validate release identity & URL layout before creating output artifacts on disk.
@@ -1234,6 +1293,7 @@ pub fn build_manifest(opts: &BuildManifestOptions) -> Result<BuildManifestReport
             commit_sha: Some(manifest_commit_sha.clone()),
             package_commit_sha: package_commit_sha.clone(),
             release_page: resolved_release_page.clone(),
+            native_abi_sha256: manifest_native_abi_sha256.clone(),
             shell_capabilities: shell_capabilities.clone(),
         };
         preview_release.validate_identity(&manifest_calver)?;
@@ -1322,6 +1382,7 @@ pub fn build_manifest(opts: &BuildManifestOptions) -> Result<BuildManifestReport
         commit_sha: Some(manifest_commit_sha),
         package_commit_sha,
         release_page: resolved_release_page,
+        native_abi_sha256: manifest_native_abi_sha256,
         shell_capabilities,
     };
     manifest.validate_identity(&manifest_calver)?;
@@ -1829,6 +1890,7 @@ fn verify_feed_bytes(
             commit_sha: release.commit_sha,
             package_commit_sha: release.package_commit_sha,
             release_page: release.release_page,
+            native_abi_sha256: release.native_abi_sha256,
             platforms: manifest.platforms.keys().cloned().collect(),
             localized_locales,
             has_package,
@@ -1843,7 +1905,7 @@ fn verify_feed_bytes(
     ))
 }
 
-fn read_non_empty_utf8(path: &Path, label: &str) -> Result<String, Error> {
+pub(crate) fn read_non_empty_utf8(path: &Path, label: &str) -> Result<String, Error> {
     let text = fs::read_to_string(path).map_err(|e| Error::io(path, e))?;
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -1855,7 +1917,7 @@ fn read_non_empty_utf8(path: &Path, label: &str) -> Result<String, Error> {
     Ok(trimmed.to_owned())
 }
 
-fn validate_locale_tag(locale: &str) -> Result<(), Error> {
+pub(crate) fn validate_locale_tag(locale: &str) -> Result<(), Error> {
     let valid = !locale.is_empty()
         && !locale.starts_with('-')
         && !locale.ends_with('-')
@@ -2235,7 +2297,7 @@ fn resolve_local_file(primary_dir: &Path, fallback_dir: Option<&Path>, filename:
     primary
 }
 
-fn verify_local_file_digest(
+pub(crate) fn verify_local_file_digest(
     path: &Path,
     expected_sha: &str,
     expected_size: u64,
@@ -2286,7 +2348,7 @@ fn ensure_shell_allowed_for_channel(shell_ver: &CalVer, channel: Channel) -> Res
     }
 }
 
-fn validate_package_roots(roots: &[String]) -> Result<Vec<String>, Error> {
+pub(crate) fn validate_package_roots(roots: &[String]) -> Result<Vec<String>, Error> {
     let mut validated = Vec::with_capacity(roots.len());
     let mut seen = BTreeSet::new();
     for root in roots {

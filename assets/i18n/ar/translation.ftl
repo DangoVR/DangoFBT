@@ -3453,6 +3453,19 @@ settings-about-updates-previous_error-title = لم يكتمل التحديث ا�
 settings-about-updates-previous_error-dismiss = تجاهل
 settings-about-updates-progress_known = { $received } / { $total } ({ $percent }%)
 settings-about-updates-progress_unknown = تم تنزيل { $received }
+settings-about-updates-package_status = الغلاف { $shellVersion } (البناء { $shellBuild }) · الحزمة { $packageVersion } (البناء { $packageBuild })
+settings-about-updates-fast_ota_badge = تحديث سريع
+settings-about-updates-fast_ota_notice = تحديث حزمة خفيف يُطبَّق بعد إعادة تشغيل سريعة دون تشغيل برنامج التثبيت.
+settings-about-updates-package_next_launch = جاهز — سيُطبَّق عند التشغيل التالي.
+settings-about-updates-package_ready_notice = تم تنزيل هذا التحديث وسيُطبَّق تلقائيًا عند التشغيل التالي.
+settings-about-updates-staged_package_notice = تم تنزيل الحزمة { $version } من قناة { $channel } بالفعل وستُفعَّل عند التشغيل التالي.
+settings-about-updates-extensions_staged =
+    { $count ->
+    [one] تم تجهيز تحديث واحد لملحق وسيُطبَّق عند التشغيل التالي.
+    [two] تم تجهيز تحديثين للملحقات وسيُطبَّقان عند التشغيل التالي.
+    [few] تم تجهيز { $count } تحديثات للملحقات وستُطبَّق عند التشغيل التالي.
+    *[other] تم تجهيز { $count } تحديثًا للملحقات وستُطبَّق عند التشغيل التالي.
+    }
 app_update-title = تحديث البرنامج
 app_update-ready-title = التحديث جاهز
 app_update-target_version = الإصدار المستهدف { $version }
@@ -3464,6 +3477,7 @@ app_update-download_background = التنزيل في الخلفية
 app_update-ready-question = هل تريد إعادة التشغيل الآن لتثبيت الإصدار الجديد؟
 app_update-ready-later_hint = إذا انتظرت، فسيبقى التحديث الذي تم تنزيله جاهزًا للتثبيت في أي وقت.
 app_update-ready-not_now = ليس الآن
+app_update-restart_later = إعادة التشغيل لاحقًا
 app_update-ready-restart_now = إعادة التشغيل والتثبيت
 app_update-steamvr_deferred_notice = SteamVR قيد التشغيل. سيتم تحديث { -app-name } وإعادة تشغيله الآن؛ وإذا تغير برنامج تشغيل OpenVR فسيكتمل تحديثه تلقائيًا بعد إغلاق SteamVR.
 topbar-update-available = تحديث { $version }

@@ -1,11 +1,24 @@
 import { batch, computed, effect, openUrl, platform, signal, untracked } from "nsh";
 import {
+  checkForExtension as nshCheckForExtension,
+  checkForPackage as nshCheckForPackage,
   checkForUpdate as nshCheckForUpdate,
+  downloadExtension as nshDownloadExtension,
+  downloadPackage as nshDownloadPackage,
   downloadUpdate as nshDownloadUpdate,
   installAndRestart as nshInstallAndRestart,
+  installedExtensions as nshInstalledExtensions,
+  restartToPackage as nshRestartToPackage,
+  runningPackage as nshRunningPackage,
   shellInfo as nshShellInfo,
   type AppUpdate,
   type DownloadUpdateOptions,
+  type ExtensionCheckOptions,
+  type ExtensionUpdate,
+  type InstalledExtension,
+  type PackageCheckOptions,
+  type PackageUpdate,
+  type RunningPackage,
   type ShellInfo,
   type UpdateCheckOptions,
   type UpdateProgress,
@@ -45,7 +58,7 @@ export type ManagedPackageFormat = "flatpak" | "appimage" | "system";
 
 export type ActivityBlockerKind = "bvh" | "motion" | "calibration" | "firmware" | "steamvr";
 
-export type UpdateRouteKind = "windows-setup" | "standalone" | "manual";
+export type UpdateRouteKind = "windows-setup" | "standalone" | "package" | "manual";
 
 export type AppUpdatePhase =
   | "unavailable"
@@ -72,6 +85,8 @@ export interface AppUpdateEnvironment {
   readonly runningBuild: number;
   readonly defaultChannel: UpdateChannel;
   readonly availableChannels: readonly UpdateChannel[];
+  readonly channelUrls: Readonly<Partial<Record<UpdateChannel, string>>>;
+  readonly extensionsOrigin: string | null;
   readonly extraUserEntries: readonly string[];
   readonly failureLog: string | null;
 }
@@ -117,14 +132,30 @@ export interface UpdateDownloadProgress {
   readonly percent: number | null;
 }
 
+export interface StagedPackage {
+  readonly version: string;
+  readonly build: number;
+  readonly channel: UpdateChannel;
+}
+
 export interface NshUpdaterAdapter {
   shellInfo(): ShellInfo | null;
+  runningPackage?(): RunningPackage | null;
   checkForUpdate(options?: UpdateCheckOptions | null): Promise<AppUpdate | null>;
   downloadUpdate(
     onProgress?: ((progress: UpdateProgress) => void) | null,
     options?: DownloadUpdateOptions | null,
   ): Promise<void>;
   installAndRestart(): Promise<void>;
+  checkForPackage?(options?: PackageCheckOptions | null): Promise<PackageUpdate | null>;
+  downloadPackage?(onProgress?: ((progress: UpdateProgress) => void) | null): Promise<void>;
+  restartToPackage?(): Promise<void>;
+  checkForExtension?(id: string, options?: ExtensionCheckOptions | null): Promise<ExtensionUpdate | null>;
+  downloadExtension?(
+    available: ExtensionUpdate,
+    onProgress?: ((progress: UpdateProgress) => void) | null,
+  ): Promise<void>;
+  installedExtensions?(): readonly InstalledExtension[];
 }
 
 export interface NativeUpdaterSessionAdapter {
@@ -177,7 +208,14 @@ export interface AppUpdateController {
   readonly isAndroid: boolean;
   readonly environment: () => AppUpdateEnvironment;
   readonly environmentLoaded: () => boolean;
+  readonly runningPackage: () => RunningPackage | null;
+  readonly stagedPackage: () => StagedPackage | null;
+  readonly shellVersion: () => string | null;
   readonly shellBuild: () => number | null;
+  readonly packagesSupported: () => boolean;
+  readonly packageRestartDeferred: () => boolean;
+  readonly extensionUpdates: () => readonly ExtensionUpdate[];
+  readonly stagedExtensionIds: () => readonly string[];
   readonly isAvailable: () => boolean;
   readonly phase: () => AppUpdatePhase;
   readonly channel: () => UpdateChannel;
@@ -229,8 +267,91 @@ function isUpdateChannel(value: unknown): value is UpdateChannel {
   return value === "stable" || value === "beta" || value === "nightly";
 }
 
+export function inferChannelFromVersion(version: string): UpdateChannel {
+  const dashIdx = version.indexOf("-");
+  if (dashIdx === -1) return "stable";
+  const pre = version.slice(dashIdx + 1).trim();
+  if (pre.startsWith("main.") || pre.startsWith("nightly.")) return "nightly";
+  if (pre.startsWith("beta.")) return "beta";
+  return "stable";
+}
+
+function resolveEffectiveRunningChannel(
+  env: AppUpdateEnvironment,
+  runningPkg: RunningPackage | null,
+): UpdateChannel {
+  if (runningPkg) {
+    return inferChannelFromVersion(runningPkg.version);
+  }
+  if (env.runningVersion) {
+    return inferChannelFromVersion(env.runningVersion);
+  }
+  return env.defaultChannel;
+}
+
+function defaultPackageReleasePage(
+  channel: UpdateChannel,
+  version: string,
+  env: AppUpdateEnvironment,
+): string {
+  if (channel === "nightly") {
+    const nightlyUrl = env.channelUrls.nightly;
+    if (nightlyUrl && nightlyUrl.endsWith("/nightly/latest.json")) {
+      const origin = nightlyUrl.slice(0, -"/nightly/latest.json".length);
+      return `${origin}/releases/v${version}/index.html`;
+    }
+  }
+  return `${RELEASES_URL}/tag/v${version}`;
+}
+
 function isManagedFormat(value: unknown): value is ManagedPackageFormat {
   return value === "flatpak" || value === "appimage" || value === "system";
+}
+
+const SAFE_EXTENSION_ID_RE = /^[a-zA-Z0-9._-]+$/;
+
+function isSafeExtensionId(id: unknown): id is string {
+  return typeof id === "string" && SAFE_EXTENSION_ID_RE.test(id) && id !== "." && !id.includes("..");
+}
+
+function isSafeFeedUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  const schemeSep = trimmed.indexOf("://");
+  if (schemeSep <= 0) return false;
+  const scheme = trimmed.slice(0, schemeSep).toLowerCase();
+  const rest = trimmed.slice(schemeSep + 3);
+  const authEnd = rest.search(/[/?#]/);
+  const authority = (authEnd === -1 ? rest : rest.slice(0, authEnd)).toLowerCase();
+  if (!authority || authority.includes("@") || authority.includes("\\")) return false;
+  if (scheme === "https") return true;
+  if (scheme !== "http") return false;
+  if (authority.startsWith("[::1]")) {
+    const tail = authority.slice(5);
+    return tail === "" || /^:\d+$/.test(tail);
+  }
+  const host = authority.split(":", 1)[0];
+  return host === "127.0.0.1" || host === "localhost";
+}
+
+function normalizeRunningPackage(pkg: RunningPackage | null | undefined): RunningPackage | null {
+  if (!pkg || typeof pkg.version !== "string") return null;
+  const version = pkg.version.trim();
+  const build = typeof pkg.build === "number" && Number.isFinite(pkg.build) && pkg.build > 0
+    ? Math.trunc(pkg.build)
+    : 0;
+  if (!version || build <= 0) return null;
+  return { version, build };
+}
+
+function extractNativeShellInfo(raw: unknown): { version: string | null; build: number | null } {
+  const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const version = typeof obj.runningVersion === "string" && obj.runningVersion.trim().length > 0
+    ? obj.runningVersion.trim()
+    : null;
+  const build = typeof obj.runningBuild === "number" && Number.isFinite(obj.runningBuild) && obj.runningBuild > 0
+    ? Math.trunc(obj.runningBuild)
+    : null;
+  return { version, build };
 }
 
 export function readShellInfo(): ShellInfo | null {
@@ -241,18 +362,43 @@ export function readShellInfo(): ShellInfo | null {
   }
 }
 
+export function readRunningPackage(): RunningPackage | null {
+  try {
+    return normalizeRunningPackage(nshRunningPackage());
+  } catch {
+    return null;
+  }
+}
+
+function readInstalledExtensions(): readonly InstalledExtension[] {
+  try {
+    const items = nshInstalledExtensions();
+    return Array.isArray(items) ? items : [];
+  } catch {
+    return [];
+  }
+}
+
 export function createDefaultNshUpdaterAdapter(): NshUpdaterAdapter {
   return {
     shellInfo: readShellInfo,
+    runningPackage: readRunningPackage,
     checkForUpdate: (options) => nshCheckForUpdate(options),
     downloadUpdate: (onProgress, options) => nshDownloadUpdate(onProgress, options),
     installAndRestart: () => nshInstallAndRestart(),
+    checkForPackage: (options) => nshCheckForPackage(options),
+    downloadPackage: (onProgress) => nshDownloadPackage(onProgress),
+    restartToPackage: () => nshRestartToPackage(),
+    checkForExtension: (id, options) => nshCheckForExtension(id, options),
+    downloadExtension: (available, onProgress) => nshDownloadExtension(available, onProgress),
+    installedExtensions: readInstalledExtensions,
   };
 }
 
 export function parseAppUpdateEnvironment(
   raw: unknown,
   shell: ShellInfo | null = null,
+  runningPkg: RunningPackage | null = null,
 ): AppUpdateEnvironment {
   const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const distribution: UpdateDistribution =
@@ -265,13 +411,18 @@ export function parseAppUpdateEnvironment(
   const canInstallWindowsSetup = distribution === "windows-installed" && obj.canInstallWindowsSetup === true;
   const canInstallStandalone = distribution === "standalone" && obj.canInstallStandalone === true;
   const appId = typeof obj.appId === "string" ? obj.appId : "";
-  const runningVersion = typeof obj.runningVersion === "string" ? obj.runningVersion : (shell?.version ?? "");
+  const activePkg = normalizeRunningPackage(runningPkg);
+  const shellVersion = typeof obj.runningVersion === "string" && obj.runningVersion.trim().length > 0
+    ? obj.runningVersion.trim()
+    : (typeof shell?.version === "string" ? shell.version.trim() : "");
   const rawBuild = typeof obj.runningBuild === "number" && Number.isFinite(obj.runningBuild) && obj.runningBuild >= 0
     ? Math.trunc(obj.runningBuild)
     : 0;
   const shellBuild = typeof shell?.build === "number" && Number.isFinite(shell.build) && shell.build > 0
     ? Math.trunc(shell.build)
     : 0;
+  const runningVersion = activePkg ? activePkg.version : shellVersion;
+  const runningBuild = activePkg ? activePkg.build : (rawBuild > 0 ? rawBuild : shellBuild);
   const defaultChannel: UpdateChannel = isUpdateChannel(obj.defaultChannel) ? obj.defaultChannel : "stable";
   const parsedChannels: UpdateChannel[] = [];
   if (Array.isArray(obj.availableChannels)) {
@@ -281,6 +432,18 @@ export function parseAppUpdateEnvironment(
       }
     }
   }
+  const channelUrls: Partial<Record<UpdateChannel, string>> = {};
+  if (obj.channelUrls && typeof obj.channelUrls === "object" && !Array.isArray(obj.channelUrls)) {
+    for (const [key, value] of Object.entries(obj.channelUrls as Record<string, unknown>)) {
+      if (isUpdateChannel(key) && typeof value === "string" && isSafeFeedUrl(value)) {
+        channelUrls[key] = value.trim();
+      }
+    }
+  }
+  const rawExtensionsOrigin = typeof obj.extensionsOrigin === "string" ? obj.extensionsOrigin.trim() : "";
+  const extensionsOrigin = rawExtensionsOrigin && isSafeFeedUrl(rawExtensionsOrigin)
+    ? rawExtensionsOrigin.replace(/\/+$/, "")
+    : null;
   const updaterConfigured = obj.updaterConfigured === true && parsedChannels.length > 0;
   const extraUserEntries = Array.isArray(obj.extraUserEntries)
     ? obj.extraUserEntries.filter((entry): entry is string => typeof entry === "string" && entry.length > 0)
@@ -297,9 +460,11 @@ export function parseAppUpdateEnvironment(
     canInstallStandalone,
     appId,
     runningVersion,
-    runningBuild: rawBuild > 0 ? rawBuild : shellBuild,
+    runningBuild,
     defaultChannel,
     availableChannels: parsedChannels,
+    channelUrls,
+    extensionsOrigin,
     extraUserEntries,
     failureLog,
   };
@@ -428,6 +593,7 @@ function parseCheckResult(
   env: AppUpdateEnvironment,
   desktopSupported: boolean,
   targetOs: string,
+  runningPkg: RunningPackage | null = null,
 ): CheckResult {
   const obj = raw as Record<string, unknown> | null;
   if (obj?.status === "unpublished") return { phase: "unpublished", offer: null };
@@ -435,7 +601,37 @@ function parseCheckResult(
     throw new Error("Invalid app update response");
   }
   const { status, version } = obj;
-  if (status === "current") return { phase: "up-to-date", offer: null };
+  if (status === "current") {
+    if (!runningPkg || inferChannelFromVersion(runningPkg.version) === channel) {
+      return { phase: "up-to-date", offer: null };
+    }
+    const releasePage = typeof obj.releasePage === "string" ? obj.releasePage : "";
+    if (channel === "nightly" && !releasePage) throw new Error("Missing Main update page");
+    const url = typeof obj.assetUrl === "string" && obj.assetUrl.trim() ? obj.assetUrl.trim() : null;
+    const feedBuild = typeof obj.build === "number" && Number.isFinite(obj.build)
+      ? Math.trunc(obj.build)
+      : null;
+    const offer: UpdateOffer = {
+      version,
+      channel,
+      url,
+      build: feedBuild,
+      commitSha: typeof obj.commitSha === "string" ? obj.commitSha : null,
+      isSwitch: true,
+      notes: typeof obj.notes === "string" && obj.notes.trim() ? obj.notes : null,
+      releasePage: releasePage || RELEASES_URL,
+      route: "manual",
+      offerId: null,
+      size: null,
+      alreadyStaged: false,
+      canAutoInstall: false,
+    };
+    if (targetOs === "android" && feedBuild !== null && feedBuild < runningPkg.build) {
+      return { phase: "older", offer };
+    }
+    if (!url && env.distribution !== "managed") return { phase: "no-platform-asset", offer };
+    return { phase: "available", offer };
+  }
   const isSwitch = status === "switch";
   if (status !== "newer" && !isSwitch && status !== "older") {
     throw new Error("Invalid app update status");
@@ -471,6 +667,77 @@ function parseCheckResult(
   return { phase: offer.alreadyStaged ? "ready-to-install" : "available", offer };
 }
 
+function normalizeShellResultForRunningPackage(
+  result: CheckResult,
+  runningPkg: RunningPackage | null,
+  targetChannel: UpdateChannel,
+  targetOs: string,
+): CheckResult {
+  if (!runningPkg || !result.offer) {
+    return result;
+  }
+  const effectiveRunningChannel = inferChannelFromVersion(runningPkg.version);
+  const isEffectiveSwitch = targetChannel !== effectiveRunningChannel;
+  const offerBuild = result.offer.build;
+  const hasValidBuild = typeof offerBuild === "number" && Number.isFinite(offerBuild) && offerBuild > 0;
+
+  if (!isEffectiveSwitch) {
+    if (
+      result.phase !== "available"
+      && result.phase !== "ready-to-install"
+      && result.phase !== "no-platform-asset"
+    ) {
+      return result;
+    }
+    if (hasValidBuild) {
+      if (offerBuild <= runningPkg.build) {
+        return { phase: "up-to-date", offer: null };
+      }
+    } else if (result.offer.version === runningPkg.version) {
+      return { phase: "up-to-date", offer: null };
+    }
+    if (result.offer.isSwitch) {
+      return { phase: result.phase, offer: { ...result.offer, isSwitch: false } };
+    }
+    return result;
+  }
+
+  let nextOffer: UpdateOffer = result.offer.isSwitch
+    ? result.offer
+    : { ...result.offer, isSwitch: true };
+  let nextPhase = result.phase;
+  if (nextOffer.route === "standalone" && nextOffer.offerId === null) {
+    nextOffer = {
+      ...nextOffer,
+      route: "manual",
+      canAutoInstall: false,
+      alreadyStaged: false,
+    };
+    if (nextPhase === "ready-to-install") {
+      nextPhase = "available";
+    }
+  }
+  if (targetOs === "android" && hasValidBuild && offerBuild < runningPkg.build) {
+    return { phase: "older", offer: nextOffer };
+  }
+  return { phase: nextPhase, offer: nextOffer };
+}
+
+function packageCheckOptionsForChannel(
+  channel: UpdateChannel,
+  locale: string,
+  env: AppUpdateEnvironment,
+): PackageCheckOptions | null {
+  if (channel === "stable") {
+    return { locale };
+  }
+  const channelUrl = env.channelUrls[channel];
+  if (!channelUrl) {
+    return null;
+  }
+  return { url: channelUrl, locale };
+}
+
 function defaultScheduleBackground(fn: () => void): () => void {
   const timer = setTimeout(fn, STARTUP_UPDATE_CHECK_DELAY_MS);
   return () => clearTimeout(timer);
@@ -492,15 +759,28 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
   const scheduleBackground = options.scheduleBackground ?? defaultScheduleBackground;
 
   const shell = updater.shellInfo();
-  const shellBuildValue = typeof shell?.build === "number" && Number.isFinite(shell.build) && shell.build > 0
+  const activeRunningPackage = (() => {
+    try {
+      return normalizeRunningPackage(updater.runningPackage?.() ?? null);
+    } catch {
+      return null;
+    }
+  })();
+  const packagesSupportedValue = shell?.packages === true;
+  const isMobilePlatform = targetOs === "android" || targetOs === "ios";
+  const shellVersionFromShell = typeof shell?.version === "string" && shell.version.trim().length > 0
+    ? shell.version.trim()
+    : null;
+  const shellBuildFromShell = typeof shell?.build === "number" && Number.isFinite(shell.build) && shell.build > 0
     ? Math.trunc(shell.build)
     : null;
 
   const useAsyncEnvInit = typeof options.session.appUpdateEnvironmentAsync === "function";
 
   let initialEnv: AppUpdateEnvironment;
+  let initialNativeShell = { version: null as string | null, build: null as number | null };
   if (useAsyncEnvInit) {
-    initialEnv = parseAppUpdateEnvironment({ distribution: "unknown", updaterConfigured: false }, shell);
+    initialEnv = parseAppUpdateEnvironment({ distribution: "unknown", updaterConfigured: false }, shell, activeRunningPackage);
   } else {
     let rawSync: unknown = null;
     try {
@@ -508,11 +788,18 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     } catch {
       rawSync = null;
     }
-    initialEnv = parseAppUpdateEnvironment(rawSync, shell);
+    initialNativeShell = extractNativeShellInfo(rawSync);
+    initialEnv = parseAppUpdateEnvironment(rawSync, shell, activeRunningPackage);
   }
 
   const env = signal<AppUpdateEnvironment>(initialEnv);
   const envLoaded = signal<boolean>(!useAsyncEnvInit);
+  const shellVersionSig = signal<string | null>(shellVersionFromShell ?? initialNativeShell.version);
+  const shellBuildSig = signal<number | null>(shellBuildFromShell ?? initialNativeShell.build);
+  const stagedPackageSig = signal<StagedPackage | null>(null);
+  const packageRestartDeferred = signal<boolean>(false);
+  const extensionUpdates = signal<readonly ExtensionUpdate[]>([]);
+  const stagedExtensionIds = signal<readonly string[]>([]);
   const isAvailable = computed(() => envLoaded() && isEnvironmentAvailable(env()));
 
   const initialPhase: AppUpdatePhase = !envLoaded()
@@ -553,6 +840,12 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
   let pendingExternalInvalidation = false;
   let lastObservedChannel: UpdateChannel | null = null;
   let disposed = false;
+  let stagedPackageOffer: UpdateOffer | null = null;
+  let packageOpQueue: Promise<void> = Promise.resolve();
+  let extensionOpQueue: Promise<void> = Promise.resolve();
+  let latestExtGeneration = 0;
+  const stagedExtensionBuilds = new Map<string, number>();
+  const inFlightExtensionIds = new Set<string>();
 
   const availableChannels = (): readonly UpdateChannel[] => {
     const channels = env().availableChannels;
@@ -595,11 +888,22 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     return null;
   });
 
-  function applyLoadedEnvironment(parsed: AppUpdateEnvironment): void {
+  function applyLoadedEnvironment(
+    parsed: AppUpdateEnvironment,
+    nativeShell?: { version: string | null; build: number | null },
+  ): void {
     batch(() => {
       const firstLoad = !envLoaded();
       env.set(parsed);
       envLoaded.set(true);
+      if (nativeShell) {
+        if (shellVersionFromShell === null && nativeShell.version !== null) {
+          shellVersionSig.set(nativeShell.version);
+        }
+        if (shellBuildFromShell === null && nativeShell.build !== null) {
+          shellBuildSig.set(nativeShell.build);
+        }
+      }
       if (firstLoad) lastObservedChannel = untracked(() => currentChannel());
       if (!failureLogDismissed) {
         failureLog.set(parsed.failureLog);
@@ -613,14 +917,20 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     });
   }
 
-  async function probeEnvironmentFromSession(): Promise<AppUpdateEnvironment> {
+  async function probeEnvironmentFromSession(): Promise<{
+    parsed: AppUpdateEnvironment;
+    nativeShell: { version: string | null; build: number | null };
+  }> {
+    let raw: unknown = { distribution: "unknown", updaterConfigured: false };
     if (typeof options.session.appUpdateEnvironmentAsync === "function") {
-      return parseAppUpdateEnvironment(await options.session.appUpdateEnvironmentAsync(), shell);
+      raw = await options.session.appUpdateEnvironmentAsync();
+    } else if (typeof options.session.appUpdateEnvironment === "function") {
+      raw = options.session.appUpdateEnvironment();
     }
-    if (typeof options.session.appUpdateEnvironment === "function") {
-      return parseAppUpdateEnvironment(options.session.appUpdateEnvironment(), shell);
-    }
-    return parseAppUpdateEnvironment({ distribution: "unknown", updaterConfigured: false }, shell);
+    return {
+      parsed: parseAppUpdateEnvironment(raw, shell, activeRunningPackage),
+      nativeShell: extractNativeShellInfo(raw),
+    };
   }
 
   async function ensureEnvironmentLoaded(): Promise<void> {
@@ -631,15 +941,15 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
         cancelEnvProbeTimer = null;
       }
       envLoadPromise = probeEnvironmentFromSession()
-        .then((parsed) => {
+        .then(({ parsed, nativeShell }) => {
           if (!disposed) {
-            applyLoadedEnvironment(parsed);
+            applyLoadedEnvironment(parsed, nativeShell);
           }
         })
         .catch(() => {
           if (!disposed) {
             applyLoadedEnvironment(
-              parseAppUpdateEnvironment({ distribution: "unknown", updaterConfigured: false }, shell),
+              parseAppUpdateEnvironment({ distribution: "unknown", updaterConfigured: false }, shell, activeRunningPackage),
             );
           }
         })
@@ -674,6 +984,33 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     return parsed;
   }
 
+  function refreshActivitySnapshotStrict(): AppUpdateActivityBlockers {
+    const raw = options.session.appUpdateActivityBlockers();
+    if (!raw || typeof raw !== "object") {
+      throw new Error("Unable to check active tracking tasks");
+    }
+    const parsed = parseActivityBlockers(raw);
+    if (!disposed) {
+      batch(() => {
+        steamvrRunning.set(parsed.steamvrRunning);
+        connectedTrackersCount.set(parsed.connectedTrackers);
+      });
+    }
+    return parsed;
+  }
+
+  function enqueuePackageOp<T>(fn: () => Promise<T>): Promise<T> {
+    const run = packageOpQueue.then(fn, fn);
+    packageOpQueue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  function enqueueExtensionOp(fn: () => Promise<void>): Promise<void> {
+    const run = extensionOpQueue.then(fn, fn);
+    extensionOpQueue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
   async function refreshActivitySnapshotFresh(): Promise<AppUpdateActivityBlockers> {
     if (typeof options.session.appUpdateActivityBlockersFreshAsync === "function") {
       const parsed = parseActivityBlockers(await options.session.appUpdateActivityBlockersFreshAsync());
@@ -690,6 +1027,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
 
   function invalidateOfferState(): void {
     if (handoffCommitted) return;
+    latestExtGeneration++;
     reopenPromptOnDownloadDone = false;
     if (desktopSupported) {
       try {
@@ -706,6 +1044,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
       steamvrRunning.set(false);
       connectedTrackersCount.set(0);
       confirmTrackersCount.set(null);
+      packageRestartDeferred.set(false);
       promptOpen.set(false);
       checkedChannel.set(null);
       lastFailedOperation.set(null);
@@ -723,6 +1062,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     }
     if (observed === lastObservedChannel) return;
     lastObservedChannel = observed;
+    latestExtGeneration++;
 
     if (activeOp === "switching" || !untracked(() => envLoaded())) return;
 
@@ -826,21 +1166,287 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
       || untracked(() => currentChannel()) !== expectedChannel;
   }
 
+  function isExtensionRunStale(extGeneration: number, expectedChannel: UpdateChannel): boolean {
+    return disposed
+      || handoffCommitted
+      || extGeneration !== latestExtGeneration
+      || hasPendingChannelInvalidation(expectedChannel);
+  }
+
   function presentResult(result: CheckResult, channel: UpdateChannel, background: boolean): void {
     const next = result.offer;
     const dismissed = dismissedVersions[channel] ?? options.dismissedUpdateVersions?.()[channel];
     const showPrompt = background && next !== null && dismissed !== next.version;
+    const deferredPackageRestart = next?.route === "package" && next.alreadyStaged && isMobilePlatform;
     if (next?.alreadyStaged || (showPrompt && next?.canAutoInstall)) refreshActivitySnapshot();
     batch(() => {
       checkedChannel.set(channel);
       lastFailedOperation.set(null);
       error.set(null);
+      packageRestartDeferred.set(deferredPackageRestart);
       offer.set(next);
       progress.set(next?.alreadyStaged && next.size !== null
         ? { received: next.size, total: next.size, percent: 100 }
         : null);
       if (showPrompt) promptOpen.set(true);
       phase.set(result.phase);
+    });
+  }
+
+  type ShellDiscoveryOutcome =
+    | { readonly ok: true; readonly result: CheckResult }
+    | { readonly ok: false; readonly error: unknown };
+
+  function evaluateShellRaw(
+    raw: unknown,
+    targetChannel: UpdateChannel,
+    currentEnv: AppUpdateEnvironment,
+  ): ShellDiscoveryOutcome {
+    try {
+      const parsed = parseCheckResult(
+        raw,
+        targetChannel,
+        currentEnv,
+        desktopSupported,
+        targetOs,
+        activeRunningPackage,
+      );
+      return {
+        ok: true,
+        result: normalizeShellResultForRunningPackage(
+          parsed,
+          activeRunningPackage,
+          targetChannel,
+          targetOs,
+        ),
+      };
+    } catch (cause) {
+      return { ok: false, error: cause };
+    }
+  }
+
+  function restoreStagedPackageForChannel(
+    targetChannel: UpdateChannel,
+    currentEnv: AppUpdateEnvironment,
+  ): UpdateOffer | null {
+    const staged = untracked(() => stagedPackageSig());
+    if (
+      staged === null
+      || stagedPackageOffer === null
+      || staged.channel !== targetChannel
+      || staged.build <= currentEnv.runningBuild
+    ) {
+      return null;
+    }
+    return {
+      ...stagedPackageOffer,
+      channel: targetChannel,
+      alreadyStaged: true,
+    };
+  }
+
+  function combineDiscoveryResults(
+    shellOutcome: ShellDiscoveryOutcome,
+    pkgUpdate: PackageUpdate | null,
+    targetChannel: UpdateChannel,
+    currentEnv: AppUpdateEnvironment,
+  ): CheckResult {
+    const effectiveRunningChannel = resolveEffectiveRunningChannel(currentEnv, activeRunningPackage);
+    const pkgVersion = typeof pkgUpdate?.version === "string" ? pkgUpdate.version.trim() : "";
+    const pkgBuild = typeof pkgUpdate?.build === "number" && Number.isFinite(pkgUpdate.build)
+      ? Math.trunc(pkgUpdate.build)
+      : 0;
+
+    if (pkgUpdate !== null && pkgVersion.length > 0 && pkgBuild > currentEnv.runningBuild) {
+      const shellResult = shellOutcome.ok ? shellOutcome.result : null;
+      const shellOffer = shellResult?.offer ?? null;
+      const shellNeedsNewerNative =
+        shellResult !== null
+        && shellOffer !== null
+        && (shellResult.phase === "available" || shellResult.phase === "ready-to-install")
+        && (
+          (typeof shellOffer.build === "number" && Number.isFinite(shellOffer.build) && shellOffer.build > pkgBuild)
+          || (shellOffer.build == null && shellOffer.version !== pkgVersion)
+        );
+      if (!shellNeedsNewerNative) {
+        const sameReleaseShell = shellOffer !== null && shellOffer.version === pkgVersion
+          ? shellOffer
+          : null;
+        const pkgNotes = typeof pkgUpdate.notes === "string" && pkgUpdate.notes.trim().length > 0
+          ? pkgUpdate.notes
+          : (sameReleaseShell?.notes ?? null);
+        const pkgSize = typeof pkgUpdate.size === "number" && Number.isFinite(pkgUpdate.size) && pkgUpdate.size > 0
+          ? Math.trunc(pkgUpdate.size)
+          : null;
+        const staged = untracked(() => stagedPackageSig());
+        const isAlreadyStaged = staged !== null
+          && staged.version === pkgVersion
+          && staged.build === pkgBuild;
+        const pkgOffer: UpdateOffer = {
+          route: "package",
+          version: pkgVersion,
+          build: pkgBuild,
+          channel: targetChannel,
+          commitSha: sameReleaseShell?.commitSha ?? null,
+          isSwitch: targetChannel !== effectiveRunningChannel,
+          notes: pkgNotes,
+          size: pkgSize,
+          url: null,
+          releasePage: sameReleaseShell?.releasePage
+            ?? shellOffer?.releasePage
+            ?? defaultPackageReleasePage(targetChannel, pkgVersion, currentEnv),
+          offerId: null,
+          alreadyStaged: isAlreadyStaged,
+          canAutoInstall: true,
+        };
+        if (isAlreadyStaged) {
+          stagedPackageOffer = pkgOffer;
+        }
+        return {
+          phase: isAlreadyStaged ? "ready-to-install" : "available",
+          offer: pkgOffer,
+        };
+      }
+      return shellResult!;
+    }
+
+    if (!shellOutcome.ok) {
+      throw shellOutcome.error;
+    }
+
+    const restored = restoreStagedPackageForChannel(targetChannel, currentEnv);
+    if (restored !== null) {
+      const shellOffer = shellOutcome.result.offer;
+      const shellBuild = shellOffer?.build;
+      const shellStrictlyNewerThanStaged =
+        shellOffer !== null
+        && (shellOutcome.result.phase === "available" || shellOutcome.result.phase === "ready-to-install")
+        && (
+          (typeof shellBuild === "number" && Number.isFinite(shellBuild) && shellBuild > (restored.build ?? 0))
+          || (shellBuild == null && shellOffer.version !== restored.version)
+        );
+      if (!shellStrictlyNewerThanStaged) {
+        return { phase: "ready-to-install", offer: restored };
+      }
+    }
+
+    return shellOutcome.result;
+  }
+
+  function scheduleExtensionCheckAndStage(
+    currentEnv: AppUpdateEnvironment,
+    targetLocale: string,
+    expectedChannel: UpdateChannel,
+    isBackground: boolean,
+  ): void {
+    const origin = currentEnv.extensionsOrigin;
+    if (
+      !origin
+      || typeof updater.installedExtensions !== "function"
+      || typeof updater.checkForExtension !== "function"
+    ) {
+      return;
+    }
+    const extGeneration = ++latestExtGeneration;
+    void enqueueExtensionOp(async () => {
+      if (isExtensionRunStale(extGeneration, expectedChannel)) return;
+
+      let installed: readonly InstalledExtension[];
+      try {
+        installed = updater.installedExtensions!();
+      } catch {
+        return;
+      }
+      if (!Array.isArray(installed) || installed.length === 0) {
+        if (!isExtensionRunStale(extGeneration, expectedChannel)) {
+          extensionUpdates.set([]);
+        }
+        return;
+      }
+
+      const seenIds = new Set<string>();
+      const found: ExtensionUpdate[] = [];
+      for (const ext of installed) {
+        if (isExtensionRunStale(extGeneration, expectedChannel)) return;
+        const id = ext?.id;
+        if (!isSafeExtensionId(id) || seenIds.has(id)) continue;
+        seenIds.add(id);
+        const url = `${origin}/${encodeURIComponent(id)}/latest.json`;
+        try {
+          const available = await updater.checkForExtension!(id, { url, locale: targetLocale });
+          if (isExtensionRunStale(extGeneration, expectedChannel)) return;
+          if (
+            available
+            && typeof available.id === "string"
+            && available.id === id
+            && typeof available.build === "number"
+            && Number.isFinite(available.build)
+            && available.build > 0
+          ) {
+            found.push({ ...available, build: Math.trunc(available.build) });
+          }
+        } catch {
+          // Best-effort extension checks never fail app update checks.
+          if (isExtensionRunStale(extGeneration, expectedChannel)) return;
+        }
+      }
+
+      if (isExtensionRunStale(extGeneration, expectedChannel)) return;
+      extensionUpdates.set(found);
+
+      if (found.length === 0 || typeof updater.downloadExtension !== "function") {
+        return;
+      }
+      const shouldStage = !isBackground || untracked(() => options.autoCheckUpdates());
+      if (!shouldStage) {
+        return;
+      }
+
+      for (const extUpdate of found) {
+        if (isExtensionRunStale(extGeneration, expectedChannel)) return;
+
+        const prevStagedBuild = stagedExtensionBuilds.get(extUpdate.id) ?? 0;
+        if (extUpdate.build <= prevStagedBuild) {
+          continue;
+        }
+        if (inFlightExtensionIds.has(extUpdate.id)) {
+          continue;
+        }
+
+        let liveBlockers: AppUpdateActivityBlockers;
+        try {
+          liveBlockers = refreshActivitySnapshotStrict();
+        } catch {
+          break;
+        }
+        const workBlockers = extractBlockingReasons(liveBlockers, { allowDeferredSteamVr: true });
+        if (workBlockers.length > 0) {
+          break;
+        }
+
+        inFlightExtensionIds.add(extUpdate.id);
+        let downloaded = false;
+        try {
+          await updater.downloadExtension(extUpdate);
+          downloaded = true;
+        } catch {
+          // Best-effort extension staging never fails app update checks.
+        } finally {
+          inFlightExtensionIds.delete(extUpdate.id);
+        }
+
+        if (downloaded && !disposed) {
+          const recorded = stagedExtensionBuilds.get(extUpdate.id) ?? 0;
+          if (extUpdate.build > recorded) {
+            stagedExtensionBuilds.set(extUpdate.id, extUpdate.build);
+            stagedExtensionIds.update((prev) => (
+              prev.includes(extUpdate.id) ? prev : [...prev, extUpdate.id]
+            ));
+          }
+        }
+
+        if (isExtensionRunStale(extGeneration, expectedChannel)) return;
+      }
     });
   }
 
@@ -893,6 +1499,11 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     const runCheck = (async (): Promise<UpdateOffer | null> => {
       let timestampPromise: Promise<void> | null = null;
       let targetChannel = untracked(() => currentChannel());
+      let extensionTask: {
+        env: AppUpdateEnvironment;
+        locale: string;
+        channel: UpdateChannel;
+      } | null = null;
       try {
         if (!untracked(() => envLoaded())) {
           await ensureEnvironmentLoaded();
@@ -909,6 +1520,11 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
 
         targetChannel = untracked(() => currentChannel());
         const targetLocale = untracked(() => options.locale());
+        extensionTask = {
+          env: currentEnv,
+          locale: targetLocale,
+          channel: targetChannel,
+        };
 
         // Persist background attempt timestamp at start so repeated offline/signature failures
         // stay throttled by the channel cooldown while remaining quiet in the UI.
@@ -916,20 +1532,50 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
           timestampPromise = safeRecordCheckTimestamp();
         }
 
-        const raw = await options.session.checkAppUpdate(targetChannel, targetLocale);
+        const pkgOpts = packagesSupportedValue && typeof updater.checkForPackage === "function"
+          ? packageCheckOptionsForChannel(targetChannel, targetLocale, currentEnv)
+          : null;
+
+        const shellPromise = options.session.checkAppUpdate(targetChannel, targetLocale);
+        const pkgPromise: Promise<PackageUpdate | null> = pkgOpts !== null && updater.checkForPackage
+          ? enqueuePackageOp(async () => {
+              if (generation !== checkGeneration || hasPendingChannelInvalidation(targetChannel)) {
+                return null;
+              }
+              return updater.checkForPackage!(pkgOpts);
+            })
+          : Promise.resolve(null);
+
+        const [shellSettled, pkgSettled] = await Promise.allSettled([shellPromise, pkgPromise]);
         if (generation !== checkGeneration || hasPendingChannelInvalidation(targetChannel)) return null;
-        const result = parseCheckResult(raw, targetChannel, currentEnv, desktopSupported, targetOs);
+
+        const shellOutcome: ShellDiscoveryOutcome = shellSettled.status === "fulfilled"
+          ? evaluateShellRaw(shellSettled.value, targetChannel, currentEnv)
+          : { ok: false, error: shellSettled.reason };
+        const pkgUpdate = pkgSettled.status === "fulfilled" ? pkgSettled.value : null;
+
+        const finalResult = combineDiscoveryResults(shellOutcome, pkgUpdate, targetChannel, currentEnv);
+
         await (timestampPromise ?? safeRecordCheckTimestamp());
         if (generation !== checkGeneration || hasPendingChannelInvalidation(targetChannel)) return null;
-        if (activeCheckIsBackground && result.phase !== "available"
-          && result.phase !== "ready-to-install" && result.phase !== "no-platform-asset") {
-          return null;
+        const shouldPresent = !activeCheckIsBackground
+          || finalResult.phase === "available"
+          || finalResult.phase === "ready-to-install"
+          || finalResult.phase === "no-platform-asset";
+        if (shouldPresent) {
+          presentResult(finalResult, targetChannel, activeCheckIsBackground);
         }
-        presentResult(result, targetChannel, activeCheckIsBackground);
-        return result.offer;
+        return shouldPresent ? finalResult.offer : null;
       } catch (cause) {
         if (timestampPromise) await timestampPromise;
         if (generation !== checkGeneration || hasPendingChannelInvalidation(targetChannel)) return null;
+        const restored = restoreStagedPackageForChannel(targetChannel, untracked(() => env()));
+        if (restored !== null) {
+          if (!activeCheckIsBackground) {
+            presentResult({ phase: "ready-to-install", offer: restored }, targetChannel, false);
+          }
+          return activeCheckIsBackground ? null : restored;
+        }
         if (!activeCheckIsBackground) {
           batch(() => {
             offer.set(null);
@@ -942,10 +1588,25 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
         return null;
       } finally {
         if (generation === checkGeneration) {
+          const finalIsBackground = activeCheckIsBackground;
           activeOp = null;
           activeCheckPromise = null;
           activeCheckIsBackground = false;
-          await flushPendingChannelAndInvalidation();
+          if (pendingExternalInvalidation || untracked(() => pendingChannel()) !== null) {
+            await flushPendingChannelAndInvalidation();
+          }
+          if (
+            extensionTask !== null
+            && generation === checkGeneration
+            && !hasPendingChannelInvalidation(extensionTask.channel)
+          ) {
+            scheduleExtensionCheckAndStage(
+              extensionTask.env,
+              extensionTask.locale,
+              extensionTask.channel,
+              finalIsBackground,
+            );
+          }
         }
       }
     })();
@@ -982,6 +1643,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
       error.set(null);
       blockers.set([]);
       confirmTrackersCount.set(null);
+      packageRestartDeferred.set(false);
       lastFailedOperation.set(null);
       progress.set({
         received: 0,
@@ -997,7 +1659,102 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
       progress.set(normalizeProgress(rawProgress, current.size));
     };
     try {
-      if (current.offerId !== null) {
+      if (current.route === "package") {
+        if (typeof updater.downloadPackage !== "function" || typeof updater.checkForPackage !== "function") {
+          throw new Error("Package updates are not supported in this build");
+        }
+        const currentEnv = untracked(() => env());
+        const locale = untracked(() => options.locale());
+        const pkgOpts = packageCheckOptionsForChannel(current.channel, locale, currentEnv);
+        if (pkgOpts === null) {
+          throw new Error("Package update feed is not configured for this channel");
+        }
+        const expectedBuild = typeof current.build === "number" && Number.isFinite(current.build)
+          ? Math.trunc(current.build)
+          : 0;
+
+        const pkgOutcome = await enqueuePackageOp<
+          | { readonly kind: "downloaded"; readonly version: string; readonly build: number }
+          | { readonly kind: "mismatched"; readonly rechecked: PackageUpdate | null }
+          | { readonly kind: "invalidated" }
+        >(async () => {
+          if (hasPendingChannelInvalidation(current.channel)) {
+            return { kind: "invalidated" };
+          }
+          const rechecked = await updater.checkForPackage!(pkgOpts);
+          if (hasPendingChannelInvalidation(current.channel)) {
+            return { kind: "invalidated" };
+          }
+          const recheckedVersion = typeof rechecked?.version === "string" ? rechecked.version.trim() : "";
+          const recheckedBuild = typeof rechecked?.build === "number" && Number.isFinite(rechecked.build)
+            ? Math.trunc(rechecked.build)
+            : 0;
+          if (
+            !rechecked
+            || recheckedVersion.length === 0
+            || recheckedBuild <= 0
+            || recheckedVersion !== current.version
+            || recheckedBuild !== expectedBuild
+          ) {
+            return { kind: "mismatched", rechecked };
+          }
+          await updater.downloadPackage!(onProgress);
+          return { kind: "downloaded", version: recheckedVersion, build: recheckedBuild };
+        });
+
+        if (pkgOutcome.kind === "invalidated") {
+          return false;
+        }
+        if (pkgOutcome.kind === "mismatched") {
+          if (hasPendingChannelInvalidation(current.channel)) return false;
+          let shellOutcome: ShellDiscoveryOutcome;
+          try {
+            const raw = await options.session.checkAppUpdate(current.channel, locale);
+            if (hasPendingChannelInvalidation(current.channel)) return false;
+            shellOutcome = evaluateShellRaw(raw, current.channel, untracked(() => env()));
+          } catch (cause) {
+            if (hasPendingChannelInvalidation(current.channel)) return false;
+            shellOutcome = { ok: false, error: cause };
+          }
+          const refreshed = combineDiscoveryResults(
+            shellOutcome,
+            pkgOutcome.rechecked,
+            current.channel,
+            untracked(() => env()),
+          );
+          presentResult(refreshed, current.channel, false);
+          return false;
+        }
+
+        const committedOffer: UpdateOffer = {
+          ...current,
+          version: pkgOutcome.version,
+          build: pkgOutcome.build,
+          alreadyStaged: true,
+        };
+        stagedPackageOffer = committedOffer;
+        stagedPackageSig.set({
+          version: pkgOutcome.version,
+          build: pkgOutcome.build,
+          channel: current.channel,
+        });
+
+        if (disposed || handoffCommitted) return true;
+        refreshActivitySnapshot();
+        batch(() => {
+          offer.set(committedOffer);
+          if (isMobilePlatform) {
+            packageRestartDeferred.set(true);
+          }
+          const total = current.size ?? progress()?.total;
+          if (total) progress.set({ received: total, total, percent: 100 });
+          phase.set("ready-to-install");
+          if (reopenPromptOnDownloadDone && !hasPendingChannelInvalidation(current.channel)) {
+            promptOpen.set(true);
+          }
+        });
+        return true;
+      } else if (current.offerId !== null) {
         const result = (current.route === "windows-setup"
           ? await options.session.downloadWindowsSetupUpdate(current.offerId, onProgress)
           : await options.session.downloadStandaloneUpdate(current.offerId, onProgress)) as Record<string, unknown> | null;
@@ -1024,7 +1781,12 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
             phase.set("available");
             return false;
           }
-          const fresh = parseCheckResult(raw, current.channel, env(), desktopSupported, targetOs);
+          const fresh = normalizeShellResultForRunningPackage(
+            parseCheckResult(raw, current.channel, env(), desktopSupported, targetOs, activeRunningPackage),
+            activeRunningPackage,
+            current.channel,
+            targetOs,
+          );
           if (fresh.phase === "available" && fresh.offer.offerId === null
             && fresh.offer.version === current.version && fresh.offer.url === current.url) {
             fresh.offer = { ...fresh.offer, route: "manual", canAutoInstall: false };
@@ -1058,7 +1820,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
       return true;
     } catch (cause) {
       if (hasPendingChannelInvalidation(current.channel)) return false;
-      if (downloadCancelled || isAbortError(cause)) {
+      if (current.route !== "package" && (downloadCancelled || isAbortError(cause))) {
         batch(() => {
           progress.set(null);
           error.set(null);
@@ -1085,6 +1847,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
 
   function cancelDownload(): void {
     if (activeOp !== "downloading") return;
+    if (untracked(() => offer())?.route === "package") return;
     downloadCancelled = true;
     reopenPromptOnDownloadDone = false;
     if (untracked(() => offer())?.offerId != null) {
@@ -1120,21 +1883,51 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
       return false;
     }
 
+    if (current.route === "package" && isMobilePlatform) {
+      packageRestartDeferred.set(true);
+      return false;
+    }
+
     const allowDeferredSteamVr = canDeferSteamVrDriverForRoute(current.route, targetOs);
-    const liveBlockers = refreshActivitySnapshot();
-    const blocking = extractBlockingReasons(liveBlockers, { allowDeferredSteamVr });
+    let liveBlockers: AppUpdateActivityBlockers;
+    if (current.route === "package") {
+      try {
+        liveBlockers = refreshActivitySnapshotStrict();
+      } catch (cause) {
+        if (!disposed && !handoffCommitted) {
+          batch(() => {
+            blockers.set([]);
+            confirmTrackersCount.set(null);
+            error.set(errorMessage(cause));
+            lastFailedOperation.set("install");
+            phase.set("failed");
+          });
+        }
+        return false;
+      }
+    } else {
+      liveBlockers = refreshActivitySnapshot();
+    }
+    const blocking = extractBlockingReasons(liveBlockers, {
+      allowDeferredSteamVr: current.route === "package" || allowDeferredSteamVr,
+    });
     if (blocking.length > 0) {
       batch(() => {
         blockers.set(blocking);
         confirmTrackersCount.set(null);
         error.set(null);
+        lastFailedOperation.set(null);
       });
       return false;
     }
     blockers.set([]);
 
     if (liveBlockers.connectedTrackers > 0 && installOpts?.confirmedConnectedTrackers !== true) {
-      confirmTrackersCount.set(liveBlockers.connectedTrackers);
+      batch(() => {
+        confirmTrackersCount.set(liveBlockers.connectedTrackers);
+        error.set(null);
+        lastFailedOperation.set(null);
+      });
       return false;
     }
 
@@ -1148,6 +1941,21 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     });
 
     try {
+      if (current.route === "package") {
+        if (typeof updater.restartToPackage !== "function") {
+          throw new Error("Package restart is not supported in this build");
+        }
+        persistPendingAppUpdate({ version: current.version, channel: current.channel });
+        try {
+          await updater.restartToPackage();
+          handoffCommitted = true;
+        } catch (cause) {
+          persistPendingAppUpdate(null);
+          throw cause;
+        }
+        return true;
+      }
+
       if (current.route === "windows-setup") {
         if (current.offerId === null) {
           throw new Error("Missing Windows Setup offer identifier");
@@ -1166,9 +1974,9 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
       if (current.route === "standalone") {
         // Re-check standalone directory ownership right before replacement so newly added user files
         // or read-only changes downgrade safely to manual instructions without replacing the directory.
-        const freshEnv = await probeEnvironmentFromSession();
+        const { parsed: freshEnv, nativeShell } = await probeEnvironmentFromSession();
         if (disposed) return false;
-        applyLoadedEnvironment(freshEnv);
+        applyLoadedEnvironment(freshEnv, nativeShell);
         if (hasPendingChannelInvalidation(current.channel)) {
           return false;
         }
@@ -1270,7 +2078,12 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     if (disposed || handoffCommitted) return;
     const currentPhase = untracked(() => phase());
     const currentOffer = untracked(() => visibleOffer());
-    if (!currentOffer && currentPhase !== "downloading" && currentPhase !== "failed") {
+    if (
+      !currentOffer
+      && currentPhase !== "downloading"
+      && currentPhase !== "failed"
+      && untracked(() => stagedPackageSig()) === null
+    ) {
       return;
     }
     if (activeOp === "downloading") {
@@ -1362,6 +2175,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
       activeCheckPromise = null;
       activeCheckIsBackground = false;
     }
+    latestExtGeneration++;
     pendingChannel.set(next);
     if (activeOp === null) await flushPendingChannelAndInvalidation();
   }
@@ -1415,6 +2229,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
 
   function dispose(): void {
     disposed = true;
+    latestExtGeneration++;
     if (cancelEnvProbeTimer) {
       cancelEnvProbeTimer();
       cancelEnvProbeTimer = null;
@@ -1432,7 +2247,14 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
     isAndroid: targetOs === "android",
     environment: () => env(),
     environmentLoaded: () => envLoaded(),
-    shellBuild: () => shellBuildValue,
+    runningPackage: () => activeRunningPackage,
+    stagedPackage: () => stagedPackageSig(),
+    shellVersion: () => shellVersionSig(),
+    shellBuild: () => shellBuildSig(),
+    packagesSupported: () => packagesSupportedValue,
+    packageRestartDeferred: () => packageRestartDeferred(),
+    extensionUpdates: () => extensionUpdates(),
+    stagedExtensionIds: () => stagedExtensionIds(),
     isAvailable: () => isAvailable(),
     phase: () => phase(),
     channel: currentChannel,
