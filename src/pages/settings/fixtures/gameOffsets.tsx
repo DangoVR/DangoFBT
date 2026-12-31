@@ -26,6 +26,7 @@ mount(() => {
   const neutral = {
     legPercent: 100, torsoPercent: 100, chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100,
     ankleHeightCm: 0, ankleShiftCm: 0,
+    hipAnchor: "legs" as const, ankleMode: "skeleton" as const,
   };
   const avatar = signal<string | null>(null);
   const modesRead = signal(false);

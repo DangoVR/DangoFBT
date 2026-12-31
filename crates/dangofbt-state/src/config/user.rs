@@ -2,8 +2,9 @@ use std::collections::BTreeMap;
 
 use super::glove::{self, GloveConfig};
 use dangofbt_domain::{
-    BindingOffset, Bone, EyeHeightSource, FootOutputAnchor, GAME_OFFSET_BONES, GameOffsets,
-    GameProportions, Metres, SkeletonProportions, normalize_game_avatar_name, valid_game_avatar_id,
+    AnkleOffsetMode, BindingOffset, Bone, EyeHeightSource, FootOutputAnchor, GAME_OFFSET_BONES,
+    GameOffsets, GameProportions, HipOutputAnchor, Metres, SkeletonProportions,
+    normalize_game_avatar_name, valid_game_avatar_id,
 };
 
 use super::error::ConfigError;
@@ -699,6 +700,18 @@ fn parse_game_proportions(
             return Err(ConfigError::schema(key));
         }
     }
+    if let Some(value) = fields.remove("hipAnchor") {
+        p.hip_anchor = value
+            .as_str()
+            .and_then(HipOutputAnchor::parse)
+            .ok_or_else(|| ConfigError::schema("hipAnchor"))?;
+    }
+    if let Some(value) = fields.remove("ankleMode") {
+        p.ankle_mode = value
+            .as_str()
+            .and_then(AnkleOffsetMode::parse)
+            .ok_or_else(|| ConfigError::schema("ankleMode"))?;
+    }
     if !fields.is_empty() || !p.is_valid() {
         return Err(ConfigError::schema("invalid game proportions"));
     }
@@ -716,6 +729,12 @@ fn encode_game_proportions(mut p: GameProportions, complete: bool) -> Result<Obj
         if complete || *shift != 0.0 {
             fields.insert(key.to_owned(), float(*shift)?);
         }
+    }
+    if p.hip_anchor != HipOutputAnchor::default() {
+        fields.insert("hipAnchor".to_owned(), p.hip_anchor.as_str().into());
+    }
+    if p.ankle_mode != AnkleOffsetMode::default() {
+        fields.insert("ankleMode".to_owned(), p.ankle_mode.as_str().into());
     }
     Ok(fields)
 }

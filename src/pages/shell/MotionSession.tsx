@@ -413,7 +413,7 @@ function Player(props: Pick<RecordingsPageProps, "session" | "settings" | "profi
       const proportions = id === "@general" ? base : profiles().avatars[id];
       if (!proportions) return undefined;
       return {
-        ...proportions, points: base.points, proportionsEnabled: true, pointsEnabled: true,
+        ...proportions, footAnchor: base.footAnchor, points: base.points, proportionsEnabled: true, pointsEnabled: true,
         bone: "Hip" as const, view: "live" as const, detail: false,
       };
     });

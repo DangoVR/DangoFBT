@@ -73,6 +73,12 @@ fn neutral_and_isolated_adjustments_keep_existing_outputs() {
     let mut p = GameProportions::default();
     let neutral = game_pose(&bones, [None; 2], [PLANTED; 2], p);
     assert_eq!(neutral.points, GAME_OFFSET_BONES.map(|b| bones[b.index()]));
+    for (slot, bone) in GAME_OFFSET_BONES.into_iter().enumerate() {
+        assert_eq!(
+            neutral.output_reference(&bones, slot, p),
+            bones[bone.index()]
+        );
+    }
     assert_eq!(neutral.limbs, [Ok(None); 4]);
     assert_eq!(neutral.spine, None);
     p.knee_shift = Metres(0.04);
@@ -122,6 +128,89 @@ fn neutral_and_isolated_adjustments_keep_existing_outputs() {
     );
     assert_eq!(elbow.limbs[1], Err(ArmReachError::MissingWrist));
     assert_eq!(elbow.points[3], *physical(LeftUpperLeg));
+}
+
+#[test]
+fn hip_references_follow_the_bent_game_spine_without_moving_the_legs() {
+    let mut bones = rig([0.2, 0.3, 0.5, 0.8], [[0.8, -0.7]; 2], 0.0);
+    let pitch = |angle| Rotation::<BoneSpace, WorldSpace>::from_axis_angle(Vector::X, angle);
+    bones[LowerWaist.index()].output_orientation = pitch(0.4);
+    bones[Hip.index()].rotation = pitch(-0.2);
+    for torso_percent in [100, 112] {
+        let mut p = GameProportions {
+            torso_percent,
+            ..Default::default()
+        };
+        let pose = game_pose(&bones, [None; 2], [FREE; 2], p);
+        let hip = pose.points[0];
+        p.hip_anchor = HipOutputAnchor::Pelvis;
+        let pelvis = pose.output_reference(&bones, 0, p);
+        assert_eq!(pelvis.tail, hip.head);
+        assert_eq!(pelvis.rotation, hip.rotation);
+        assert_eq!(pelvis.output_orientation, hip.output_orientation);
+        p.hip_anchor = HipOutputAnchor::Waist;
+        assert_eq!(game_pose(&bones, [None; 2], [FREE; 2], p), pose);
+        let waist = pose.output_reference(&bones, 0, p);
+        let half_span = pitch(0.8)
+            .rotate_vector(Vector::Y)
+            .scale(0.03 * f32::from(torso_percent) / 100.0);
+        near(waist.tail.distance(hip.head + half_span), 0.0);
+        for (rotation, angle) in [
+            (waist.rotation, 0.3),
+            (waist.geometric_orientation, 0.4),
+            (waist.output_orientation, 0.2),
+        ] {
+            near(
+                rotation
+                    .rotate_vector(Vector::Y)
+                    .distance(pitch(angle).rotate_vector(Vector::Y)),
+                0.0,
+            );
+        }
+    }
+    bones[LowerWaist.index()] = BoneState::DEFAULT;
+    let p = GameProportions {
+        hip_anchor: HipOutputAnchor::Waist,
+        ..Default::default()
+    };
+    let pose = game_pose(&bones, [None; 2], [FREE; 2], p);
+    let waist = pose.output_reference(&bones, 0, p);
+    assert_eq!(waist.tail, bones[Hip.index()].head);
+    assert_eq!(waist.rotation, bones[Hip.index()].rotation);
+}
+
+#[test]
+fn tracker_ankle_offsets_translate_both_foot_endpoints_in_each_foot_frame() {
+    let mut bones = rig([0.0; 4], [[0.8, -0.7]; 2], -0.02);
+    for (foot, pitch) in [(LeftFoot, FRAC_PI_2), (RightFoot, -FRAC_PI_2)] {
+        bones[foot.index()].rotation = Rotation::from_axis_angle(Vector::X, pitch);
+    }
+    for leg_percent in [100, 110] {
+        let base = length(leg_percent);
+        let pose = game_pose(&bones, [None; 2], [PLANTED; 2], base);
+        let mut p = GameProportions {
+            ankle_height: Metres(0.03),
+            ankle_shift: Metres(0.04),
+            ankle_mode: AnkleOffsetMode::Tracker,
+            ..base
+        };
+        let tracker = game_pose(&bones, [None; 2], [PLANTED; 2], p);
+        assert_eq!(tracker, pose);
+        for (slot, sign) in [(1, 1.0), (2, -1.0)] {
+            let foot = tracker.output_reference(&bones, slot, p);
+            let delta = Vector::new(0.0, 0.04 * sign, 0.03 * sign);
+            near(foot.head.distance(pose.points[slot].head + delta), 0.0);
+            near(foot.tail.distance(pose.points[slot].tail + delta), 0.0);
+            assert_eq!(foot.rotation, pose.points[slot].rotation);
+        }
+        p.ankle_mode = AnkleOffsetMode::Skeleton;
+        let skeleton = game_pose(&bones, [None; 2], [PLANTED; 2], p);
+        for slot in [1, 2] {
+            let foot = skeleton.output_reference(&bones, slot, p);
+            assert_eq!(foot, skeleton.points[slot]);
+            assert!(foot.head.distance(pose.points[slot].head) > 0.01);
+        }
+    }
 }
 
 #[test]

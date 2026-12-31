@@ -48,6 +48,7 @@ interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
     armPercent: number;
     elbowShiftCm: number;
     kneeShiftCm: number;
+    ankleMode?: "skeleton" | "tracker";
     ankleHeightCm?: number;
     ankleShiftCm?: number;
     legPercent: number;
@@ -55,6 +56,7 @@ interface ViewportProps extends Pick<ViewProps, "class" | "testID" | "style"> {
     chestShiftCm: number;
     shoulderPercent: number;
     hipPercent: number;
+    hipAnchor?: "legs" | "pelvis" | "waist";
     proportionsEnabled: boolean;
     pointsEnabled: boolean;
     footAnchor?: "instep" | "ankle" | "classic";

@@ -487,6 +487,7 @@ const GAME_OFFSETS_KEYWORDS: readonly string[] = [
   "game-offsets-leg",
   "game-offsets-leg-length",
   "game-offsets-knee-shift",
+  "game-offsets-ankle-mode",
   "game-offsets-ankle-height",
   "game-offsets-ankle-shift",
   "game-offsets-torso",
@@ -494,6 +495,7 @@ const GAME_OFFSETS_KEYWORDS: readonly string[] = [
   "game-offsets-chest-shift",
   "game-offsets-shoulder-width",
   "game-offsets-hip-width",
+  "game-offsets-hip-anchor",
   "game-offsets-proportions-enabled",
   "game-offsets-points-enabled",
 ];

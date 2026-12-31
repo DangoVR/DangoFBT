@@ -8,8 +8,8 @@ use bincode::{
     error::{DecodeError, EncodeError},
 };
 use dangofbt_domain::{
-    EyeHeightSource, FootOutputAnchor, GAME_OFFSET_BONES, GameOffsets, GameProportions,
-    RecordingAliases, valid_game_avatar_id,
+    AnkleOffsetMode, EyeHeightSource, FootOutputAnchor, GAME_OFFSET_BONES, GameOffsets,
+    GameProportions, HipOutputAnchor, RecordingAliases, valid_game_avatar_id,
 };
 
 use super::ui_fields::{UI_FIELDS, UiField, find_ui_field, parse_ui_value, ui_slot_mut};
@@ -53,6 +53,8 @@ const GAME_ANKLE_SHIFT: &str = "gameOffsets.ankleShift";
 const GAME_PROPORTIONS_ENABLED: &str = "gameOffsets.proportionsEnabled";
 const GAME_POINTS_ENABLED: &str = "gameOffsets.pointsEnabled";
 const GAME_FOOT_ANCHOR: &str = "gameOffsets.footAnchor";
+const GAME_HIP_ANCHOR: &str = "gameOffsets.hipAnchor";
+const GAME_ANKLE_MODE: &str = "gameOffsets.ankleMode";
 const MOUNT_PREFIX: &str = "mountPositions.";
 const STANDING_HEIGHT: &str = "height.standing";
 const EYE_SOURCE: &str = "height.eyeSource";
@@ -73,6 +75,15 @@ impl Encode for UserProfile {
             FootOutputAnchor::Instep => Some((GAME_FOOT_ANCHOR, 1.0_f32)),
             FootOutputAnchor::Ankle => Some((GAME_FOOT_ANCHOR, 2.0_f32)),
         };
+        let hip_tag = |anchor| match anchor {
+            HipOutputAnchor::Legs => 0.0_f32,
+            HipOutputAnchor::Pelvis => 1.0,
+            HipOutputAnchor::Waist => 2.0,
+        };
+        let ankle_tag = |mode| match mode {
+            AnkleOffsetMode::Skeleton => 0.0_f32,
+            AnkleOffsetMode::Tracker => 1.0,
+        };
         let optional = [
             (game.arm_percent != defaults.arm_percent)
                 .then_some((GAME_ARM_PERCENT, f32::from(game.arm_percent))),
@@ -89,6 +100,10 @@ impl Encode for UserProfile {
             (game.knee_shift.0 != 0.0).then_some((GAME_KNEE_SHIFT, game.knee_shift.0)),
             (game.ankle_height.0 != 0.0).then_some((GAME_ANKLE_HEIGHT, game.ankle_height.0)),
             (game.ankle_shift.0 != 0.0).then_some((GAME_ANKLE_SHIFT, game.ankle_shift.0)),
+            (game.hip_anchor != defaults.hip_anchor)
+                .then_some((GAME_HIP_ANCHOR, hip_tag(game.hip_anchor))),
+            (game.ankle_mode != defaults.ankle_mode)
+                .then_some((GAME_ANKLE_MODE, ankle_tag(game.ankle_mode))),
             (!game.proportions_enabled).then_some((GAME_PROPORTIONS_ENABLED, 0.0)),
             (!game.points_enabled).then_some((GAME_POINTS_ENABLED, 0.0)),
         ];
@@ -106,7 +121,7 @@ impl Encode for UserProfile {
             + usize::from(foot_anchor.is_some())
             + heights.iter().flatten().count()
             + 3 * self.mount_positions.len()
-            + 10 * self.game_avatars.len();
+            + 12 * self.game_avatars.len();
         (self.proportions.len() + metadata).encode(encoder)?;
         for entry in &self.proportions {
             entry.encode(encoder)?;
@@ -150,6 +165,12 @@ impl Encode for UserProfile {
             }
             for (key, _, shift) in game_shifts(&mut p) {
                 (format!("{AVATAR_PREFIX}{id}.{key}"), *shift).encode(encoder)?;
+            }
+            for (key, tag) in [
+                ("hipAnchor", hip_tag(p.hip_anchor)),
+                ("ankleMode", ankle_tag(p.ankle_mode)),
+            ] {
+                (format!("{AVATAR_PREFIX}{id}.{key}"), tag).encode(encoder)?;
             }
         }
         self.glove.encode(encoder)
@@ -196,6 +217,17 @@ impl<Context> Decode<Context> for UserProfile {
             ..GameOffsets::default()
         };
         let invalid = || DecodeError::Other("invalid recorded game offsets");
+        let hip_anchor = |value| match value {
+            None | Some(0.0) => Ok(HipOutputAnchor::Legs),
+            Some(1.0) => Ok(HipOutputAnchor::Pelvis),
+            Some(2.0) => Ok(HipOutputAnchor::Waist),
+            _ => Err(invalid()),
+        };
+        let ankle_mode = |value| match value {
+            None | Some(0.0) => Ok(AnkleOffsetMode::Skeleton),
+            Some(1.0) => Ok(AnkleOffsetMode::Tracker),
+            _ => Err(invalid()),
+        };
         let percent = |value: f32| {
             if value.fract() != 0.0 {
                 return Err(invalid());
@@ -239,6 +271,8 @@ impl<Context> Decode<Context> for UserProfile {
             game_offsets.knee_shift.0 = proportions.remove(GAME_KNEE_SHIFT).unwrap_or_default();
             game_offsets.ankle_height.0 = proportions.remove(GAME_ANKLE_HEIGHT).unwrap_or_default();
             game_offsets.ankle_shift.0 = proportions.remove(GAME_ANKLE_SHIFT).unwrap_or_default();
+            game_offsets.hip_anchor = hip_anchor(proportions.remove(GAME_HIP_ANCHOR))?;
+            game_offsets.ankle_mode = ankle_mode(proportions.remove(GAME_ANKLE_MODE))?;
             for (bone, offset) in GAME_OFFSET_BONES.into_iter().zip(&mut game_offsets.points) {
                 let name = bone_name(bone);
                 offset.up.0 = proportions
@@ -281,6 +315,10 @@ impl<Context> Decode<Context> for UserProfile {
                     return Err(invalid());
                 }
             }
+            p.hip_anchor =
+                hip_anchor(proportions.remove(&format!("{AVATAR_PREFIX}{id}.hipAnchor")))?;
+            p.ankle_mode =
+                ankle_mode(proportions.remove(&format!("{AVATAR_PREFIX}{id}.ankleMode")))?;
             if !p.is_valid() {
                 return Err(invalid());
             }

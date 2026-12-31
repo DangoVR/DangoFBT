@@ -19,7 +19,7 @@ const initial = {
   currentAvatarId: null, enabled: true, armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0,
   ankleHeightCm: 0, ankleShiftCm: 0, legPercent: 100, torsoPercent: 100,
   chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100, proportionsEnabled: true, pointsEnabled: true,
-  footAnchor: "ankle",
+  footAnchor: "ankle", hipAnchor: "legs", ankleMode: "skeleton",
 };
 
 test("relinking asymmetric knees copies only the next edited axis and bypass uses saved points", async () => {
@@ -282,6 +282,67 @@ test("joint sliders stop at the shift limits in a narrow editor", async () => {
   expect(app.enabled("id:game-chest-shift-more")).toBe(false);
   await app.press(apply);
   expect(writes(app.texts())[1]).toMatchObject({ chestShiftCm: 10, elbowShiftCm: 10, kneeShiftCm: -9.9 });
+});
+
+test("hip and ankle choices preview, reset by section and stay with their avatar", async () => {
+  const app = await open(fixture, { ...options, height: 1600 });
+  const choose = async (id: string, value: string) => {
+    await app.press(`id:game-offsets-${id}`);
+    await app.press(`role:option[${NativeI18n.format("en", `game-offsets-${id}-${value}`)}]`);
+  };
+  await app.host.send("avatar", "avtr_modes");
+  await app.press("id:game-offsets-enabled");
+  await app.press(points);
+  await app.press(apply);
+  await app.press("id:game-offsets-torso");
+  await choose("hip-anchor", "pelvis");
+  expect(preview(app.texts())).toMatchObject({ hipAnchor: "pelvis", ankleMode: "skeleton", pointsEnabled: false });
+  await app.press("id:game-offsets-leg");
+  await choose("ankle-mode", "tracker");
+  expect(preview(app.texts())).toMatchObject({ hipAnchor: "pelvis", ankleMode: "tracker" });
+  expect(writes(app.texts())).toHaveLength(2);
+  await app.press("id:game-leg-reset");
+  expect(preview(app.texts())).toMatchObject({ hipAnchor: "pelvis", ankleMode: "skeleton" });
+  await choose("ankle-mode", "tracker");
+  await app.press("id:game-offsets-torso");
+  await app.press("id:game-torso-reset");
+  expect(preview(app.texts())).toMatchObject({ hipAnchor: "legs", ankleMode: "tracker" });
+  await choose("hip-anchor", "waist");
+  await app.press("id:game-offsets-avatar-save");
+  expect(writes(app.texts())[2]).toMatchObject({
+    avatarId: "avtr_modes", hipAnchor: "waist", ankleMode: "tracker", pointsEnabled: false, footAnchor: "ankle",
+  });
+  expect(app.shows(message("recalibrate"))).toBe(true);
+  await app.press("id:game-offsets-edit-general");
+  expect(app.shows(message("hip-anchor-legs"))).toBe(true);
+  await app.press("id:game-offsets-leg");
+  expect(app.shows(message("ankle-mode-skeleton"))).toBe(true);
+  await choose("ankle-mode", "tracker");
+  await app.press("id:game-offsets-cancel");
+  expect(preview(app.texts())).toBeNull();
+  expect(app.shows(message("ankle-mode-skeleton"))).toBe(true);
+  await app.press("id:game-offsets-edit-general");
+  expect(app.shows(message("ankle-mode-tracker"))).toBe(true);
+  await app.press("id:game-offsets-torso");
+  expect(app.shows(message("hip-anchor-waist"))).toBe(true);
+});
+
+test("saving muted hip and ankle choices only prompts for calibration when proportions resume", async () => {
+  const app = await open(fixture, { ...options, height: 1600 });
+  await app.press("id:game-offsets-enabled");
+  await app.press(proportions);
+  await app.press("id:game-offsets-torso");
+  await app.press("id:game-offsets-hip-anchor");
+  await app.press(`role:option[${NativeI18n.format("en", "game-offsets-hip-anchor-pelvis")}]`);
+  await app.press("id:game-offsets-leg");
+  await app.press("id:game-offsets-ankle-mode");
+  await app.press(`role:option[${NativeI18n.format("en", "game-offsets-ankle-mode-tracker")}]`);
+  await app.press(apply);
+  expect(writes(app.texts())[1]).toMatchObject({ proportionsEnabled: false, hipAnchor: "pelvis", ankleMode: "tracker" });
+  expect(app.shows(message("recalibrate"))).toBe(false);
+  await app.press(proportions);
+  await app.press(apply);
+  expect(app.shows(message("recalibrate"))).toBe(true);
 });
 
 test("leg length and torso widths preview together and reset by group", async () => {

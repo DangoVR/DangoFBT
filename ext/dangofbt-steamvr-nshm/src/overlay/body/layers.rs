@@ -136,29 +136,27 @@ impl Layers {
         if !self.uses_game() {
             return;
         }
+        let proportions = if offsets.enabled && offsets.proportions_enabled {
+            offsets.proportions()
+        } else {
+            Default::default()
+        };
         let game = game_pose(
             bones,
             meta.game_wrists.map(|w| w.map(|w| w.position)),
             meta.game_support,
-            if offsets.enabled && offsets.proportions_enabled {
-                offsets.proportions()
-            } else {
-                Default::default()
-            },
+            proportions,
         );
         if self.bindings {
-            for ((bone, state), point) in GAME_OFFSET_BONES
-                .into_iter()
-                .zip(&game.points)
-                .zip(&offsets.points)
-            {
+            for (slot, bone) in GAME_OFFSET_BONES.into_iter().enumerate() {
+                let state = game.output_reference(bones, slot, proportions);
                 let base = if matches!(bone, LeftFoot | RightFoot) {
-                    offsets.foot_anchor.position(state)
+                    offsets.foot_anchor.position(&state)
                 } else {
                     state.tail
                 };
                 let target = if offsets.enabled && offsets.points_enabled {
-                    base + point.displacement(state)
+                    base + offsets.points[slot].displacement(&state)
                 } else {
                     base
                 };
@@ -461,7 +459,9 @@ mod tests {
 
     #[test]
     fn bindings_layer_places_feet_at_selected_anchor_even_when_offsets_disabled() {
-        use dangofbt_domain::{BindingOffset, FootOutputAnchor, Metres};
+        use dangofbt_domain::{
+            AnkleOffsetMode, BindingOffset, FootOutputAnchor, HipOutputAnchor, Metres,
+        };
 
         let mut pose = PoseFrame {
             sequence: 1,
@@ -507,6 +507,10 @@ mod tests {
             let mut offsets = GameOffsets {
                 enabled: false,
                 foot_anchor: anchor,
+                hip_anchor: HipOutputAnchor::Pelvis,
+                ankle_mode: AnkleOffsetMode::Tracker,
+                ankle_height: Metres(0.04),
+                ankle_shift: Metres(0.03),
                 ..GameOffsets::default()
             };
             offsets.points[1] = BindingOffset {
@@ -520,7 +524,16 @@ mod tests {
             assert_eq!(frame.bindings[2], mm(anchor.position(&right_foot).0));
 
             offsets.enabled = true;
+            offsets.points_enabled = false;
             layers.project(&mut frame, &pose, &meta, &offsets);
+            assert_eq!(frame.bindings[0], [0, 1000, 0]);
+            let [x, y, z] = mm(anchor.position(&right_foot).0);
+            assert_eq!(frame.bindings[2], [x - 30, y + 40, z]);
+
+            offsets.proportions_enabled = false;
+            offsets.points_enabled = true;
+            layers.project(&mut frame, &pose, &meta, &offsets);
+            assert_eq!(frame.bindings[0], [0, 900, 0]);
             let expected_left =
                 anchor.position(&left_foot) + offsets.points[1].displacement(&left_foot);
             assert_eq!(frame.bindings[1], mm(expected_left.0));

@@ -17,6 +17,7 @@ function MotionFixture() {
   const general = {
     armPercent: 100, legPercent: 100, torsoPercent: 100, shoulderPercent: 100, hipPercent: 100,
     elbowShiftCm: 0, kneeShiftCm: 0, ankleHeightCm: 0, ankleShiftCm: 0, chestShiftCm: 0,
+    hipAnchor: "legs" as const, ankleMode: "skeleton" as const,
   };
   const settings = {
     gameOffsets: () => ({

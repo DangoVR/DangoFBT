@@ -4,9 +4,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use dangofbt_domain::{
-    BindingOffset, Bone, Command, CommandReceipt, DriverSettingsPatch, FallbackChainTier,
-    FallbackHandAvailability, FootOutputAnchor, GAME_OFFSET_BONES, GameOffsets, GameProportions,
-    Metres, ProfileEpoch, Revision,
+    AnkleOffsetMode, BindingOffset, Bone, Command, CommandReceipt, DriverSettingsPatch,
+    FallbackChainTier, FallbackHandAvailability, FootOutputAnchor, GAME_OFFSET_BONES, GameOffsets,
+    GameProportions, HipOutputAnchor, Metres, ProfileEpoch, Revision,
 };
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use dangofbt_host::serial_console::SerialConsoleManager;
@@ -63,6 +63,8 @@ fn game_proportions_json(p: GameProportions) -> JsonValue {
         "torsoPercent": p.torso_percent,
         "shoulderPercent": p.shoulder_percent,
         "hipPercent": p.hip_percent,
+        "hipAnchor": p.hip_anchor.as_str(),
+        "ankleMode": p.ankle_mode.as_str(),
         "elbowShiftCm": p.elbow_shift.0 * 100.0,
         "kneeShiftCm": p.knee_shift.0 * 100.0,
         "ankleHeightCm": p.ankle_height.0 * 100.0,
@@ -912,6 +914,10 @@ impl DangoFbtEngineSession {
             torso_percent: u8,
             shoulder_percent: u8,
             hip_percent: u8,
+            #[serde(default, deserialize_with = "super::wire::hip_anchor")]
+            hip_anchor: HipOutputAnchor,
+            #[serde(default, deserialize_with = "super::wire::ankle_mode")]
+            ankle_mode: AnkleOffsetMode,
             chest_shift_cm: f32,
             elbow_shift_cm: f32,
             knee_shift_cm: f32,
@@ -959,6 +965,8 @@ impl DangoFbtEngineSession {
             torso_percent: edit.torso_percent,
             shoulder_percent: edit.shoulder_percent,
             hip_percent: edit.hip_percent,
+            hip_anchor: edit.hip_anchor,
+            ankle_mode: edit.ankle_mode,
             chest_shift: Metres(edit.chest_shift_cm / 100.0),
             elbow_shift: Metres(edit.elbow_shift_cm / 100.0),
             knee_shift: Metres(edit.knee_shift_cm / 100.0),

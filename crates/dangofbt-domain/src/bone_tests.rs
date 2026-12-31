@@ -778,6 +778,40 @@ fn game_offsets_tag_5_round_trips_foot_anchor_and_legacy_tags_decode_as_classic(
 }
 
 #[test]
+fn game_offsets_tag_7_keeps_avatar_choices_when_layers_are_disabled() {
+    let config = bincode::config::standard();
+    let epoch = ProfileEpoch(2468);
+    for (hip_anchor, ankle_mode) in [
+        (HipOutputAnchor::Pelvis, AnkleOffsetMode::Skeleton),
+        (HipOutputAnchor::Legs, AnkleOffsetMode::Tracker),
+        (HipOutputAnchor::Waist, AnkleOffsetMode::Tracker),
+    ] {
+        let offsets = GameOffsets {
+            hip_anchor,
+            ankle_mode,
+            proportions_enabled: false,
+            points_enabled: false,
+            foot_anchor: FootOutputAnchor::Classic,
+            ..GameOffsets::default()
+        };
+        let bytes =
+            bincode::encode_to_vec(Command::SetGameOffsets { offsets, epoch }, config).unwrap();
+        assert_eq!(bytes[1], 7);
+        let (decoded, used) = bincode::decode_from_slice::<Command, _>(&bytes, config).unwrap();
+        let Command::SetGameOffsets {
+            offsets: actual,
+            epoch: actual_epoch,
+        } = decoded
+        else {
+            panic!("expected SetGameOffsets");
+        };
+        assert_eq!(actual, offsets);
+        assert_eq!(actual_epoch, epoch);
+        assert_eq!(used, bytes.len());
+    }
+}
+
+#[test]
 fn game_offsets_tag_6_round_trips_torso_scale_and_ankle_offsets() {
     let config = bincode::config::standard();
     let epoch = ProfileEpoch(1357);
@@ -797,6 +831,8 @@ fn game_offsets_tag_6_round_trips_torso_scale_and_ankle_offsets() {
             knee_shift: Metres(0.02),
             ankle_height: Metres(0.045),
             ankle_shift: Metres(-0.025),
+            hip_anchor: HipOutputAnchor::Legs,
+            ankle_mode: AnkleOffsetMode::Skeleton,
             chest_shift: Metres(0.03),
             proportions_enabled: true,
             points_enabled: true,
@@ -814,7 +850,18 @@ fn game_offsets_tag_6_round_trips_torso_scale_and_ankle_offsets() {
                 50_u32,
                 6_u8,
                 offsets.enabled,
-                offsets.proportions(),
+                (
+                    offsets.arm_percent,
+                    offsets.elbow_shift,
+                    offsets.leg_percent,
+                    offsets.knee_shift,
+                    offsets.ankle_height,
+                    offsets.ankle_shift,
+                    offsets.torso_percent,
+                    offsets.chest_shift,
+                    offsets.shoulder_percent,
+                    offsets.hip_percent,
+                ),
                 offsets.proportions_enabled,
                 offsets.points_enabled,
                 expected_anchor_tag,

@@ -621,7 +621,62 @@ pub const GAME_OFFSET_BONES: [Bone; 8] = [
     Bone::RightUpperArm,
 ];
 
-/// Only body proportions vary by avatar. Switches and binding points belong to the wearer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
+pub enum HipOutputAnchor {
+    #[default]
+    Legs,
+    Pelvis,
+    Waist,
+}
+
+impl HipOutputAnchor {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Legs => "legs",
+            Self::Pelvis => "pelvis",
+            Self::Waist => "waist",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "legs" => Some(Self::Legs),
+            "pelvis" => Some(Self::Pelvis),
+            "waist" => Some(Self::Waist),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
+pub enum AnkleOffsetMode {
+    #[default]
+    Skeleton,
+    Tracker,
+}
+
+impl AnkleOffsetMode {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Skeleton => "skeleton",
+            Self::Tracker => "tracker",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "skeleton" => Some(Self::Skeleton),
+            "tracker" => Some(Self::Tracker),
+            _ => None,
+        }
+    }
+}
+
+/// Avatar-specific proportions and output references. Switches and binding offsets stay global.
 #[derive(Debug, Clone, Copy, PartialEq, bincode::Encode, bincode::Decode)]
 pub struct GameProportions {
     pub arm_percent: u8,
@@ -634,6 +689,8 @@ pub struct GameProportions {
     pub chest_shift: Metres,
     pub shoulder_percent: u8,
     pub hip_percent: u8,
+    pub hip_anchor: HipOutputAnchor,
+    pub ankle_mode: AnkleOffsetMode,
 }
 
 #[derive(bincode::Encode, bincode::Decode)]
@@ -804,10 +861,11 @@ pub struct GameOffsets {
     /// Positive shifts transfer length from the upper to the lower segment after scaling.
     pub elbow_shift: Metres,
     pub knee_shift: Metres,
-    /// Positive values raise the game ankle along the shin (+Y).
+    /// Local +Y and -Z use the shin in skeleton mode and the foot in tracker mode.
     pub ankle_height: Metres,
-    /// Positive values move the game ankle forward along the shin (-Z).
     pub ankle_shift: Metres,
+    pub ankle_mode: AnkleOffsetMode,
+    pub hip_anchor: HipOutputAnchor,
     /// Positive shifts transfer length from waist to chest.
     pub chest_shift: Metres,
     pub proportions_enabled: bool,
@@ -829,6 +887,8 @@ impl Default for GameOffsets {
             knee_shift: Metres(0.0),
             ankle_height: Metres(0.0),
             ankle_shift: Metres(0.0),
+            ankle_mode: AnkleOffsetMode::Skeleton,
+            hip_anchor: HipOutputAnchor::Legs,
             chest_shift: Metres(0.0),
             proportions_enabled: true,
             points_enabled: true,
@@ -861,6 +921,8 @@ impl GameOffsets {
             chest_shift: self.chest_shift,
             shoulder_percent: self.shoulder_percent,
             hip_percent: self.hip_percent,
+            hip_anchor: self.hip_anchor,
+            ankle_mode: self.ankle_mode,
         }
     }
 
@@ -877,6 +939,8 @@ impl GameOffsets {
             chest_shift: p.chest_shift,
             shoulder_percent: p.shoulder_percent,
             hip_percent: p.hip_percent,
+            hip_anchor: p.hip_anchor,
+            ankle_mode: p.ankle_mode,
             ..self
         }
     }
@@ -919,11 +983,36 @@ impl bincode::Encode for GameOffsets {
         &self,
         encoder: &mut E,
     ) -> Result<(), bincode::error::EncodeError> {
-        if self.torso_percent != 100 || self.ankle_height.0 != 0.0 || self.ankle_shift.0 != 0.0 {
+        if self.hip_anchor != HipOutputAnchor::Legs || self.ankle_mode != AnkleOffsetMode::Skeleton
+        {
+            (
+                7_u8,
+                self.enabled,
+                self.proportions(),
+                self.proportions_enabled,
+                self.points_enabled,
+                encode_foot_anchor(self.foot_anchor),
+            )
+                .encode(encoder)?;
+        } else if self.torso_percent != 100
+            || self.ankle_height.0 != 0.0
+            || self.ankle_shift.0 != 0.0
+        {
             (
                 6_u8,
                 self.enabled,
-                self.proportions(),
+                (
+                    self.arm_percent,
+                    self.elbow_shift,
+                    self.leg_percent,
+                    self.knee_shift,
+                    self.ankle_height,
+                    self.ankle_shift,
+                    self.torso_percent,
+                    self.chest_shift,
+                    self.shoulder_percent,
+                    self.hip_percent,
+                ),
                 self.proportions_enabled,
                 self.points_enabled,
                 encode_foot_anchor(self.foot_anchor),
@@ -1021,6 +1110,28 @@ impl<C> bincode::Decode<C> for GameOffsets {
                 offsets.foot_anchor = decode_foot_anchor(anchor_tag)?;
             }
             6 => {
+                let anchor_tag: u8;
+                (
+                    offsets.enabled,
+                    (
+                        offsets.arm_percent,
+                        offsets.elbow_shift,
+                        offsets.leg_percent,
+                        offsets.knee_shift,
+                        offsets.ankle_height,
+                        offsets.ankle_shift,
+                        offsets.torso_percent,
+                        offsets.chest_shift,
+                        offsets.shoulder_percent,
+                        offsets.hip_percent,
+                    ),
+                    offsets.proportions_enabled,
+                    offsets.points_enabled,
+                    anchor_tag,
+                ) = bincode::Decode::decode(decoder)?;
+                offsets.foot_anchor = decode_foot_anchor(anchor_tag)?;
+            }
+            7 => {
                 let proportions: GameProportions;
                 let anchor_tag: u8;
                 (

@@ -100,6 +100,7 @@ test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, log
   const draft = {
     enabled: true, armPercent: 95, elbowShiftCm: 1.5, kneeShiftCm: -2,
     ankleHeightCm: 3.5, ankleShiftCm: -1.5,
+    hipAnchor: "pelvis" as const, ankleMode: "tracker" as const,
     currentAvatarId: "avtr_a", legPercent: 102, torsoPercent: 88, chestShiftCm: 1, shoulderPercent: 98, hipPercent: 103,
     proportionsEnabled: true, pointsEnabled: false, footAnchor: "instep" as const,
     points: Array.from({ length: 8 }, () => ({ up: 0, forward: 0 })),
@@ -120,7 +121,7 @@ test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, log
   expect(backend.vrcOscStatus?.()?.avatarId).toBe("avtr_b");
   await backend.clearGameAvatar!(3);
   expect(backend.vrcOscStatus?.()?.avatarId).toBeNull();
-  expect(backend.listGameAvatars!(3).avtr_other?.armPercent).toBe(98);
+  expect(backend.listGameAvatars!(3).avtr_other).toMatchObject({ armPercent: 98, hipAnchor: "legs", ankleMode: "skeleton" });
   await expect(backend.setRouting!(["Hip"], "vrchat", false, 999)).rejects.toThrow("The active profile changed.");
 
   const picked = await backend.pickVmcAvatar!([".vrm", ".glb"]);
@@ -1259,7 +1260,7 @@ test("liveSettingsBackend formats serial DTO port labels and updates them on loc
   baseStore.dispose();
 });
 
-test("liveSettingsBackend parses footAnchor with ankle default and forwards updates on preview and save", async () => {
+test("game output modes default for legacy profiles and round-trip on preview and save", async () => {
   const store = mockStore();
   const baseOffsets = {
     enabled: false,
@@ -1282,6 +1283,7 @@ test("liveSettingsBackend parses footAnchor with ankle default and forwards upda
     profiles: { settings: ["default"], user: ["default"] },
     mutedChecklist: [],
     gameOffsets: { ...baseOffsets },
+    gameAvatars: { avtr_legacy: { armPercent: 96 } },
   };
   const previews: unknown[] = [];
   const saves: unknown[] = [];
@@ -1301,32 +1303,33 @@ test("liveSettingsBackend parses footAnchor with ankle default and forwards upda
       saves.push(offsets);
       engineState = {
         ...engineState,
-        gameOffsets: { ...baseOffsets, enabled: offsets.enabled, footAnchor: offsets.footAnchor },
+        gameOffsets: offsets,
       };
       return engineState;
     },
   });
 
-  // Omitted footAnchor from native JSON defaults cleanly to "ankle".
-  expect(backend.gameOffsets?.()?.footAnchor).toBe("ankle");
-
-  // Preview forwards normalized footAnchor.
-  backend.previewGameOffsets!({ ...baseOffsets, enabled: true, footAnchor: "instep" }, 3);
+  const defaults = { footAnchor: "ankle", hipAnchor: "legs", ankleMode: "skeleton" };
+  expect(backend.gameOffsets?.()).toMatchObject(defaults);
+  const modes = { hipAnchor: "waist", ankleMode: "tracker" } as const;
+  backend.previewGameOffsets!({ ...baseOffsets, ...modes, enabled: true, footAnchor: "instep" }, 3);
   expect(previews).toHaveLength(1);
-  expect((previews[0] as { footAnchor?: string }).footAnchor).toBe("instep");
+  expect(previews[0]).toMatchObject({ ...modes, footAnchor: "instep" });
 
-  // Saving updates persisted footAnchor even when enabled is false.
-  await backend.setGameOffsets!({ ...baseOffsets, enabled: false, footAnchor: "classic" }, 3);
-  expect((saves[0] as { footAnchor?: string }).footAnchor).toBe("classic");
-  expect(backend.gameOffsets?.()?.footAnchor).toBe("classic");
+  await backend.setGameOffsets!({ ...baseOffsets, ...modes, enabled: false, footAnchor: "classic" }, 3);
+  expect(saves[0]).toMatchObject({ ...modes, footAnchor: "classic" });
+  expect(backend.gameOffsets?.()).toMatchObject({ ...modes, footAnchor: "classic" });
+  expect(backend.gameAvatars?.()?.avtr_legacy).toMatchObject({ hipAnchor: "legs", ankleMode: "skeleton" });
 
-  await backend.setGameOffsets!({ ...baseOffsets, enabled: false, footAnchor: "instep" }, 3);
+  await backend.setGameOffsets!({ ...baseOffsets, ...modes, enabled: false, footAnchor: "instep" }, 3);
   expect(backend.gameOffsets?.()?.footAnchor).toBe("instep");
 
-  // Unexpected value from native JSON falls back to "ankle".
-  engineState = { ...engineState, gameOffsets: { ...baseOffsets, footAnchor: "unexpected" } };
+  engineState = {
+    ...engineState,
+    gameOffsets: { ...baseOffsets, footAnchor: "unexpected", hipAnchor: "unknown", ankleMode: "foot" },
+  };
   await backend.createProfile!("settings", "p2");
-  expect(backend.gameOffsets?.()?.footAnchor).toBe("ankle");
+  expect(backend.gameOffsets?.()).toMatchObject(defaults);
 });
 
 const TEST_ANNOUNCEMENTS_URL = "https://updates.dangovr.dev/dangofbt/announcements/latest.json";

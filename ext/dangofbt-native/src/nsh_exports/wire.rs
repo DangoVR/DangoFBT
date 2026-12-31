@@ -5,7 +5,9 @@ use dangofbt_domain::{
     ActiveStatus, Command, CommandReceipt, EphemeralOrigin, GlovePhase, HardwareTrackerId,
     ProfileEpoch, ResetKind, TrackerIdentity, TrackerKey, TrackerStatus,
 };
-pub(crate) use dangofbt_native_core::wire_core::{WireBone, game_points_cm};
+pub(crate) use dangofbt_native_core::wire_core::{
+    WireBone, ankle_mode, game_points_cm, hip_anchor,
+};
 use dangofbt_state::{
     DongleSummary, ResetFeedbackEvent, ResetFeedbackKind, TrackerSummary, TrackerWarmupState,
 };

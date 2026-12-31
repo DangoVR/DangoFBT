@@ -435,15 +435,37 @@ function parseFootOutputAnchor(raw: unknown): FootOutputAnchor {
   return raw === "instep" || raw === "ankle" || raw === "classic" ? raw : "ankle";
 }
 
-function normalizeGameOffsets(raw: GameOffsets | undefined): GameOffsets | null {
-  if (!raw) return null;
+function normalizeGameProportions(raw: GameProportions): GameProportions {
+  const hipAnchor = raw.hipAnchor === "pelvis" || raw.hipAnchor === "waist" ? raw.hipAnchor : "legs";
+  const ankleMode = raw.ankleMode === "tracker" ? "tracker" : "skeleton";
+  if (hipAnchor === raw.hipAnchor && ankleMode === raw.ankleMode && raw.torsoPercent != null
+    && raw.ankleHeightCm != null && raw.ankleShiftCm != null) return raw;
   return {
-    ...raw,
+    ...raw, hipAnchor, ankleMode,
     torsoPercent: raw.torsoPercent ?? 100,
     ankleHeightCm: raw.ankleHeightCm ?? 0,
     ankleShiftCm: raw.ankleShiftCm ?? 0,
-    footAnchor: parseFootOutputAnchor((raw as { footAnchor?: unknown }).footAnchor),
   };
+}
+
+function normalizeGameAvatars(raw: Record<string, GameProportions>) {
+  let profiles = raw;
+  for (const id in raw) {
+    const profile = raw[id]!;
+    const normalized = normalizeGameProportions(profile);
+    if (profile !== normalized) {
+      if (profiles === raw) profiles = { ...raw };
+      profiles[id] = normalized;
+    }
+  }
+  return profiles;
+}
+
+function normalizeGameOffsets(raw: GameOffsetEdit): GameOffsetEdit {
+  const proportions = normalizeGameProportions(raw);
+  const footAnchor = parseFootOutputAnchor(raw.footAnchor);
+  if (proportions === raw && footAnchor === raw.footAnchor) return raw;
+  return { ...raw, ...proportions, footAnchor };
 }
 
 type UiPreferences = Pick<SettingValues, keyof typeof defaults>;
@@ -1019,7 +1041,14 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     fastMode: adapter.store.fastMode(),
   }));
 
-  const gameOffsets = computed<GameOffsets | null>(() => normalizeGameOffsets(engine().gameOffsets));
+  const gameOffsets = computed<GameOffsets | null>(() => {
+    const offsets = engine().gameOffsets;
+    return offsets ? normalizeGameOffsets(offsets) : null;
+  });
+  const gameAvatars = computed(() => {
+    const avatars = engine().gameAvatars;
+    return avatars && normalizeGameAvatars(avatars);
+  });
 
   const shortcuts = computed<readonly Shortcut[]>(() => {
     // Re-evaluate labels when locale changes.
@@ -1282,11 +1311,11 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     setShortcutRecording: adapter.onShortcutRecordingChange,
     routing: () => engine().routing ?? null,
     gameOffsets,
-    gameAvatars: () => engine().gameAvatars,
+    gameAvatars,
     gameAvatarNames: () => engine().gameAvatarNames,
     listGameAvatars: adapter.listGameAvatars && ((epoch) => {
       if (epoch !== adapter.store.profileEpoch()) throw new Error("The active profile changed.");
-      return adapter.listGameAvatars!(epoch) as Record<string, GameProportions>;
+      return normalizeGameAvatars(adapter.listGameAvatars!(epoch) as Record<string, GameProportions>);
     }),
     clearGameAvatar: adapter.clearGameAvatar && (async (epoch) => {
       if (epoch !== adapter.store.profileEpoch()) throw new Error("The active profile changed.");
@@ -1304,20 +1333,14 @@ export function createNativeSettingsBackend(adapter: NativeSettingsAdapter): Set
     gameOffsetsActive: adapter.gameOffsetsActive,
     previewGameOffsets: adapter.previewGameOffsets && ((offsets, epoch) => {
       if (epoch !== adapter.store.profileEpoch()) throw new Error("The active profile changed.");
-      adapter.previewGameOffsets!(
-        offsets ? { ...offsets, footAnchor: parseFootOutputAnchor(offsets.footAnchor) } : null,
-        epoch,
-      );
+      adapter.previewGameOffsets!(offsets ? normalizeGameOffsets(offsets) : null, epoch);
     }),
     setGameOffsets: adapter.setGameOffsets && (async (offsets, epoch) => {
       if (epoch === null || epoch !== adapter.store.profileEpoch()) {
         throw new Error("The active profile changed.");
       }
       const avatarId = engine().vrcOscStatus?.avatarId;
-      const result = await adapter.setGameOffsets!(
-        { ...offsets, footAnchor: parseFootOutputAnchor(offsets.footAnchor) },
-        epoch,
-      );
+      const result = await adapter.setGameOffsets!(normalizeGameOffsets(offsets), epoch);
       if (epoch !== adapter.store.profileEpoch()) return;
       if (engine().vrcOscStatus?.avatarId !== avatarId) refreshEngine(epoch);
       else applySnapshot(result, epoch);

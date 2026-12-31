@@ -897,6 +897,8 @@ fn game_avatar_proportions_keep_shared_points_and_general_lengths() {
     let general = offsets.proportions();
     offsets.leg_percent = 100;
     offsets.chest_shift = Metres(0.0);
+    offsets.hip_anchor = dangofbt_domain::HipOutputAnchor::Waist;
+    offsets.ankle_mode = dangofbt_domain::AnkleOffsetMode::Tracker;
     offsets.points[1].forward = Metres(0.03);
     offsets.points_enabled = false;
     let avatar = |remove| Command::SetAvatarGameOffsets {

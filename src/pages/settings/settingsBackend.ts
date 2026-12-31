@@ -154,12 +154,14 @@ export interface GameProportions {
   elbowShiftCm: number;
   legPercent: number;
   kneeShiftCm: number;
+  ankleMode: "skeleton" | "tracker";
   ankleHeightCm: number;
   ankleShiftCm: number;
   torsoPercent: number;
   chestShiftCm: number;
   shoulderPercent: number;
   hipPercent: number;
+  hipAnchor: "legs" | "pelvis" | "waist";
 }
 export interface GameOffsets extends GameProportions {
   enabled: boolean;

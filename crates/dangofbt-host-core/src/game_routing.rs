@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use dangofbt_domain::{
-    BONE_COUNT, BindingOffset, Bone, BoneState, CommandError, FallbackFrameMeta,
+    AnkleOffsetMode, BONE_COUNT, BindingOffset, Bone, BoneState, CommandError, FallbackFrameMeta,
     FallbackHandAvailability, FootOutputAnchor, GAME_OFFSET_BONES, GameOffsets, GameProportions,
-    GameSupport, GameWrist, PoseFrame, PoseTime, ProfileEpoch, ROUTE_DRIVER, ROUTE_VRCHAT,
-    Revision, Rotation, RoutingOutput, TrackerKey, Vector, WorldSpace, game_pose,
+    GameSupport, GameWrist, HipOutputAnchor, PoseFrame, PoseTime, ProfileEpoch, ROUTE_DRIVER,
+    ROUTE_VRCHAT, Revision, Rotation, RoutingOutput, TrackerKey, Vector, WorldSpace, game_pose,
 };
 
 const MAX_GAP: Duration = Duration::from_millis(100);
@@ -526,13 +526,21 @@ impl LimbHistory {
                 self.smoothed_support,
                 proportions,
             );
-            self.points = pose.points;
+            self.points =
+                std::array::from_fn(|slot| pose.output_reference(&frame.bones, slot, proportions));
             let adjusted = |index: usize| matches!(pose.limbs[index], Ok(Some(_)));
+            let shifted_feet = proportions.ankle_mode == AnkleOffsetMode::Tracker
+                && (proportions.ankle_height.0 != 0.0 || proportions.ankle_shift.0 != 0.0);
             self.mapped = GAME_OFFSET_BONES.map(|bone| match bone {
                 Bone::LeftUpperArm => adjusted(0),
                 Bone::RightUpperArm => adjusted(1),
-                Bone::LeftUpperLeg | Bone::LeftFoot => adjusted(2),
-                Bone::RightUpperLeg | Bone::RightFoot => adjusted(3),
+                Bone::LeftUpperLeg => adjusted(2),
+                Bone::RightUpperLeg => adjusted(3),
+                Bone::LeftFoot => shifted_feet || adjusted(2),
+                Bone::RightFoot => shifted_feet || adjusted(3),
+                Bone::Hip => {
+                    pose.spine.is_some() || proportions.hip_anchor != HipOutputAnchor::Legs
+                }
                 _ => pose.spine.is_some(),
             });
         } else {
@@ -903,6 +911,107 @@ mod tests {
         segment(Bone::RightLowerLeg, 0.1, 0.6, 0.2);
         segment(Bone::RightFoot, 0.1, 0.2, 0.1);
         frame
+    }
+
+    #[test]
+    fn avatar_references_move_only_output_points_and_restart_velocity_on_switch() {
+        let saved = GameOffsets {
+            enabled: true,
+            points_enabled: false,
+            foot_anchor: FootOutputAnchor::Ankle,
+            ankle_height: Metres(0.03),
+            ankle_shift: Metres(0.02),
+            ..Default::default()
+        };
+        let avatar = GameProportions {
+            hip_anchor: HipOutputAnchor::Waist,
+            ankle_mode: AnkleOffsetMode::Tracker,
+            ..saved.proportions()
+        };
+        let avatars = BTreeMap::from([("avatar".to_owned(), avatar)]);
+        let mut state = GameRoutingState::default();
+        state.sync((ProfileEpoch(3), saved), (&avatars, true));
+        let meta = FallbackFrameMeta::default();
+        let routes = [ROUTE_DRIVER | ROUTE_VRCHAT; BONE_COUNT];
+        let foot = Bone::LeftFoot.index();
+        let hip = Bone::Hip.index();
+        let turn = Rotation::<BoneSpace, WorldSpace>::from_axis_angle(Vector::X, 0.7);
+        for sequence in 1..=4 {
+            if sequence == 2 {
+                state.avatar_changed(Some("avatar"));
+            } else if sequence == 4 {
+                state.avatar_changed(None);
+            }
+            let mut physical = standing(sequence, sequence as f32 * 0.01);
+            physical.bones[foot].rotation = turn;
+            for bone in [Bone::UpperChest, Bone::LeftUpperLeg, Bone::RightUpperLeg] {
+                physical.bones[bone.index()].linear_velocity = Vector::Z;
+            }
+            let mut map = |output| {
+                let mut frame = physical;
+                let key = state.effective().frame_key(&physical, &meta);
+                state.map_frame(&mut frame, &routes, output, key);
+                frame.bones
+            };
+            let driver = map(RoutingOutput::Driver);
+            assert_eq!(driver, map(RoutingOutput::VrChat));
+            let expected_velocity = if sequence == 3 {
+                Vector::X
+            } else {
+                Vector::ZERO
+            };
+            for index in [hip, foot, Bone::RightFoot.index()] {
+                assert!((driver[index].linear_velocity - expected_velocity).length() < 1e-5);
+            }
+            let shift = Vector::new(0.0, 0.03, -0.02);
+            if matches!(sequence, 2 | 3) {
+                let waist = physical.bones[Bone::LowerWaist.index()];
+                assert!(driver[hip].tail.distance(waist.head.lerp(waist.tail, 0.5)) < 1e-6);
+                let expected = physical.bones[foot].head + turn.rotate_vector(shift);
+                assert!(driver[foot].tail.distance(expected) < 1e-6);
+                for bone in [Bone::UpperChest, Bone::LeftUpperLeg, Bone::RightUpperLeg] {
+                    assert_eq!(driver[bone.index()], physical.bones[bone.index()]);
+                }
+            } else {
+                assert_eq!(driver[hip].tail, physical.bones[hip].tail);
+                let shin = physical.bones[Bone::LeftLowerLeg.index()];
+                let expected = physical.bones[foot].head + shin.rotation.rotate_vector(shift);
+                assert!(driver[foot].tail.distance(expected) < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn tracker_and_hip_references_compose_with_global_bindings_once() {
+        let physical = standing(1, 0.0);
+        let mut offsets = GameOffsets {
+            enabled: true,
+            hip_anchor: HipOutputAnchor::Pelvis,
+            ankle_mode: AnkleOffsetMode::Tracker,
+            ankle_height: Metres(0.03),
+            ankle_shift: Metres(0.02),
+            foot_anchor: FootOutputAnchor::Classic,
+            ..Default::default()
+        };
+        offsets.points[0].forward = Metres(0.04);
+        offsets.points[1].up = Metres(-0.01);
+        let routes = [ROUTE_DRIVER | ROUTE_VRCHAT; BONE_COUNT];
+        let cases = [(true, 1.1, 0.12, -0.02), (false, 1.0, 0.09, 0.0)];
+        for (enabled, hip_y, foot_y, foot_z) in cases {
+            offsets.proportions_enabled = enabled;
+            let game = GameRouting {
+                epoch: physical.profile_epoch,
+                offsets,
+            };
+            for output in [RoutingOutput::Driver, RoutingOutput::VrChat] {
+                let mut frame = physical;
+                game.apply(&mut frame, &routes, output, &[None; 2], Default::default());
+                let hip = frame.bones[Bone::Hip.index()].tail;
+                let foot = frame.bones[Bone::LeftFoot.index()].tail;
+                assert!(hip.distance(Point::new(0.0, hip_y, -0.04)) < 1e-6);
+                assert!(foot.distance(Point::new(-0.1, foot_y, foot_z)) < 1e-6);
+            }
+        }
     }
 
     #[test]

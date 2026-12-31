@@ -1,10 +1,10 @@
 //! Game-space joint positions before tracker binding offsets.
 
 use crate::{
-    ArmReachError, BONE_COUNT,
+    AnkleOffsetMode, ArmReachError, BONE_COUNT, BindingOffset,
     Bone::*,
-    BoneState, GAME_OFFSET_BONES, GameProportions, GameSupport, Metres, Point, Rotation, Vector,
-    WorldSpace,
+    BoneState, GAME_OFFSET_BONES, GameProportions, GameSupport, HipOutputAnchor, Metres, Point,
+    Rotation, Vector, WorldSpace,
     bone::{JointTarget, game_joint},
 };
 
@@ -38,7 +38,11 @@ pub fn game_pose(
         wrist_gaps: [Metres(0.0); 2],
         spine: None,
     };
-    let p = proportions;
+    let mut p = proportions;
+    if p.ankle_mode == AnkleOffsetMode::Tracker {
+        p.ankle_height = Metres(0.0);
+        p.ankle_shift = Metres(0.0);
+    }
     let torso_changed = p.leg_percent != 100
         || p.torso_percent != 100
         || p.hip_percent != 100
@@ -159,6 +163,52 @@ fn sole_pair_adjustment(legs: &[Leg; 2], left: &BoneState, right: &BoneState) ->
 }
 
 impl GamePose {
+    /// Returns the tracker reference before foot anchoring and binding offsets.
+    ///
+    /// # Panics
+    /// Panics if `slot` is outside `GAME_OFFSET_BONES`.
+    #[must_use]
+    pub fn output_reference(
+        &self,
+        bones: &[BoneState; BONE_COUNT],
+        slot: usize,
+        p: GameProportions,
+    ) -> BoneState {
+        let mut point = self.points[slot];
+        match GAME_OFFSET_BONES[slot] {
+            Hip if p.hip_anchor != HipOutputAnchor::Legs => {
+                point.tail = point.head;
+                point.length = Metres(0.0);
+                let mut waist = bones[LowerWaist.index()];
+                if p.hip_anchor == HipOutputAnchor::Waist && waist.length.0 > 0.0 {
+                    if let Some(spine) = &self.spine {
+                        waist = redirected(waist, spine[3], spine[4]);
+                    }
+                    point.tail = point.head.lerp(waist.head, 0.5);
+                    point.head = point.tail;
+                    point.rotation = point.rotation.slerp(waist.rotation, 0.5);
+                    point.geometric_orientation = point
+                        .geometric_orientation
+                        .slerp(waist.geometric_orientation, 0.5);
+                    point.output_orientation = point
+                        .output_orientation
+                        .slerp(waist.output_orientation, 0.5);
+                }
+            }
+            LeftFoot | RightFoot if p.ankle_mode == AnkleOffsetMode::Tracker => {
+                let delta = BindingOffset {
+                    up: p.ankle_height,
+                    forward: p.ankle_shift,
+                }
+                .displacement(&point);
+                point.head = point.head + delta;
+                point.tail = point.tail + delta;
+            }
+            _ => {}
+        }
+        point
+    }
+
     fn rebuild_body(
         &mut self,
         bones: &[BoneState; BONE_COUNT],

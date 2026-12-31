@@ -58,8 +58,8 @@ const sections = ["arm", "leg", "torso"] as const;
 type Section = typeof sections[number];
 const neutral: GameProportions = {
   armPercent: 100, elbowShiftCm: 0,
-  legPercent: 100, kneeShiftCm: 0, ankleHeightCm: 0, ankleShiftCm: 0,
-  torsoPercent: 100, chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100,
+  legPercent: 100, kneeShiftCm: 0, ankleMode: "skeleton", ankleHeightCm: 0, ankleShiftCm: 0,
+  torsoPercent: 100, chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100, hipAnchor: "legs",
 };
 const proportionKeys = Object.keys(neutral) as (keyof GameProportions)[];
 const differ = (a: GameProportions, b: GameProportions) => proportionKeys.some((key) => a[key] !== b[key]);
@@ -225,6 +225,7 @@ function Editor(props: GameOffsetsSettingsProps & {
     leg: [
       { key: "legPercent", id: "leg", label: "leg-length" },
       { key: "kneeShiftCm", id: "knee-shift", label: "knee-shift" },
+      { key: "ankleMode", id: "ankle-mode", label: "ankle-mode" },
       { key: "ankleHeightCm", id: "ankle-height", label: "ankle-height" },
       { key: "ankleShiftCm", id: "ankle-shift", label: "ankle-shift" },
     ],
@@ -233,6 +234,7 @@ function Editor(props: GameOffsetsSettingsProps & {
       { key: "chestShiftCm", id: "chest-shift", label: "chest-shift" },
       { key: "shoulderPercent", id: "shoulder-width", label: "shoulder-width" },
       { key: "hipPercent", id: "hip-width", label: "hip-width" },
+      { key: "hipAnchor", id: "hip-anchor", label: "hip-anchor" },
     ],
   };
   const action = createAction();
@@ -260,9 +262,7 @@ function Editor(props: GameOffsetsSettingsProps & {
   const limbStatus = signal<readonly ArmStatus[]>([]);
   const sectionChanged = computed(() => fields[section()].some(({ key }) => offsets()[key] !== neutral[key]));
   function resetSection() {
-    const values: Draft = {};
-    for (const { key } of fields[section()]) values[key] = neutral[key];
-    patch(values);
+    patch(Object.fromEntries(fields[section()].map(({ key }) => [key, neutral[key]])));
   }
   const selected = () => points()[index()]!;
   const text = { up: signal<string | null>(null), forward: signal<string | null>(null) };
@@ -796,6 +796,32 @@ function Editor(props: GameOffsetsSettingsProps & {
             <Each of={fields[section()]} key={(field) => field.key}>
               {(field) => {
                 const key = field().key;
+                if (key === "hipAnchor" || key === "ankleMode") {
+                  const id = `game-offsets-${field().id}`;
+                  const description = signal<ViewRef | null>(null);
+                  const choices = key === "hipAnchor" ? ["legs", "pelvis", "waist"] : ["skeleton", "tracker"];
+                  const items = computed(() => choices.map((value) => ({ value, title: t(`${id}-${value}`) })));
+                  return (
+                    <View class={`min-w-0 gap-1.5 ${activeSettingHighlight()?.label === t(id) ? "bg-primary/15 ring-1 ring-primary" : ""}`}>
+                      <Text class="text-(length:--type-sm) font-semibold text-foreground">{t(id)}</Text>
+                      <Select
+                        testID={id}
+                        class="w-full"
+                        accessibilityLabel={t(id)}
+                        accessibilityDescribedBy={description()}
+                        value={offsets()[key]}
+                        items={items()}
+                        disabled={action.pending()}
+                        onChange={({ value }) => {
+                          if (value && choices.includes(value) && value !== offsets()[key]) patch({ [key]: value });
+                        }}
+                      />
+                      <Text ref={(el) => description.set(el ?? null)} class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
+                        {t(`${id}-desc`)}
+                      </Text>
+                    </View>
+                  );
+                }
                 const percent = neutral[key] === 100;
                 const min = key === "legPercent"
                   ? limits.legMin
@@ -909,6 +935,7 @@ function Editor(props: GameOffsetsSettingsProps & {
         gamePoint={{
           bone: bone(), points: points(), view: view(), detail: detail(), armPercent: offsets().armPercent,
           elbowShiftCm: offsets().elbowShiftCm, kneeShiftCm: offsets().kneeShiftCm,
+          hipAnchor: offsets().hipAnchor, ankleMode: offsets().ankleMode,
           ankleHeightCm: offsets().ankleHeightCm, ankleShiftCm: offsets().ankleShiftCm,
           legPercent: offsets().legPercent, torsoPercent: offsets().torsoPercent,
           chestShiftCm: offsets().chestShiftCm,

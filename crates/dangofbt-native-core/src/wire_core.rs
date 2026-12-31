@@ -1,7 +1,9 @@
 //! Pure serde wire types shared by `dangofbt-native`, `dangofbt-viewport-nshm`,
 //! and `dangofbt-steamvr-nshm`.
 
-use dangofbt_domain::{BindingOffset, Bone, GAME_OFFSET_BONES, GameOffsets, Metres};
+use dangofbt_domain::{
+    AnkleOffsetMode, BindingOffset, Bone, GAME_OFFSET_BONES, GameOffsets, HipOutputAnchor, Metres,
+};
 use serde::{Deserialize, Serialize};
 
 // Wire types mirror `src/store/types.ts`, not the persistence or SolarXR encodings.
@@ -75,6 +77,24 @@ enum BoneDef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct WireBone(#[serde(with = "BoneDef")] pub Bone);
+
+/// # Errors
+/// Rejects anything other than `legs`, `pelvis` or `waist`.
+pub fn hip_anchor<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<HipOutputAnchor, D::Error> {
+    HipOutputAnchor::parse(&String::deserialize(deserializer)?)
+        .ok_or_else(|| serde::de::Error::custom("invalid hip anchor"))
+}
+
+/// # Errors
+/// Rejects anything other than `skeleton` or `tracker`.
+pub fn ankle_mode<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<AnkleOffsetMode, D::Error> {
+    AnkleOffsetMode::parse(&String::deserialize(deserializer)?)
+        .ok_or_else(|| serde::de::Error::custom("invalid ankle mode"))
+}
 
 /// Deserializes centimetre game binding offsets into domain metres, enforcing [`GameOffsets::LIMIT_CM`].
 ///

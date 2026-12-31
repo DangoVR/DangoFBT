@@ -4,7 +4,9 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use dangofbt_domain::{Bone, GameProportions, RecordingAliases, Revision};
+use dangofbt_domain::{
+    AnkleOffsetMode, Bone, GameProportions, HipOutputAnchor, RecordingAliases, Revision,
+};
 
 use super::store::{GLOBAL_FILE, LEGACY_FILE};
 use super::ui_fields::{UI_FIELDS, UiField};
@@ -186,6 +188,10 @@ fn game_offsets_round_trip_disabled_and_reject_invalid_values() {
         r#"{"footAnchor":""}"#,
         r#"{"footAnchor":1}"#,
         r#"{"footAnchor":null}"#,
+        r#"{"hipAnchor":"ankle"}"#,
+        r#"{"hipAnchor":1}"#,
+        r#"{"ankleMode":"foot"}"#,
+        r#"{"ankleMode":null}"#,
         r#"{"armPercent":79}"#,
         r#"{"armPercent":121}"#,
         r#"{"armPercent":99.5}"#,
@@ -250,10 +256,18 @@ fn game_avatars_keep_explicit_neutral_overrides_and_merge_by_id() {
     assert_eq!(avatar.torso_percent, 100);
     assert_eq!(avatar.ankle_height.0, 0.0);
     assert_eq!(avatar.ankle_shift.0, 0.0);
+    assert_eq!(general.hip_anchor, HipOutputAnchor::Legs);
+    assert_eq!(general.ankle_mode, AnkleOffsetMode::Skeleton);
+    assert_eq!(avatar.hip_anchor, HipOutputAnchor::Legs);
+    assert_eq!(avatar.ankle_mode, AnkleOffsetMode::Skeleton);
     let mut with_new = avatar;
     with_new.torso_percent = 84;
     with_new.ankle_height.0 = 0.045;
     with_new.ankle_shift.0 = -0.02;
+    with_new.hip_anchor = HipOutputAnchor::Waist;
+    with_new.ankle_mode = AnkleOffsetMode::Tracker;
+    user.game_offsets.hip_anchor = HipOutputAnchor::Pelvis;
+    user.game_offsets.ankle_mode = AnkleOffsetMode::Tracker;
     user.game_offsets.torso_percent = 88;
     user.game_offsets.ankle_height.0 = 0.03;
     user.game_offsets.ankle_shift.0 = 0.015;
@@ -289,6 +303,8 @@ fn game_avatars_keep_explicit_neutral_overrides_and_merge_by_id() {
             "\"chestShift\":0.1",
             "\"chestShift\":0.1,\"ankleShift\":-0.101",
         ),
+        raw.replace("\"armPercent\":80", r#""armPercent":80,"hipAnchor":"hip""#),
+        raw.replace("\"armPercent\":80", r#""armPercent":80,"ankleMode":true"#),
         raw.replace("\"elbowShift\":-0.1,", ""),
         raw.replace("\"elbowShift\":-0.1", "\"points\":{}"),
         raw.replace("\"armPercent\":80", "\"armPercent\":80,\"enabled\":true"),
@@ -310,6 +326,8 @@ fn game_avatars_redact_ids_consistently_and_validate_recorded_keys() {
     user.game_offsets.torso_percent = 86;
     user.game_offsets.ankle_height.0 = 0.04;
     user.game_offsets.ankle_shift.0 = -0.02;
+    user.game_offsets.hip_anchor = HipOutputAnchor::Waist;
+    user.game_offsets.ankle_mode = AnkleOffsetMode::Tracker;
     user.game_avatars
         .insert("avtr_secret".into(), Default::default());
     user.game_avatars
@@ -333,7 +351,13 @@ fn game_avatars_redact_ids_consistently_and_validate_recorded_keys() {
     let (mut legacy, _) = bincode::decode_from_slice::<Legacy, _>(&bytes, config).unwrap();
     // Legacy recordings without the new optional avatar keys decode cleanly with neutral defaults.
     let mut legacy_only = legacy.clone();
-    for suffix in ["torsoPercent", "ankleHeight", "ankleShift"] {
+    for suffix in [
+        "torsoPercent",
+        "ankleHeight",
+        "ankleShift",
+        "hipAnchor",
+        "ankleMode",
+    ] {
         assert!(
             legacy_only
                 .2
@@ -357,6 +381,12 @@ fn game_avatars_redact_ids_consistently_and_validate_recorded_keys() {
         reject(&legacy);
     }
     legacy.2.insert(key, 100.0);
+    for (suffix, invalid) in [("hipAnchor", 3.0), ("ankleMode", 0.5)] {
+        let key = format!("gameAvatars.{id}.{suffix}");
+        legacy.2.insert(key.clone(), invalid);
+        reject(&legacy);
+        legacy.2.remove(&key);
+    }
     let extra = format!("gameAvatars.{id}.extra");
     legacy.2.insert(extra.clone(), 1.0);
     reject(&legacy);
@@ -452,8 +482,18 @@ fn game_offsets_keep_the_v2_recording_profile_layout() {
         FootOutputAnchor::Classic
     );
     assert!(legacy_enabled.game_offsets.enabled);
+    assert_eq!(
+        legacy_enabled.game_offsets.hip_anchor,
+        HipOutputAnchor::Legs
+    );
+    assert_eq!(
+        legacy_enabled.game_offsets.ankle_mode,
+        AnkleOffsetMode::Skeleton
+    );
 
     user.game_offsets.foot_anchor = FootOutputAnchor::Ankle;
+    user.game_offsets.hip_anchor = HipOutputAnchor::Pelvis;
+    user.game_offsets.ankle_mode = AnkleOffsetMode::Tracker;
     user.game_offsets.arm_percent = 115;
     user.game_offsets.leg_percent = 110;
     user.game_offsets.chest_shift.0 = -0.1;
@@ -489,6 +529,8 @@ fn game_offsets_keep_the_v2_recording_profile_layout() {
         ("gameOffsets.footAnchor", 0.5),
         ("gameOffsets.footAnchor", 3.0),
         ("gameOffsets.footAnchor", f32::NAN),
+        ("gameOffsets.hipAnchor", 1.5),
+        ("gameOffsets.ankleMode", 2.0),
         ("gameOffsets.armPercent", 79.0),
         ("gameOffsets.armPercent", 121.0),
         ("gameOffsets.armPercent", 99.5),

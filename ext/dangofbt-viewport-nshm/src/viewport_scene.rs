@@ -5,10 +5,10 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use dangofbt_domain::{
-    ActiveStatus, ArmReachError, BONE_COUNT, BindingOffset, Bone, BoneRegion, BoneSide, BoneSpace,
-    BoneState, FootOutputAnchor, GAME_OFFSET_BONES, GamePose, GameProportions, GameSupport, Metres,
-    Point, Rotation, SensorSpace, SkeletonProportions, TrackerKey, TrackerStatus, Vector,
-    WorldSpace, game_pose,
+    ActiveStatus, AnkleOffsetMode, ArmReachError, BONE_COUNT, BindingOffset, Bone, BoneRegion,
+    BoneSide, BoneSpace, BoneState, FootOutputAnchor, GAME_OFFSET_BONES, GamePose, GameProportions,
+    GameSupport, HipOutputAnchor, Metres, Point, Rotation, SensorSpace, SkeletonProportions,
+    TrackerKey, TrackerStatus, Vector, WorldSpace, game_pose,
 };
 use dangofbt_host::{
     EngineHandle, OverviewCadence, OverviewSubscription, TelemetrySample, TelemetryTopic,
@@ -32,7 +32,7 @@ use dangofbt_native_core::runtime_singleton::try_shared_engine_handle;
 use dangofbt_native_core::viewport_presenter::{
     GameInputs, Generation, ImuSample, ViewportPresenter, preview_target_spec,
 };
-use dangofbt_native_core::wire_core::{WireBone, game_points_cm};
+use dangofbt_native_core::wire_core::{WireBone, ankle_mode, game_points_cm, hip_anchor};
 
 mod picking;
 
@@ -637,6 +637,10 @@ struct GamePoint {
     ankle_height_cm: f32,
     #[serde(default)]
     ankle_shift_cm: f32,
+    #[serde(default, deserialize_with = "ankle_mode")]
+    ankle_mode: AnkleOffsetMode,
+    #[serde(default, deserialize_with = "hip_anchor")]
+    hip_anchor: HipOutputAnchor,
     leg_percent: u8,
     #[serde(default = "default_game_percent")]
     torso_percent: u8,
@@ -680,8 +684,19 @@ impl GamePoint {
                 inputs.support[raised].foot = 0.0;
             }
         }
-        let proportions = if self.proportions_enabled {
+        game_pose(
+            &pose.bones,
+            inputs.wrists,
+            inputs.support,
+            self.proportions(),
+        )
+    }
+
+    fn proportions(&self) -> GameProportions {
+        if self.proportions_enabled {
             GameProportions {
+                hip_anchor: self.hip_anchor,
+                ankle_mode: self.ankle_mode,
                 arm_percent: self.arm_percent,
                 elbow_shift: Metres(self.elbow_shift_cm / 100.0),
                 knee_shift: Metres(self.knee_shift_cm / 100.0),
@@ -695,8 +710,7 @@ impl GamePoint {
             }
         } else {
             GameProportions::default()
-        };
-        game_pose(&pose.bones, inputs.wrists, inputs.support, proportions)
+        }
     }
 
     fn camera(&self, pose: &StagedSkeletonPose, height: f32, aspect: f32) -> OrbitCamera {
@@ -1179,8 +1193,9 @@ impl Scene {
                                 &mut self.game_inputs,
                                 point.proportions_enabled
                                     && (point.knee_shift_cm != 0.0
-                                        || point.ankle_height_cm != 0.0
-                                        || point.ankle_shift_cm != 0.0
+                                        || (point.ankle_mode == AnkleOffsetMode::Skeleton
+                                            && (point.ankle_height_cm != 0.0
+                                                || point.ankle_shift_cm != 0.0))
                                         || point.leg_percent != 100
                                         || point.torso_percent != 100
                                         || point.hip_percent != 100
@@ -1372,6 +1387,7 @@ impl Scene {
     fn indexed_game_markers(&self) -> impl Iterator<Item = (usize, GameMarker)> + '_ {
         self.game_point.iter().flat_map(move |point| {
             let pose = self.pose();
+            let proportions = point.proportions();
             let selected = GAME_OFFSET_BONES
                 .iter()
                 .position(|&bone| !self.replay && bone == point.bone.0);
@@ -1381,10 +1397,12 @@ impl Scene {
                 .map(move |i| {
                     let bone = GAME_OFFSET_BONES[i];
                     let state = &pose.bones[bone.index()];
-                    let game_state = self.draft.as_ref().map_or(state, |draft| &draft.points[i]);
+                    let game_state = self.draft.as_ref().map_or(*state, |draft| {
+                        draft.output_reference(&pose.bones, i, proportions)
+                    });
                     let marker = GameMarker {
                         original: point.anchor_position(bone, state).0,
-                        draft: point.position(i, game_state),
+                        draft: point.position(i, &game_state),
                         selected: Some(i) == selected,
                     };
                     (i, marker)
@@ -2317,6 +2335,14 @@ pub(crate) mod tests {
         assert!((displacement - 0.03).abs() < 1e-5);
         assert!(!scene.refresh(now, target));
 
+        config["gamePoint"]["hipAnchor"] = json!("pelvis");
+        config["gamePoint"]["pointsEnabled"] = json!(false);
+        scene.configure(&config.to_string());
+        assert!(scene.refresh(now, target));
+        let hip = scene.game_markers().next().unwrap();
+        assert_eq!(hip.draft, pose.bones[Bone::Hip.index()].head.0);
+        assert_eq!(scene.camera, camera);
+
         config["gamePoint"]["elbowShiftCm"] = json!(3);
         config["gamePoint"]["hipPercent"] = json!(110);
         scene.configure(&config.to_string());
@@ -2665,6 +2691,47 @@ pub(crate) mod tests {
             assert_eq!(pixel(126, 78), [255, 209, 71], "draft above toe");
             assert_ne!(pixel(126, 126), [255, 209, 71], "open center");
         }
+    }
+
+    #[test]
+    fn output_only_adjustments_move_markers_without_redrawing_the_skeleton() {
+        let mut scene = Scene::default();
+        let mut config = game_config("Hip", "front", false);
+        config["gamePoint"]["hipAnchor"] = json!("pelvis");
+        config["gamePoint"]["ankleMode"] = json!("tracker");
+        config["gamePoint"]["ankleHeightCm"] = json!(5);
+        config["gamePoint"]["ankleShiftCm"] = json!(3);
+        config["gamePoint"]["pointsEnabled"] = json!(false);
+        scene.configure(&config.to_string());
+        let target = scene.software_target().unwrap();
+        let now = Instant::now();
+        scene.refresh(now, target);
+        let bones = &scene.pose().bones;
+        let hip = &bones[Bone::Hip.index()];
+        let foot = &bones[Bone::LeftFoot.index()];
+        let expected = foot.head + foot.rotation.rotate_vector(Vector::new(0.0, 0.05, -0.03));
+        let marker = |slot| {
+            scene
+                .indexed_game_markers()
+                .find(|(i, _)| *i == slot)
+                .unwrap()
+                .1
+        };
+        assert_eq!(marker(0).original, hip.tail.0);
+        assert_eq!(marker(0).draft, hip.head.0);
+        assert_eq!(marker(1).original, foot.head.0);
+        let [x, y, z] = marker(1).draft;
+        assert!(Point::new(x, y, z).distance(expected) < 1e-5);
+        assert!(
+            scene
+                .game_overlay()
+                .all(|o| matches!(o, GameOverlay::Marker(_)))
+        );
+
+        config["gamePoint"]["proportionsEnabled"] = json!(false);
+        scene.configure(&config.to_string());
+        scene.refresh(now, target);
+        assert!(scene.game_markers().all(|m| m.draft == m.original));
     }
 
     #[test]
