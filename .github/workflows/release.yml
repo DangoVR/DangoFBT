@@ -2809,6 +2809,10 @@ jobs:
           if [ "$VERSION" != "$SHELL_VERSION" ]; then
             IS_FAST_OTA="true"
           fi
+          if [ "$IS_FAST_OTA" = "true" ] && [ -n "$EMBEDDED_PUBLIC_KEY" ]; then
+            echo "embedded_public_key is incompatible with Fast OTA promotion (no native archives are built or updated)" >&2
+            exit 1
+          fi
 
           archive_pk="${EMBEDDED_PUBLIC_KEY:-$DANGOFBT_UPDATER_PUBLIC_KEY}"
           if [ "$IS_FAST_OTA" != "true" ]; then
@@ -2867,7 +2871,6 @@ jobs:
                 if [ "$ch" = "beta" ] && [ "$TARGET_CHANNEL" = "stable" ]; then
                   recover_beta_switch="true"
                 fi
-                continue
               fi
 
               promo_args+=(--live-${ch}-manifest "live-state/${ch}.json")
