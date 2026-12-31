@@ -3962,3 +3962,8 @@ devices-batch-mag-eligible = 磁力計指令僅會發送給已選中且支援磁
 devices-batch-sent-count = 已向 { $count } 台追蹤器發送「{ $action }」。
 devices-batch-partial-failure = 已向 { $ok } / { $total } 台追蹤器發送「{ $action }」。
 devices-batch-test-all-sent = 已更新接收器全域測試模式：{ $action }。
+
+settings-plugins-device_action-unknown_actor = 某個擴充套件
+settings-plugins-device_action-confirm_title = 允許執行「{ $action }」嗎？
+settings-plugins-device_action-confirm_description = { $actor } 要求在 { $target } 上執行「{ $action }」。
+settings-plugins-device_action-confirm_allow = 允許

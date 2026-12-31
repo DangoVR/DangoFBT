@@ -785,21 +785,26 @@ function describeFrozenTarget(target: FrozenTrackerTarget): string {
 
 async function confirmPluginDeviceAction(
   request: PluginDeviceConfirmRequest,
-  cancelLabel: string,
+  t: EngineStore["t"],
 ): Promise<boolean> {
   if (deviceActionConfirmHandler) {
     return deviceActionConfirmHandler(request);
   }
-  const actor = request.pluginId ?? "An extension";
+  const actor = request.pluginId ?? t("settings-plugins-device_action-unknown_actor");
+  const baseDescription = t("settings-plugins-device_action-confirm_description", {
+    actor,
+    action: request.actionLabel,
+    target: request.targetLabel,
+  });
   const description = request.reason
-    ? `${actor} wants to execute "${request.actionLabel}" on ${request.targetLabel}.\n\n${request.reason}`
-    : `${actor} wants to execute "${request.actionLabel}" on ${request.targetLabel}.`;
+    ? `${baseDescription}\n\n${request.reason}`
+    : baseDescription;
   const choice = await AlertDialog.show({
-    title: `Allow ${request.actionLabel}?`,
+    title: t("settings-plugins-device_action-confirm_title", { action: request.actionLabel }),
     description,
     actions: [
-      { id: "cancel", label: cancelLabel, role: "cancel" },
-      { id: "confirm", label: "Allow", role: "destructive" },
+      { id: "cancel", label: t("settings-profiles-cancel"), role: "cancel" },
+      { id: "confirm", label: t("settings-plugins-device_action-confirm_allow"), role: "destructive" },
     ],
     closeOnEscape: true,
   });
@@ -815,7 +820,6 @@ async function enforceDeviceActionGuard(
   if (destructiveLabel === null) return;
   const tier = classifyPluginTier(opts?.pluginId);
   if (tier === "official") return;
-  const cancelLabel = t("settings-profiles-cancel");
   const approved = await confirmPluginDeviceAction(
     {
       pluginId: opts?.pluginId,
@@ -824,7 +828,7 @@ async function enforceDeviceActionGuard(
       targetLabel,
       reason: opts?.reason,
     },
-    cancelLabel,
+    t,
   );
   if (!approved) {
     throw new Error("Device action cancelled by user");

@@ -4052,3 +4052,8 @@ devices-batch-mag-eligible = Magnetometer commands apply only to selected tracke
 devices-batch-sent-count = Sent "{ $action }" to { $count } trackers.
 devices-batch-partial-failure = Sent "{ $action }" to { $ok } of { $total } trackers.
 devices-batch-test-all-sent = Receiver sticky test mode updated: { $action }.
+
+settings-plugins-device_action-unknown_actor = Μια επέκταση
+settings-plugins-device_action-confirm_title = Να επιτραπεί η ενέργεια «{ $action }»;
+settings-plugins-device_action-confirm_description = Το { $actor } θέλει να εκτελέσει «{ $action }» στο { $target }.
+settings-plugins-device_action-confirm_allow = Αποδοχή
