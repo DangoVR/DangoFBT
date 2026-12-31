@@ -41,7 +41,7 @@ nsh certify \
 
 Configure the resulting keys as follows:
 
-- Put `dangofbt-pkg-root.pub` in `nsh.json` under `updater.packages` with BOTH `"roots"` and `"source": "runtime"` (required by NSH 0.11.1 `checkForPackage({ url })` for Beta/Nightly channel overrides and enforced by `dangofbt-release inspect-archive`), and set repository variable `DANGOFBT_PKG_ROOT_PUBLIC_KEY`. Keep `dangofbt-pkg-root.secret` offline:
+- Put `dangofbt-pkg-root.pub` in `nsh.json` under `updater.packages` with both `"roots"` and `"source": "runtime"`. NSH requires the runtime source for `checkForPackage({ url })` overrides on Beta and Nightly. `dangofbt-release inspect-archive` checks both settings. Set the repository variable `DANGOFBT_PKG_ROOT_PUBLIC_KEY`. Keep `dangofbt-pkg-root.secret` offline:
 
 ```json
 "updater": {
@@ -126,7 +126,7 @@ Set these as **environment secrets**, not repository secrets. Use the same Ed255
 
 Use two different HMAC keys for promotion. Neither may match the GitHub webhook secret. The service must reject Main requests signed with the Beta and Stable key and vice versa.
 
-All third-party GitHub Actions in `.github/workflows/release.yml` are pinned by full commit SHA. NSH `v0.11.1` downloads verify both upstream `.sha256` files and pinned SHA-256 constants.
+All third-party GitHub Actions in `.github/workflows/release.yml` are pinned by full commit SHA. The workflow verifies NSH `v0.12.0` CLI downloads against both upstream `.sha256` files and pinned SHA-256 constants.
 
 ## 3. Preparing, staging, and promoting a release
 
@@ -189,6 +189,8 @@ cargo run --locked --manifest-path tools/dangofbt-release/Cargo.toml -- check-in
 
 ### Fast OTA packages and automatic native zstd deltas
 
+Omit `channel` from any manifest that includes `package`. NSH checks packages against the feed URL without selecting a named channel. A channel-bound package fails even when its name matches the URL.
+
 Every release run computes a deterministic native ABI fingerprint (`dangofbt-release compute-abi-fingerprint --repo-root release-source --json`, covering Rust/native inputs and native-affecting `nsh.json` fields including `extensions.api`, `extensions.source`, and `extensions.roots`) before manifest stamping, binds `nativeAbiSha256` directly into the Ed25519-signed `latest.json` via `build-manifest --native-abi-sha256`, and also stages an optional informational `abi-fingerprint.json` (`{"nativeAbiSha256": "...", "fileCount": N}`, cross-checked against `latest.json` and listed in `SHA256SUMS.txt` while `metadata.json` retains its exact four signed identity fields).
 
 - **Forced Fast OTA (`fast_ota: true`)**: Dispatch **Release** with `fast_ota=true` (requires `DANGOFBT_PKG_SIGN_ENABLED=true` and `DANGOFBT_PKG_ROOT_PUBLIC_KEY`). Before reserving a build number, `validate` fetches and cryptographically verifies the live channel's `latest.json` and `latest.json.sig` with `dangofbt-release verify-feed`, confirms `shellCapabilities` is present, and compares the signed `.nativeAbiSha256` inside `latest.json` directly against the requested source's fingerprint (never trusting an unauthenticated sidecar file). If the native ABI changed, `nativeAbiSha256` is absent, or no verified live Shell exists yet, `validate` fails fast and requires a full native Shell build. When the ABI matches, all seven native build and native signing jobs are skipped, `build-package` builds the `.nshpkg` against the carried Shell's native module versions, and `stage-release` re-signs it with production keys and runs `build-manifest --shell-manifest ... --native-abi-sha256 ... --package ... --package-root ...` (carrying the verified Shell's signed `nativeAbiSha256` into the new signed `latest.json`).
@@ -214,7 +216,7 @@ For Main, set `--base-url` to `<updates-origin>/releases/v<version>` and omit `-
 - `build-windows` runs without signing secrets and uploads only unsigned staged data (never an `.iss` script).
 - `sign-windows` runs at trusted `github.sha` only when repository variable `DANGOFBT_WIN_SIGN_ENABLED` is `true` (failing fast if `DANGOFBT_WIN_SIGN_TOOL` is unset). It inspects the staging tree first, signs a fresh `DangoFBT.exe`, `dangofbt_native.dll`, `driver_dangofbt.dll` (preserving third-party `openvr_api.dll`), and `dangofbt-updater-helper.exe`, and rebuilds the portable ZIP. It then generates `DangoFBT.iss` fresh from trusted `github.sha` templates and translations, compiles Inno Setup with `SignTool=dangofbt` and `SignedUninstaller=yes`, and verifies every signed binary and the installer with `signtool verify /pa /v` (plus leaf signer CN or O when `DANGOFBT_WIN_SIGN_PUBLISHER` is set).
 - When `DANGOFBT_WIN_SIGN_ENABLED` is unset or not `true`, `sign-windows` is skipped and `stage-release` copies the unsigned Windows ZIP and installer from `build-windows` directly. Both signed and unsigned runs finish with `dangofbt-release inspect-archive`. For local Windows packaging, `scripts/package-windows.ps1` also supports unchanged-driver reuse via `DANGOFBT_PREVIOUS_SIGNED_DRIVER_DIR`.
-- `DangoFBT-<version>-windows-x86_64-setup.exe` is always published as the separate `windows-x86_64-setup` manifest entry. Never rename an installer to `.zip`.
+- Publish `DangoFBT-<version>-windows-x86_64-setup.exe` as `windows-x86_64-setup`. Installed copies download the full installer even when a portable ZIP delta matches their version. Inno Setup moves drivers into versioned directories, adds the updater helper and omits the standalone inventory. The ZIP is a different patch base.
 
 ### macOS Developer ID, notarization, and ad-hoc fallback
 
