@@ -2139,15 +2139,15 @@ mod desktop {
             };
 
             let listed = list_disabled(&updates).unwrap();
-            let mut expected = vec![
+            let expected = vec![
                 (corrupt_id.as_str(), 0),
                 (oversized_id.as_str(), 0),
+                #[cfg(unix)]
+                (symlink_id.as_str(), 0),
                 (good_flat_id.as_str(), 3),
                 (good_legacy_id.as_str(), 4),
                 (mixed_id.as_str(), 2),
             ];
-            #[cfg(unix)]
-            expected.insert(2, (symlink_id.as_str(), 0));
             assert_eq!(
                 listed
                     .iter()
