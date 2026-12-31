@@ -778,12 +778,17 @@ fn is_fast_arm(bone: Bone) -> bool {
     )
 }
 
-pub(super) fn impute(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonOptions) -> f32 {
+pub(super) fn impute(
+    inputs: &mut [InputSample; BONE_COUNT],
+    options: &SkeletonOptions,
+    seated: SeatedWeights,
+) -> f32 {
     let lying = super::lying_weight(inputs);
     fallback(inputs);
-    impute_spine(inputs, options, lying);
+    impute_spine(inputs, options, lying, seated.torso);
     impute_neck(inputs);
-    super::kinematics::ease_lying_knees(inputs, options, lying);
+    super::kinematics::ease_extended_knees(inputs, options, lying, seated.legs);
+    super::kinematics::ease_seated_rise(inputs, seated.pitch);
     apply_knee_alignment_compensation(inputs, options);
     for (bone, source) in [
         (Bone::Head, Bone::Neck),
@@ -856,10 +861,11 @@ pub(super) fn impute_paused_head_neck(
 pub(super) fn impute_fallback_upper_body(
     inputs: &mut [InputSample; BONE_COUNT],
     options: &SkeletonOptions,
+    seated_torso: f32,
 ) {
     let lying = super::lying_weight(inputs);
     fallback(inputs);
-    impute_spine(inputs, options, lying);
+    impute_spine(inputs, options, lying, seated_torso);
     impute_neck(inputs);
     inherit(inputs, Bone::Head, Bone::Neck);
     impute_arms(inputs);
@@ -1288,7 +1294,147 @@ fn ease_lying_pelvis_kink(
         pelvis * LocalRotation::from_axis_angle(Vector::Z, local_z_delta);
 }
 
-fn impute_spine(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonOptions, lying: f32) {
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct SeatedWeights {
+    torso: f32,
+    legs: f32,
+    pitch: f32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct SeatedBlend(Option<[SeatedWeights; 2]>);
+
+// Like the head filter, rebuild this transient from observations, not checkpoint bytes.
+impl bincode::Encode for SeatedBlend {
+    fn encode<E: bincode::enc::Encoder>(
+        &self,
+        _: &mut E,
+    ) -> Result<(), bincode::error::EncodeError> {
+        Ok(())
+    }
+}
+
+impl<C> bincode::Decode<C> for SeatedBlend {
+    fn decode<D: bincode::de::Decoder<Context = C>>(
+        _: &mut D,
+    ) -> Result<Self, bincode::error::DecodeError> {
+        Ok(Self::default())
+    }
+}
+
+bincode::impl_borrow_decode!(SeatedBlend);
+
+impl SeatedBlend {
+    pub(super) fn torso(&self) -> f32 {
+        self.0.map_or(0.0, |stages| stages[1].torso)
+    }
+
+    pub(super) fn update(
+        &mut self,
+        inputs: &[InputSample; BONE_COUNT],
+        options: &SkeletonOptions,
+        dt: f32,
+    ) -> SeatedWeights {
+        if !options.enforce_constraints
+            || options.constraint_mode != super::JointConstraintMode::Anatomical
+            || options.mocap_mode
+            || inputs[Bone::Head.index()].position.is_none()
+            || !inputs[Bone::UpperChest.index()].rotation_active
+            || !inputs[Bone::Hip.index()].rotation_active
+            || (options.use_tracker_positions && inputs[Bone::Hip.index()].position.is_some())
+        {
+            self.0 = None;
+            return SeatedWeights::default();
+        }
+        let mut target = seated_weights(inputs, options);
+        let stages = self.0.get_or_insert([target; 2]);
+        let alpha = dt / (0.024 + dt);
+        let blend = |from: f32, to: f32| {
+            let next = from + alpha * (to - from);
+            if to == 0.0 && next < 0.00001 {
+                0.0
+            } else {
+                next
+            }
+        };
+        let max_pitch_step = 18.0_f32.to_radians() * dt;
+        for stage in stages {
+            stage.torso = blend(stage.torso, target.torso);
+            stage.legs = blend(stage.legs, target.legs);
+            stage.pitch = blend(stage.pitch, target.pitch)
+                .clamp(stage.pitch - max_pitch_step, stage.pitch + max_pitch_step);
+            target = *stage;
+        }
+        target
+    }
+}
+
+fn seated_weights(inputs: &[InputSample; BONE_COUNT], options: &SkeletonOptions) -> SeatedWeights {
+    let chest = &inputs[Bone::UpperChest.index()];
+    let hip = &inputs[Bone::Hip.index()];
+
+    let mut extension = 1.0_f32;
+    let mut thighs = Vector::ZERO;
+    let mut legs = [Vector::ZERO; 2];
+    for (dir, leg) in legs.iter_mut().zip(LEGS) {
+        let [i, j, _] = leg.map(Bone::index);
+        let thigh = &inputs[i];
+        let shin = &inputs[j];
+        if !thigh.rotation_active
+            || !shin.rotation_active
+            || (options.use_tracker_positions
+                && leg.iter().any(|b| inputs[b.index()].position.is_some()))
+        {
+            return SeatedWeights::default();
+        }
+        let upper = thigh.rotation.rotate_vector(Vector::Y);
+        let lower = shin.rotation.rotate_vector(Vector::Y);
+        thighs = thighs - upper;
+        *dir = (upper + lower).scale(-0.5);
+        extension = extension
+            .min(smoothstep(0.75, 0.94, upper.dot(lower)))
+            .min(smoothstep(
+                0.65,
+                0.9,
+                -thigh.rotation.rotate_vector(Vector::Z).0[1],
+            ));
+    }
+
+    let [left, right] = legs;
+    let mean_rise = 0.5 * (left.0[1] + right.0[1]);
+    if mean_rise <= -0.36 {
+        return SeatedWeights::default();
+    }
+    let facing = hip.rotation.rotate_vector(Vector::Z).scale(-1.0);
+    let forward = facing.project_xz().normalize_or_zero();
+    let flexion = (chest.rotation.rotate_vector(Vector::Y) - hip.rotation.rotate_vector(Vector::Y))
+        .dot(forward);
+    let torso = smoothstep(0.08, 0.42, flexion)
+        * smoothstep(0.22, 0.60, 0.5 * thighs.dot(forward))
+        * smoothstep(-0.04, 0.05, 0.5 * thighs.0[1])
+        * smoothstep(-0.36, -0.06, mean_rise)
+        * smoothstep(1.0, 0.88, facing.0[1].abs());
+    let reclined = smoothstep(0.75, 0.95, facing.0[1])
+        * smoothstep(0.55, 0.85, -chest.rotation.rotate_vector(Vector::Z).0[1]);
+    let inward = (left - right).dot(hip.rotation.rotate_vector(Vector::X));
+    let legs = (torso + 0.35 * reclined * (1.0 - torso))
+        * extension
+        * smoothstep(-0.08, 0.02, left.0[1].min(right.0[1]))
+        * smoothstep(0.4, 0.18, left.0[1].max(right.0[1]))
+        * smoothstep(0.74, 0.91, left.dot(right))
+        * smoothstep(0.22, 0.08, (left.0[1] - right.0[1]).abs())
+        * smoothstep(0.32, 0.14, inward);
+    let rise = left.0[1].min(right.0[1]).max(0.0);
+    let pitch = legs * (0.54 * rise).min(4.0_f32.to_radians());
+    SeatedWeights { torso, legs, pitch }
+}
+
+fn impute_spine(
+    inputs: &mut [InputSample; BONE_COUNT],
+    options: &SkeletonOptions,
+    lying: f32,
+    seated: f32,
+) {
     ease_lying_pelvis_kink(inputs, options, lying);
     attenuate_supine_upper_chest_arch(inputs, lying);
     let thighs = [
@@ -1399,6 +1545,14 @@ fn impute_spine(inputs: &mut [InputSample; BONE_COUNT], options: &SkeletonOption
         };
     }
     attenuate_supine_upper_chest_arch(inputs, lying);
+    if seated > 0.0 && !active[1..4].contains(&true) {
+        let weight = seated * options.spine_curvature;
+        for (i, fraction) in [0.0, 0.4, 0.7, 0.9, 1.0].into_iter().enumerate() {
+            let target = rotations[0].slerp(rotations[4], fraction);
+            let rot = &mut inputs[SPINE_BONES[i].index()].rotation;
+            *rot = rot.slerp(target, weight);
+        }
+    }
 }
 
 fn canonicalize_local(q: super::LocalRotation) -> super::LocalRotation {
@@ -1438,8 +1592,13 @@ fn impute_neck(inputs: &mut [InputSample; BONE_COUNT]) {
         let ratio = if pitch_angle < 0.0 { 0.68 } else { 0.74 };
         let neck_pitch = (pitch_angle * ratio).clamp(-65.0_f32.to_radians(), 55.0_f32.to_radians());
         let swing = local * pitch.inverse();
-        inputs[Neck.index()].rotation =
-            chest * swing * super::LocalRotation::from_axis_angle(Vector::X, neck_pitch);
+        let neck = chest * swing * super::LocalRotation::from_axis_angle(Vector::X, neck_pitch);
+        let confidence = super::head_chest_confidence(local);
+        inputs[Neck.index()].rotation = if confidence < 1.0 {
+            head.slerp(neck, confidence)
+        } else {
+            neck
+        };
     }
 }
 
@@ -1971,7 +2130,7 @@ mod tests {
                 spine_curvature: 1.0,
                 ..SkeletonOptions::default()
             };
-            impute(&mut inputs, &options);
+            impute(&mut inputs, &options, SeatedWeights::default());
             let drift_deg = inputs[Bone::Hip.index()]
                 .rotation
                 .angle_between(hip_measured)
@@ -2014,7 +2173,7 @@ mod tests {
                 inputs[bone.index()].rotation = rotation;
                 inputs[bone.index()].rotation_active = bone != Bone::Hip || with_hip;
             }
-            impute(&mut inputs, &options);
+            impute(&mut inputs, &options, SeatedWeights::default());
             SPINE_BONES.map(|bone| inputs[bone.index()].rotation)
         };
         let straight = solve(true, 0.0);
@@ -2319,7 +2478,7 @@ mod tests {
         for room_yaw_deg in [0.0_f32, 53.0, -125.0] {
             for chest_deg in [94.0_f32, 98.0, 100.0] {
                 let mut inputs = make_inputs(room_yaw_deg, 76.0, chest_deg, 82.0);
-                impute(&mut inputs, &options);
+                impute(&mut inputs, &options, SeatedWeights::default());
                 for bone in SPINE_BONES {
                     let up_y = inputs[bone.index()].rotation.rotate_vector(Vector::Y).0[1];
                     assert!(
@@ -2336,7 +2495,7 @@ mod tests {
         for step in 0..=50 {
             let chest_deg = 80.0 + step as f32 * 0.5;
             let mut inputs = make_inputs(25.0, 76.0, chest_deg, 82.0);
-            impute(&mut inputs, &options);
+            impute(&mut inputs, &options, SeatedWeights::default());
             let cur_chest = inputs[Bone::UpperChest.index()].rotation;
             let cur_lower = inputs[Bone::LowerChest.index()].rotation;
             if let (Some(pc), Some(pl)) = (prev_chest, prev_lower) {
@@ -2360,7 +2519,7 @@ mod tests {
         for step in 0..=90 {
             let base = step as f32;
             let mut inputs = make_inputs(0.0, (base - 10.0).max(0.0), base + 8.0, base);
-            impute(&mut inputs, &options);
+            impute(&mut inputs, &options, SeatedWeights::default());
             let cur_chest = inputs[Bone::UpperChest.index()].rotation;
             if let Some(pc) = prev_chest {
                 let dc = pc.angle_between(cur_chest).to_degrees();
@@ -2384,7 +2543,7 @@ mod tests {
                     roll_q * LocalRotation::from_axis_angle(Vector::X, pitch_deg.to_radians());
                 inputs[bone.index()].rotation_active = true;
             }
-            impute(&mut inputs, &options);
+            impute(&mut inputs, &options, SeatedWeights::default());
             let cur_chest = inputs[Bone::UpperChest.index()].rotation;
             if let Some(pc) = prev_chest {
                 let dc = pc.angle_between(cur_chest).to_degrees();
@@ -2471,7 +2630,7 @@ mod tests {
         for (room_yaw_deg, pitch_deg) in [(0.0_f32, 88.0_f32), (42.0, 86.0), (-115.0, -88.0)] {
             let mut inputs = flat_body(room_yaw_deg, pitch_deg, [0.0, 20.0, 4.0, 4.0]);
             let raw_chest = inputs[Bone::UpperChest.index()].rotation;
-            impute(&mut inputs, &options);
+            impute(&mut inputs, &options, SeatedWeights::default());
             let ch_out = inputs[Bone::UpperChest.index()].rotation;
             let hip_out = inputs[Bone::Hip.index()].rotation;
             // Active UpperChest must not extrapolate away from Hip while lying flat.
@@ -2557,7 +2716,7 @@ mod tests {
         for step in -20..=20 {
             let legs_deg = 20.0 + step as f32 * 0.5;
             let mut inputs = make(88.0, [0.0, 20.0, legs_deg, legs_deg]);
-            impute(&mut inputs, &options);
+            impute(&mut inputs, &options, SeatedWeights::default());
             let cur = inputs[Bone::Hip.index()].rotation;
             if let Some(prev) = prev_hip {
                 let jump = prev.angle_between(cur).to_degrees();

@@ -4,6 +4,10 @@ mod glove;
 mod input;
 mod kinematics;
 mod leg_tweaks;
+#[cfg(test)]
+mod opposed_tests;
+#[cfg(test)]
+mod seated_tests;
 mod support;
 #[cfg(test)]
 mod support_tests;
@@ -137,7 +141,7 @@ pub fn impute_autobone_frame(
             sample.rotation_active = true;
         }
     }
-    input::impute(&mut samples, options);
+    input::impute(&mut samples, options, input::SeatedWeights::default());
     std::array::from_fn(|i| samples[AUTOBONE_BONES[i].index()].rotation)
 }
 
@@ -237,6 +241,7 @@ pub struct SkeletonSolver {
     floor_source: FloorSource,
     initial_head: Option<Position>,
     inputs: [Input; BONE_COUNT],
+    seated: input::SeatedBlend,
     supine_foot_twists: [Option<crate::resets::SupineFootTwist>; 2],
     supine_foot_blend: [f32; 2],
     supine_foot_ramp_elapsed_s: [f32; 2],
@@ -300,6 +305,7 @@ impl SkeletonSolver {
             },
             initial_head,
             inputs: std::array::from_fn(|_| Input::default()),
+            seated: input::SeatedBlend::default(),
             supine_foot_twists: [None; 2],
             supine_foot_blend: [0.0; 2],
             supine_foot_ramp_elapsed_s: [0.0; 2],
@@ -651,6 +657,7 @@ impl SkeletonSolver {
 
     /// Clears kinematic and resampling history after calibration or a continuity break.
     pub fn reset_filters(&mut self) {
+        self.seated = input::SeatedBlend::default();
         self.glove_references = [glove::Reference::default(); 2];
         for input in &mut self.inputs {
             input.reset_filter();
@@ -677,6 +684,7 @@ impl SkeletonSolver {
     /// Freezes the processed body pose after the next solve while head and neck stay live.
     pub fn set_paused(&mut self, paused: bool) {
         if self.paused != paused {
+            self.seated = input::SeatedBlend::default();
             self.glove_references = [glove::Reference::default(); 2];
             self.paused = paused;
             self.frozen_body = None;
@@ -794,7 +802,8 @@ impl SkeletonSolver {
                 });
             self.last_had_explicit_head_position = samples[Bone::Head.index()].position.is_some();
             self.apply_glove(&mut samples);
-            let lying = input::impute(&mut samples, &self.options);
+            let seated = self.seated.update(&samples, &self.options, dt);
+            let lying = input::impute(&mut samples, &self.options, seated);
 
             let explicit_head = samples[Bone::Head.index()].position;
             let default_root = explicit_head
@@ -844,10 +853,12 @@ impl SkeletonSolver {
             } else {
                 JointConstraintMode::Classic
             };
-            if clip_floor && explicit_head.is_some() {
-                let free = LEGS.iter().all(|[thigh, shin, _]| {
+            let free = clip_floor
+                && explicit_head.is_some()
+                && LEGS.iter().all(|[thigh, shin, _]| {
                     targets[thigh.index()].is_none() && targets[shin.index()].is_none()
                 });
+            if clip_floor && explicit_head.is_some() {
                 if free && self.floor_level_calibrated() && !self.paused && lying == 0.0 {
                     self.update_raised_knees(&samples, dt);
                 } else {
@@ -923,6 +934,14 @@ impl SkeletonSolver {
                     self.floor,
                     0.0,
                 );
+                if free {
+                    leg_tweaks::ease_deep_floor_lift(
+                        &mut targets,
+                        &self.published,
+                        self.floor,
+                        &self.last_poles,
+                    );
+                }
             }
             if !self.leg_tweaks_suppressed {
                 leg_tweaks::separate_feet(
@@ -1107,7 +1126,7 @@ impl SkeletonSolver {
             }
         }
         let direct_obs_mask = self.compute_hand_dependencies(&unpredicted);
-        input::impute_fallback_upper_body(&mut unpredicted, &self.options);
+        input::impute_fallback_upper_body(&mut unpredicted, &self.options, self.seated.torso());
         let mut scratch = self.published;
         kinematics::build_fallback_arms(&mut scratch, &self.geometry, &unpredicted, root);
         self.last_fallback_arms = std::array::from_fn(|side| {
@@ -1223,6 +1242,15 @@ fn remap(value: f32, min: f32, max: f32, from: f32, to: f32) -> f32 {
 fn fade(value: f32, full: f32, released: f32) -> f32 {
     let t = remap(value, full, released, 1.0, 0.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+// Near opposition the shortest rotation from head to chest switches sides.
+fn head_chest_confidence(local: LocalRotation) -> f32 {
+    fade(
+        local.xyzw()[3].abs(),
+        70.0_f32.to_radians().cos(),
+        85.0_f32.to_radians().cos(),
+    )
 }
 
 fn lying_weight(inputs: &[InputSample; BONE_COUNT]) -> f32 {
@@ -3545,14 +3573,14 @@ mod tests {
             let mut partial_samples = full_samples;
             let root = Point::new(0.1, 1.55, -0.2);
 
-            input::impute(&mut full_samples, &options);
+            input::impute(&mut full_samples, &options, input::SeatedWeights::default());
             if enforce {
                 kinematics::constrain_observations(&mut full_samples, mode);
             }
             let mut full_bones = [BoneState::DEFAULT; BONE_COUNT];
             kinematics::build_all(&mut full_bones, &geometry, &full_samples, root);
 
-            input::impute_fallback_upper_body(&mut partial_samples, &options);
+            input::impute_fallback_upper_body(&mut partial_samples, &options, 0.0);
             if enforce {
                 kinematics::constrain_upper_body_observations(&mut partial_samples, mode);
             }

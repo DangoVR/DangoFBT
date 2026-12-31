@@ -152,12 +152,13 @@ pub(super) fn positional_targets(inputs: &[InputSample; BONE_COUNT], enabled: bo
     targets
 }
 
-pub(super) fn ease_lying_knees(
+pub(super) fn ease_extended_knees(
     inputs: &mut [InputSample; BONE_COUNT],
     options: &super::SkeletonOptions,
     lying: f32,
+    seated: f32,
 ) {
-    if !options.enforce_constraints || lying == 0.0 {
+    if !options.enforce_constraints || (lying == 0.0 && seated == 0.0) {
         return;
     }
     let hip = inputs[Bone::Hip.index()].rotation;
@@ -176,28 +177,59 @@ pub(super) fn ease_lying_knees(
         let shin = inputs[j].rotation;
         let hinge = thigh.rotate_vector(Vector::X);
         let lower = shin.rotate_vector(Vector::Y);
-        let lateral = -hinge.dot(lower);
-        let excess = lateral.abs().min(1.0).asin() - 6.0_f32.to_radians();
-        if excess <= 0.0 {
+        let Some((axis, half)) = knee_bend_relief(hinge, lower) else {
             continue;
-        }
+        };
         let upper = thigh.rotate_vector(Vector::Y);
         let inward = side * right.dot(upper + lower) * 0.5;
         let raised = upper.0[1].abs().max(lower.0[1].abs());
-        let axis = hinge.cross(lower).normalize_or_zero();
-        let weight = lying
-            * super::fade(inward, 0.02, 0.12)
+        let supine = super::fade(inward, 0.02, 0.12)
             * super::fade(raised, 0.12, 0.45)
             * super::fade(upper.dot(lower), 0.94, 0.80)
             * super::fade(facing.min(axis.0[1].abs()), 0.95, 0.65);
+        let weight = lying * supine + (1.0 - lying) * seated;
         if weight == 0.0 {
             continue;
         }
-        // In the knee's X-flexion, Z-bend, Y-twist frame this axis changes only the Z bend.
-        let half = lateral.signum() * weight * (0.25 * excess).min(3.0_f32.to_radians());
-        let turn = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(axis, half);
+        let turn = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(axis, weight * half);
         inputs[i].rotation = turn * thigh;
         inputs[j].rotation = turn.inverse() * shin;
+    }
+}
+
+fn knee_bend_relief(
+    hinge: Vector<WorldSpace>,
+    lower: Vector<WorldSpace>,
+) -> Option<(Vector<WorldSpace>, f32)> {
+    let lateral = -hinge.dot(lower);
+    let excess = lateral.abs().min(1.0).asin() - 6.0_f32.to_radians();
+    if excess <= 0.0 {
+        return None;
+    }
+    // In the knee's X-flexion, Z-bend, Y-twist frame this axis changes only the Z bend.
+    let half = lateral.signum() * (0.25 * excess).min(3.0_f32.to_radians());
+    Some((hinge.cross(lower).normalize_or_zero(), half))
+}
+
+pub(super) fn ease_seated_rise(inputs: &mut [InputSample; BONE_COUNT], pitch: f32) {
+    if pitch == 0.0 {
+        return;
+    }
+    for [thigh, shin, _] in super::LEGS {
+        let i = thigh.index();
+        let j = shin.index();
+        if !inputs[i].rotation_active || !inputs[j].rotation_active {
+            continue;
+        }
+        let along = inputs[i].rotation.rotate_vector(Vector::Y)
+            + inputs[j].rotation.rotate_vector(Vector::Y);
+        let axis = along.cross(Vector::Y);
+        let turn = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(
+            axis,
+            pitch * super::fade(axis.length_sq(), 2.0, 0.5),
+        );
+        inputs[i].rotation = turn * inputs[i].rotation;
+        inputs[j].rotation = turn * inputs[j].rotation;
     }
 }
 
@@ -1477,6 +1509,11 @@ fn constrain_ankle_anatomical(parent: Orientation, child: Orientation, side: f32
     };
 
     let local = parent.inverse() * child;
+    // At -155° the nearest flexion limit switches from -60° to +110°.
+    let confidence = super::fade(local.xyzw()[3].abs(), rad(60.0).cos(), rad(72.5).cos());
+    if confidence == 0.0 {
+        return parent;
+    }
     let q_quat = constrain_ankle_local_quat(local, z_min, z_max, rad(25.0));
 
     // Work strictly in the intrinsic shin-local joint frame (`local = parent^-1 * child`) so
@@ -1486,7 +1523,7 @@ fn constrain_ankle_anatomical(parent: Orientation, child: Orientation, side: f32
     // in dorsiflexion (`l_zy <= 0`, squats and floor kneeling up to `+110°`), `q_quat` extracts
     // sagittal pitch first without any ±90° Euler gimbal flip. Both agree identically at `l_zy == 0`.
     let [[_, _, l_zx], [_, _, l_zy], [_, _, l_zz]] = local.to_mat3();
-    if l_zy > 0.0 && l_zz > 0.15 {
+    let constrained = if l_zy > 0.0 && l_zz > 0.15 {
         let w_plantar = (l_zy / 0.25).clamp(0.0, 1.0);
         let w_zz = ((l_zz - 0.15) / 0.25).clamp(0.0, 1.0);
         let t = w_plantar * w_zz;
@@ -1498,10 +1535,15 @@ fn constrain_ankle_anatomical(parent: Orientation, child: Orientation, side: f32
         let tilt_out = constrain_ankle_local_quat(tilt_local, z_min, z_max, rad(15.0));
         let apply_y = LocalRotation::from_axis_angle(Vector::Y, y_clamped);
         let q_ydec = apply_y * tilt_out;
-        return parent * q_quat.slerp(q_ydec, w);
+        q_quat.slerp(q_ydec, w)
+    } else {
+        q_quat
+    };
+    if confidence < 1.0 {
+        parent * LocalRotation::IDENTITY.slerp(constrained, confidence)
+    } else {
+        parent * constrained
     }
-
-    parent * q_quat
 }
 
 fn constrain_knee(
@@ -1871,12 +1913,15 @@ fn constrain_bone_list(
             if inputs[Bone::Head.index()].rotation_active {
                 // Without a physical Neck tracker, constrain UpperChest against Head using the
                 // full head-to-chest ROM so deep look-down never drags an upright chest forward.
-                inputs[index].rotation = constrain(
-                    bone,
-                    inputs[Bone::Head.index()].rotation,
-                    inputs[index].rotation,
-                    JointConstraintMode::Classic,
-                );
+                let head = inputs[Bone::Head.index()].rotation;
+                let chest = inputs[index].rotation;
+                let limited = constrain(bone, head, chest, JointConstraintMode::Classic);
+                let confidence = super::head_chest_confidence(chest.inverse() * head);
+                inputs[index].rotation = if confidence < 1.0 {
+                    chest.slerp(limited, confidence)
+                } else {
+                    limited
+                };
             }
             continue;
         }
@@ -3184,6 +3229,26 @@ mod tests {
             "deep look-down dragged physical UpperChest forward by {} deg",
             drift.to_degrees()
         );
+    }
+
+    #[test]
+    fn a_reversed_foot_does_not_jump_between_opposite_ankle_limits() {
+        for bone in [Bone::LeftFoot, Bone::RightFoot] {
+            let shin = Orientation::from_axis_angle(Vector::Y, 0.7);
+            let solve = |pitch: f32| {
+                let foot = shin * LocalRotation::from_axis_angle(Vector::X, pitch.to_radians());
+                constrain(bone, shin, foot, JointConstraintMode::Anatomical)
+            };
+            let mut previous = solve(-125.0);
+            for step in 1..=220 {
+                let current = solve(-125.0 - step as f32 * 0.5);
+                assert!(
+                    previous.angle_between(current).to_degrees() < 4.0,
+                    "{bone:?} step {step}"
+                );
+                previous = current;
+            }
+        }
     }
 
     #[test]

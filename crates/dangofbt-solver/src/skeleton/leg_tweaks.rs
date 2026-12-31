@@ -914,6 +914,44 @@ pub(super) fn separate_feet(
     }
 }
 
+pub(super) fn ease_deep_floor_lift(
+    targets: &mut Targets,
+    bones: &[BoneState; BONE_COUNT],
+    floor: f32,
+    last_poles: &[Option<Displacement>; 4],
+) {
+    let [left, right] = LEGS.map(|[_, shin, _]| bones[shin.index()].tail.0[1]);
+    let depth = floor - left.max(right);
+    if depth <= 0.25 {
+        return;
+    }
+
+    // Pinning XZ would lift the ankles through the hips and reverse the knee poles.
+    // Give each leg room for a right-angle bend without changing the floor height.
+    let weight = fade(depth, 0.60, 0.25);
+    let entry = fade(weight, 0.1, 0.0);
+    for (side, [thigh, shin, _]) in LEGS.into_iter().enumerate() {
+        let upper = &bones[thigh.index()];
+        let lower = &bones[shin.index()];
+        let Some(ankle) = targets[shin.index()].as_mut() else {
+            continue;
+        };
+        let forward = upper
+            .rotation
+            .rotate_vector(Vector::new(0.0, 0.0, -1.0))
+            .project_xz()
+            .normalize_or_zero();
+        let offset = *ankle - upper.head;
+        let radius = (upper.length.0.powi(2) + lower.length.0.powi(2) - offset.0[1].powi(2))
+            .max(0.0)
+            .sqrt();
+        *ankle = *ankle + (forward.scale(radius) - offset.project_xz()).scale(weight);
+        let previous = last_poles[side].unwrap_or(forward);
+        let pole = forward.scale(1.0 - weight) + Vector::Y.scale(weight);
+        targets[thigh.index()] = Some(upper.head + previous.scale(1.0 - entry) + pole.scale(entry));
+    }
+}
+
 pub(super) fn floor_clip(
     targets: &mut Targets,
     geometry: &[Geometry; BONE_COUNT],
