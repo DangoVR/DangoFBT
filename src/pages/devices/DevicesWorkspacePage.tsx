@@ -223,8 +223,8 @@ export function DevicesWorkspacePage(props: DevicesWorkspacePageProps) {
         <View class="w-full max-w-6xl self-center gap-3 px-4 py-3">
           <View class="flex-row flex-wrap items-center justify-between gap-2">
             <View class="flex-row flex-wrap items-center gap-2">
-              <Text role="header" class="text-(length:--type-xl) font-semibold">{props.t("devices-title")}</Text>
-              <Badge testID="devices-beta-badge" status="warning" label={props.t("devices-beta-badge")} />
+              <Text role="header" testID="devices-title" class="text-(length:--type-xl) font-semibold">{props.t("devices-title")}</Text>
+              <Badge testID="devices-beta-badge" class="self-center" status="warning" label={props.t("devices-beta-badge")} />
             </View>
             <View class="min-w-0 max-w-full flex-row flex-wrap items-center gap-2">
               <If when={showOverviewActions()}>

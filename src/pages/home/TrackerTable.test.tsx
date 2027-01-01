@@ -1298,4 +1298,25 @@ test("Home quick actions deduplicate target lookups across tooltip/disabled and 
     store.dispose();
   }
 });
+
+test("Home receiver telemetry button opens a full-height dialog with visible radio charts", async () => {
+  const app = await open("./TrackerTable.test.tsx", {
+    width: 1200,
+    height: 760,
+    platform: "linux",
+    reducedMotion: true,
+    host: { params: { homePowerFixture: true } },
+  });
+  await app.host.send("mode", "receivers");
+  const chartBtn = `id:home-receiver-chart-${RX_CAPABLE_ID}`;
+  await app.waitFor(chartBtn);
+  await app.press(chartBtn);
+  await app.waitFor("id:home-receiver-chart-dialog");
+  await app.waitFor("id:home-receiver-chart-scroll");
+  await app.waitFor("text:charts-radio_rssi_loss");
+  const dialog = app.layout("id:home-receiver-chart-dialog")!;
+  const scroll = app.layout("id:home-receiver-chart-scroll")!;
+  expect(dialog.height).toBeGreaterThanOrEqual(500);
+  expect(scroll.height).toBeGreaterThanOrEqual(400);
+});
 }

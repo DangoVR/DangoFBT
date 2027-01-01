@@ -25,8 +25,14 @@ export function Dialog(props: DialogProps) {
   const hasMaxWidth = /(?:^|\s)(?:[a-z0-9_-]+:)*max-w-/.test(own.class ?? "");
   // NSH 0.12 measures the popup before a percentage height can constrain its scroll area.
   const heightLimit = computed(() => {
-    const percent = own.class?.match(/(?:^|\s)max-h-\[(\d+)%\](?:\s|$)/);
-    return percent ? { maxHeight: windowSize().height * Number(percent[1]) / 100 } : undefined;
+    const viewportHeight = windowSize().height;
+    const exact = own.class?.match(/(?:^|\s)h-\[(\d+)%\](?:\s|$)/);
+    const max = own.class?.match(/(?:^|\s)max-h-\[(\d+)%\](?:\s|$)/);
+    if (!exact && !max) return undefined;
+    return {
+      ...(exact ? { height: viewportHeight * Number(exact[1]) / 100 } : {}),
+      ...(max ? { maxHeight: viewportHeight * Number(max[1]) / 100 } : {}),
+    };
   });
   return (
     <BaseDialog

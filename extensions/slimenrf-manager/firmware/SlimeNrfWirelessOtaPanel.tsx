@@ -881,7 +881,7 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
         <If when={kind() === "bootloader"}>
           <View class="gap-2 rounded-lg border border-border bg-secondary/40 p-3">
             <View class="flex-row flex-wrap items-center justify-between gap-2">
-              <Badge status="warning" label={t("devices-fw-caution")} />
+              <Badge class="self-center" status="warning" label={t("devices-fw-caution")} />
               <Button
                 testID="fw-kind-application"
                 size="sm"
@@ -906,7 +906,7 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
         <View class="flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle>{t("devices-fw-step-choose-firmware")}</CardTitle>
           <If when={version()}>
-            {(v) => <Badge status="info" label={t("devices-fw-latest-release", { version: v().name })} />}
+            {(v) => <Badge class="self-center" status="info" label={t("devices-fw-latest-release", { version: v().name })} />}
           </If>
         </View>
         <If when={problem()}><Text testID="fw-wireless-error" role="alert" class="text-destructive">{problem()}</Text></If>

@@ -1310,6 +1310,7 @@ function TrackerGroupHeader(props: TrackerGroupHeaderProps) {
           <View class="shrink-0 flex-row items-center gap-0.5 rounded-full bg-secondary/70 px-1 py-0.5">
             <If when={props.group.icon === "usb" || props.group.icon === "wifi"}>
               <IconButton
+                testID={`home-receiver-chart-${receiverId()}`}
                 size="sm" icon="bar-chart" accessibilityLabel={props.store.t("tracker-connection-metrics")}
                 tooltip={<Tooltip label={props.store.t("tracker-connection-metrics")} />}
                 onPress={() => chartOpen.set(true)}
@@ -1365,6 +1366,7 @@ function TrackerGroupHeader(props: TrackerGroupHeaderProps) {
       </If>
       {props.children}
       <Dialog
+        testID="home-receiver-chart-dialog"
         class="h-[88%] max-h-[88%] w-[95%] max-w-7xl overflow-hidden"
         open={chartOpen()} onOpenChange={({ open }) => chartOpen.set(open)}
         accessibilityLabel={`${props.group.label}: ${props.store.t("tracker-connection-metrics")}`}
@@ -1377,7 +1379,7 @@ function TrackerGroupHeader(props: TrackerGroupHeaderProps) {
           <IconButton size="sm" icon="close" accessibilityLabel={props.store.t("home-settings-close")} onPress={() => chartOpen.set(false)} />
         </View>
         <If when={chartOpen()}>
-          <Scroll class="min-h-0 flex-1">
+          <Scroll testID="home-receiver-chart-scroll" class="min-h-0 flex-1">
             <GroupRadioChart store={props.store} group={props.group} trackerDetails={props.trackerDetails} active={props.active} />
           </Scroll>
         </If>

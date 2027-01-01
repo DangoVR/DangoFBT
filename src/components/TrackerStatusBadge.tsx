@@ -38,7 +38,7 @@ export function TrackerStatusBadge(props: TrackerStatusBadgeProps) {
 
   return (
     <View class="flex-row flex-wrap items-center gap-2">
-      <Badge label={props.t(presentation().label)} status={presentation().status} />
+      <Badge class="self-center" label={props.t(presentation().label)} status={presentation().status} />
       <If when={props.showTelemetry !== false}>
         <If when={battery()}>
           {(value) => (

@@ -1004,7 +1004,7 @@ export function DriverSettings(props: IntegrationProps) {
 
         <SettingsGroup
           title={t("settings-driver-controller_fallback-group")}
-          badge={<Badge testID="controller-fallback-beta-badge" status="warning" label={t("settings-driver-controller_fallback-beta_badge")} />}
+          badge={<Badge testID="controller-fallback-beta-badge" class="self-center" status="warning" label={t("settings-driver-controller_fallback-beta_badge")} />}
           description={t("settings-driver-controller_fallback-description")}
           details={(
             <View
