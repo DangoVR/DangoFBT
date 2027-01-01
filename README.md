@@ -121,6 +121,8 @@ This Windows 11 comparison used **9 physical SlimeNRF trackers** instead of simu
 3. Calibrate [tracker mounting](#step-mounting), choose gaming or motion capture, then check your [height and body proportions](#height-and-body-proportions). Confirm that the preview moves on the same side as your body.
 4. On Windows or Linux, follow the [SteamVR setup guide](docs/STEAMVR.md) to enable the bundled `dangofbt` driver. Run one tracker driver at a time. Before opening VRChat, verify output settings if you send poses over [VRChat OSC](docs/STEAMVR.md#using-vrchat-osc-with-steamvr). VMC applications use ports `39539` and `39540`.
 
+If DangoFBT reports **Tracker port in use** at startup, close the app using the port and select **Retry**. On desktop, if DangoFBT identifies SlimeVR Server as the owner, you can select **Close SlimeVR Server and retry**. This stops tracking in SlimeVR. Changing firewall rules won’t free the port.
+
 To add trackers or revisit a stage, go to **Settings → Advanced → Setup Wizard** and select **Open**. The wizard checks your connected devices and saved settings before suggesting where to resume. If it restores all your assignments, select **Assign** to review them.
 
 To use a receiver plugged into another computer or Android device, open **Settings → Remote receivers**. Start **Receive** on the tracking host, choose **Forward** on the USB device, and confirm that the codes match on both screens. See [HID forwarding](docs/HID_FORWARDING.md) for pairing links, network setup, and the headless relay.

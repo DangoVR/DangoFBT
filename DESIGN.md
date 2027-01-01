@@ -44,6 +44,7 @@ Every state transition uses native NSH transitions or springs and honors system 
 | Surface or trigger | Native NSH motion tool | Duration or curve | Reduced-motion fallback |
 |---|---|---|---|
 | Button and tracker card press and hover | Style transition (`opacity`, background wash, `0.98` scale) | `120ms` ease-out | Opacity and wash only, zero scale |
+| Tracker port conflict at startup | Shared button feedback for retry and closing SlimeVR Server. Update the port owner, progress and errors in place. | Standard button timing, immediate status changes | Shared reduced-motion buttons, static status text |
 | Motion on tracker rows, cards, assignment slots, and Devices workspace tracker cards (Overview, Receiver details, Calibration, Firmware OTA) | Discrete 8-level glow from latest motion sample; never interpolate shadows | Immediate | Static crisp highlight outline (`borderColor` and unblurred ring, no multi-step blur halo) |
 | Settings sidebar link hover and selection | Background fill only; no press scale or opacity change | Instant | Unchanged |
 | Sidebar `Checklist` and `3D skeleton` swap | `LayoutAnimation` (`opacity`) | `160ms` ease-in-out | Instant swap |
