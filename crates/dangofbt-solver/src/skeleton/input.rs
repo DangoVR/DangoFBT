@@ -1198,20 +1198,8 @@ fn attenuate_supine_upper_chest_arch(inputs: &mut [InputSample; BONE_COUNT], lyi
     }
 }
 
-fn wrap_signed_pi(mut angle: f32) -> f32 {
-    while angle > std::f32::consts::PI {
-        angle -= std::f32::consts::TAU;
-    }
-    while angle < -std::f32::consts::PI {
-        angle += std::f32::consts::TAU;
-    }
-    angle
-}
-
-/// Eases an anatomically impossible horizontal Z-kink on the pelvis while lying flat supine or
-/// prone: mounting yaw error or waist-strap shift rotates `Hip` sideways in the bed plane even
-/// when both the upper torso and straight thighs agree on the body axis. Real C-curves and leg
-/// swings bend chest and thighs to opposite sides of the pelvis and are left untouched.
+/// Relieve lateral mounting skew only when the chest and thighs point to the same
+/// side of the pelvis. A real C-curve puts them on opposite sides.
 fn ease_lying_pelvis_kink(
     inputs: &mut [InputSample; BONE_COUNT],
     options: &SkeletonOptions,
@@ -1247,51 +1235,45 @@ fn ease_lying_pelvis_kink(
     let chest = inputs[chest_bone.index()].rotation;
     let pelvis = inputs[pelvis_bone.index()].rotation;
     let fwd_y = |rot: Orientation| -rot.rotate_vector(Vector::Z).0[1];
-    let sign = if fwd_y(chest) >= 0.0 { 1.0 } else { -1.0 };
-    let min_flat = (sign * fwd_y(chest))
-        .min(sign * fwd_y(pelvis))
-        .min(sign * fwd_y(left_thigh.rotation))
-        .min(sign * fwd_y(right_thigh.rotation));
-    let flat_weight = smoothstep(0.60, 0.85, min_flat);
-    if flat_weight <= 0.0 {
-        return;
-    }
-    let ch_up = chest.rotate_vector(Vector::Y);
-    let hip_up = pelvis.rotate_vector(Vector::Y);
-    let lt_up = left_thigh.rotation.rotate_vector(Vector::Y);
-    let rt_up = right_thigh.rotation.rotate_vector(Vector::Y);
-    let legs_up = lt_up + rt_up;
-    let legs_parallel = smoothstep(0.75, 0.92, lt_up.dot(rt_up));
-    let min_horiz = ch_up.0[0]
-        .hypot(ch_up.0[2])
-        .min(hip_up.0[0].hypot(hip_up.0[2]))
-        .min(0.5 * legs_up.0[0].hypot(legs_up.0[2]));
-    let horiz_weight = smoothstep(0.50, 0.75, min_horiz);
-    let weight = lying * flat_weight * legs_parallel * horiz_weight;
-    if weight <= 0.0 {
+    let facing = fwd_y(chest);
+    let sign = facing.signum();
+    let flat = smoothstep(0.60, 0.85, facing.abs().min(sign * fwd_y(pelvis)));
+    if flat == 0.0 {
         return;
     }
 
-    let ch_az = ch_up.0[0].atan2(ch_up.0[2]);
-    let hip_az = hip_up.0[0].atan2(hip_up.0[2]);
-    let legs_az = legs_up.0[0].atan2(legs_up.0[2]);
-    let d_ch = wrap_signed_pi(ch_az - hip_az);
-    let d_legs = wrap_signed_pi(legs_az - hip_az);
-    if d_ch * d_legs <= 0.0 {
+    // Only the torso sets the correction angle. Thigh pitch changes during a lift.
+    let axis = |q: Orientation| q.rotate_vector(Vector::Y).project_xz();
+    let chest_axis = axis(chest).normalize_or_zero();
+    let hip_axis = axis(pelvis).normalize_or_zero();
+    let lateral = Vector::Y.cross(hip_axis);
+    let bend = lateral
+        .dot(chest_axis)
+        .atan2(hip_axis.dot(chest_axis))
+        .clamp(-20.0_f32.to_radians(), 20.0_f32.to_radians());
+    if bend.abs() <= 1e-5 {
         return;
     }
-    let excess = d_ch.abs().min(d_legs.abs());
-    let mid = 0.5 * (d_ch.abs() + d_legs.abs());
-    let extra = (mid - excess) * smoothstep(2.0_f32.to_radians(), 6.0_f32.to_radians(), excess);
-    let delta = (excess + 0.65 * extra).min(20.0_f32.to_radians()) * weight;
-    if delta <= 1e-5 {
-        return;
+
+    // A vertical thigh has no reliable heading. Prefer the other leg, then the
+    // flexion axes if both knees are raised.
+    let thighs = [left_thigh.rotation, right_thigh.rotation];
+    let [left, right] = thighs.map(axis);
+    let [l, r] = [left, right].map(|v| smoothstep(0.40, 0.80, v.dot(chest_axis)));
+    let mut legs = left.scale(l) + right.scale(r);
+    let raised = 1.0 - l.max(r);
+    if raised > 0.0 {
+        let [a, b] = thighs.map(|q| q.rotate_vector(Vector::X));
+        legs = legs + (a + b).cross(Vector::Y).scale(sign * raised);
     }
-    // Rotate around the pelvis's sagittal Z axis (aligned with ±world Y while flat) so the
-    // correction removes horizontal lateral skew without injecting axial spine twist.
-    let local_z_delta = -sign * d_ch.signum() * delta;
-    inputs[pelvis_bone.index()].rotation =
-        pelvis * LocalRotation::from_axis_angle(Vector::Z, local_z_delta);
+    let agreement = smoothstep(0.35, 0.75, legs.dot(chest_axis).min(legs.dot(hip_axis)));
+    let toward_chest = lateral.dot(legs.normalize_or_zero()) * bend.signum();
+    let confirmed = smoothstep(0.0, 0.75 * bend.abs(), toward_chest);
+    let delta = -sign * bend * lying * flat * agreement * confirmed;
+    if delta.abs() > 1e-5 {
+        inputs[pelvis_bone.index()].rotation =
+            pelvis * LocalRotation::from_axis_angle(Vector::Z, delta);
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -2653,6 +2635,47 @@ mod tests {
                 "yaw={room_yaw_deg} pitch={pitch_deg}: injected axial twist {:.2}°",
                 rel_twist.to_degrees()
             );
+        }
+    }
+
+    #[test]
+    fn lying_pelvis_relief_survives_single_and_double_leg_lifts() {
+        let options = SkeletonOptions::default();
+        for sign in [1.0, -1.0] {
+            let flat =
+                yaw(-1.2) * LocalRotation::from_axis_angle(Vector::X, sign * 88_f32.to_radians());
+            let mut inputs = [InputSample::default(); BONE_COUNT];
+            for bone in [
+                Bone::LowerChest,
+                Bone::Hip,
+                Bone::LeftUpperLeg,
+                Bone::RightUpperLeg,
+            ] {
+                inputs[bone.index()].rotation_active = true;
+                inputs[bone.index()].rotation = flat;
+            }
+            inputs[Bone::Hip.index()].rotation =
+                flat * LocalRotation::from_axis_angle(Vector::Z, 14_f32.to_radians());
+            for lift in [[true, false], [false, true], [true, true]] {
+                for degrees in (0..=135).step_by(5) {
+                    let mut pose = inputs;
+                    for ([thigh, _, _], raised) in LEGS.into_iter().zip(lift) {
+                        if raised {
+                            pose[thigh.index()].rotation = flat
+                                * LocalRotation::from_axis_angle(
+                                    Vector::X,
+                                    (degrees as f32).to_radians(),
+                                );
+                        }
+                    }
+                    impute(&mut pose, &options, SeatedWeights::default());
+                    let hip = pose[Bone::Hip.index()].rotation;
+                    assert!(
+                        hip.angle_between(flat).to_degrees() < 0.5,
+                        "{sign} {lift:?} {degrees}"
+                    );
+                }
+            }
         }
     }
 

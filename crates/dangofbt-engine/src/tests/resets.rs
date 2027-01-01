@@ -126,6 +126,25 @@ fn raw_rotation_deg_keeps_raw_attitude_under_mounting_and_full_reset() {
     assert_ne!(moved_row.rotation_deg, moved_row.raw_rotation_deg);
 }
 
+fn register_reference_head(ring: &mut AdmissionRing, head: LiveChannel) {
+    admit(ring, 0, open(head, TransportOrigin::Driver));
+    admit(
+        ring,
+        0,
+        WorldInput::Ingress(IngressEvent::TrackerRegistered {
+            channel: head,
+            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
+                hardware_id: "hmd".into(),
+            }),
+            meta: TrackerHardwareMeta {
+                intended_role: Some(Bone::Head),
+                reliable_reference: true,
+                ..TrackerHardwareMeta::default()
+            },
+        }),
+    );
+}
+
 #[test]
 fn yaw_reset_smooth_time_steps_quadratic_ease_and_completes() {
     let mut core = engine();
@@ -143,22 +162,7 @@ fn yaw_reset_smooth_time_steps_quadratic_ease_and_completes() {
 
     let ref_ch = channel(1, 0);
     let hip_ch = channel(2, 0);
-    admit(&mut ring, 0, open(ref_ch, TransportOrigin::Driver));
-    admit(
-        &mut ring,
-        0,
-        WorldInput::Ingress(IngressEvent::TrackerRegistered {
-            channel: ref_ch,
-            identity: TrackerIdentity::Persistent(HardwareTrackerId::Driver {
-                hardware_id: "hmd".into(),
-            }),
-            meta: TrackerHardwareMeta {
-                intended_role: Some(Bone::Head),
-                reliable_reference: true,
-                ..TrackerHardwareMeta::default()
-            },
-        }),
-    );
+    register_reference_head(&mut ring, ref_ch);
     admit(&mut ring, 0, open(hip_ch, TransportOrigin::HidV3));
     let hip_id = HardwareTrackerId::HidRadioV3 {
         hardware_id: [7; 8],
@@ -271,6 +275,133 @@ fn yaw_reset_smooth_time_steps_quadratic_ease_and_completes() {
         end_yaw.abs() < 0.5,
         "expected yaw near 0 deg at smoothing completion, got {end_yaw}"
     );
+}
+
+#[test]
+fn repeated_supine_leg_lifts_keep_hip_stable_when_drift_returns_after_yaw_reset() {
+    let mut core = engine();
+    let mut ring = AdmissionRing::new(32, 4);
+    let mut out = Collect::default();
+    let head = channel(1, 0);
+    register_reference_head(&mut ring, head);
+    let bones = [
+        Bone::LowerChest,
+        Bone::Hip,
+        Bone::LeftUpperLeg,
+        Bone::RightUpperLeg,
+    ];
+    let imu = |i: usize| channel(2, i as u16);
+    let id = |i: usize| HardwareTrackerId::HidRadioV3 {
+        hardware_id: [i as u8 + 1; 8],
+    };
+    admit(&mut ring, 0, open(imu(0), TransportOrigin::HidV3));
+    for i in 0..bones.len() {
+        admit(&mut ring, 0, registered(imu(i), id(i), None));
+        admit(&mut ring, 0, sample(imu(i), 0, 0.0));
+    }
+    let eye = dangofbt_domain::Point::new(0.0, 1.65, 0.0);
+    admit(
+        &mut ring,
+        0,
+        sample_pose(head, 0, Some(Rotation::IDENTITY), Some(eye)),
+    );
+    core.advance(ring.seal(ms(0)), &mut out);
+    let overview = core.project_overview();
+    let key = |i| {
+        overview
+            .trackers
+            .iter()
+            .find(|r| r.identity == TrackerIdentity::Persistent(id(i)))
+            .unwrap()
+            .key
+    };
+    for (i, bone) in bones.into_iter().enumerate() {
+        let tracker = key(i);
+        let assign = Command::AssignTracker {
+            tracker,
+            epoch: overview.profile_epoch,
+            bone: Some(bone),
+        };
+        let mount = Command::ManualMounting {
+            tracker,
+            mounting: Rotation::IDENTITY,
+        };
+        admit(&mut ring, 8, command(2 * i as u64 + 1, assign));
+        admit(&mut ring, 8, command(2 * i as u64 + 2, mount));
+    }
+    admit(&mut ring, 8, command(9, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(8)), &mut out);
+
+    let mut at = 8;
+    let mut step = |core: &mut TrackingCore, hip_yaw: f32, lift: f32, reset: bool| {
+        at += 8;
+        let rot = |pitch: f32, yaw: f32| {
+            Rotation::from_euler_yxz(pitch.to_radians(), yaw.to_radians(), 0.0)
+        };
+        let pillow = dangofbt_domain::Point::new(0.0, 0.65, 0.0);
+        let chest = rot(85.0, -71.0);
+        admit(
+            &mut ring,
+            at,
+            sample_pose(head, at, Some(chest), Some(pillow)),
+        );
+        let rotations = [
+            chest,
+            rot(85.0, hip_yaw),
+            rot(lift, -71.0),
+            rot(109.0, -71.0),
+        ];
+        for (i, rotation) in rotations.into_iter().enumerate() {
+            admit(&mut ring, at, sample_pose(imu(i), at, Some(rotation), None));
+        }
+        if reset {
+            admit(&mut ring, at, command(10, Command::Reset(ResetKind::Yaw)));
+        }
+        out.poses.clear();
+        core.advance(ring.seal(ms(at)), &mut out);
+        let pose = out.poses.last().unwrap();
+        let knee = pose.bones[Bone::LeftUpperLeg.index()].tail;
+        (pose.bones[Bone::Hip.index()], knee.0[1])
+    };
+    let hip_heading = |core: &TrackingCore| {
+        core.project_overview()
+            .trackers
+            .iter()
+            .find(|r| r.key == key(1))
+            .unwrap()
+            .rotation_deg
+            .unwrap()[1]
+    };
+    for _ in 0..32 {
+        step(&mut core, -85.0, 109.0, false);
+    }
+    assert!((hip_heading(&core) + 85.0).abs() < 0.5);
+    step(&mut core, -85.0, 109.0, true);
+    for _ in 0..32 {
+        step(&mut core, -85.0, 109.0, false);
+    }
+    assert!((hip_heading(&core) + 71.0).abs() < 0.5);
+    for i in 1..=140 {
+        step(&mut core, -85.0 - i as f32 * 0.1, 109.0, false);
+    }
+    for _ in 0..32 {
+        step(&mut core, -99.0, 109.0, false);
+    }
+    assert!((hip_heading(&core) + 85.0).abs() < 0.5);
+    let (rest, knee_down) = step(&mut core, -99.0, 109.0, false);
+    for _ in 0..2 {
+        let mut peak = knee_down;
+        for pitch in (109..=160).chain((109..160).rev()) {
+            let (hip, knee) = step(&mut core, -99.0, pitch as f32, false);
+            assert!(hip.tail.distance(rest.tail) < 0.002, "pitch {pitch}");
+            assert!(
+                hip.rotation.angle_between(rest.rotation).to_degrees() < 1.0,
+                "pitch {pitch}"
+            );
+            peak = peak.max(knee);
+        }
+        assert!(peak - knee_down > 0.20);
+    }
 }
 
 #[test]
