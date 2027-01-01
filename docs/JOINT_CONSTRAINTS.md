@@ -69,6 +69,8 @@ Both modes normally limit knee flexion to 165°. If the knee rests on the floor 
 
 When narrower avatar hips would push the knees together, the game pose solver tries to preserve up to 4 cm of the physical knee gap. The correction fades as you cross your knees. Near full extension, small ankle adjustments preserve the measured bend direction so the knee does not flip.
 
+When you lie on your side, the solver also checks the space between the thighs and between the calves. If the game proportions bring them too close, it restores lost knee spacing without widening the avatar's hips. Crossed ankles can stay crossed. This extra adjustment fades as you put weight on your feet or knees or roll out of the side-lying pose.
+
 Game output smooths changes in knee and foot support during weight shifts and landings. Foot support releases faster once the ankle and toes have both risen more than 1 cm above their loaded positions. Lifting just the heel keeps the normal smoothing.
 
 ### Kneeling on a bed
@@ -90,6 +92,8 @@ If both ankles would fall more than 25 cm below the floor, lifting them straight
 ### Sitting up with both legs extended
 
 With anatomical joint limits on, the solver uses the tracked upper chest and hips to estimate the curve between them as you sit up. It needs a positional headset and rotations from the upper chest, hips, thighs and shins. Tracking an intermediate spine segment takes priority over this estimate.
+
+Once both thighs are within 10° of horizontal or higher, raising a knee or letting your shins hang over the edge of a bed no longer changes how the solver estimates your spine. The estimate fades as you stand up or tuck your shins behind you to kneel.
 
 When both legs point forward and rise together, the solver lowers their shared angle by up to 4°. Each thigh and shin turn together, so this adjustment preserves knee flexion. The solver also eases sideways knee bends beyond 6°. These corrections fade as you lift or bend a leg. A tracked hip, knee or ankle position takes priority. Motion capture mode bypasses both corrections.
 
