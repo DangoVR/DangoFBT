@@ -1975,6 +1975,16 @@ where
             persistence_guard.as_ref(),
             touches_engine_config,
         )?;
+        if touches_engine_config
+            && let Ok(Some(raw)) = store.load_ui_preferences()
+            && let Ok(serde_json::Value::Object(ref map)) = serde_json::from_str(&raw)
+            && map.get("gameOffsetsDevMigrationNotice") == Some(&serde_json::Value::Bool(true))
+        {
+            preferences.insert(
+                "gameOffsetsDevMigrationNotice".to_owned(),
+                serde_json::Value::Bool(true),
+            );
+        }
         Ok((preferences, vrm_library))
     })();
 

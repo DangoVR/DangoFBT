@@ -59,7 +59,7 @@ impl Default for UserProfile {
 }
 
 impl UserProfile {
-    pub const VERSION: i32 = 2;
+    pub const VERSION: i32 = 3;
 
     pub(crate) fn at_eye_height(user_height: f32) -> Self {
         Self {
@@ -419,8 +419,13 @@ impl UserProfile {
     }
 
     pub fn from_json(raw: &str) -> Result<Self, ConfigError> {
+        Self::from_json_with_raw_version(raw).map(|(profile, _)| profile)
+    }
+
+    pub(crate) fn from_json_with_raw_version(raw: &str) -> Result<(Self, i32), ConfigError> {
         let mut fields = parse_object(raw)?;
         let raw_version = fields.get("version").and_then(Value::as_i32);
+        let legacy_v2_game_offsets = raw_version.is_some_and(|v| v < 3);
         let version = read_version(&mut fields, Self::VERSION)?;
         let standing_height = parse_standing_height(&fields)?;
         let seed = standing_height.filter(|_| !fields.contains_key("userHeight"));
@@ -472,7 +477,7 @@ impl UserProfile {
             }
             let points = avatar.remove("points").map(parse_game_points).transpose()?;
             let profile = GameAvatar {
-                proportions: parse_game_proportions(avatar, true)?,
+                proportions: parse_game_proportions(avatar, true, legacy_v2_game_offsets)?,
                 points,
             };
             if !profile.is_valid() {
@@ -494,18 +499,80 @@ impl UserProfile {
                 game_avatar_names.insert(id, name);
             }
         }
-        Ok(Self {
-            version,
-            user_height,
-            eye_height_source,
-            standing_height,
-            proportions,
-            glove: glove::parse(take_object(&mut fields, "glove")?)?,
-            game_offsets: parse_game_offsets(take_object(&mut fields, "gameOffsets")?)?,
-            game_avatars,
-            game_avatar_names,
-            mount_positions,
-        })
+        let effective_raw_version = raw_version.unwrap_or(Self::VERSION);
+        Ok((
+            Self {
+                version,
+                user_height,
+                eye_height_source,
+                standing_height,
+                proportions,
+                glove: glove::parse(take_object(&mut fields, "glove")?)?,
+                game_offsets: parse_game_offsets(
+                    take_object(&mut fields, "gameOffsets")?,
+                    legacy_v2_game_offsets,
+                )?,
+                game_avatars,
+                game_avatar_names,
+                mount_positions,
+            },
+            effective_raw_version,
+        ))
+    }
+
+    /// Resets developer-only game proportion and binding-point overrides (`leg_percent`,
+    /// `shoulder_percent`, `hip_percent`, `hip_anchor`, global `points`, and per-avatar `points`).
+    ///
+    /// Returns `true` if at least one developer-only override held a non-default value.
+    pub fn clear_developer_game_offsets(&mut self) -> bool {
+        let mut cleared = false;
+        let g = &mut self.game_offsets;
+        if g.leg_percent != 100 {
+            g.leg_percent = 100;
+            cleared = true;
+        }
+        if g.shoulder_percent != 100 {
+            g.shoulder_percent = 100;
+            cleared = true;
+        }
+        if g.hip_percent != 100 {
+            g.hip_percent = 100;
+            cleared = true;
+        }
+        if g.hip_anchor != HipOutputAnchor::Legs {
+            g.hip_anchor = HipOutputAnchor::Legs;
+            cleared = true;
+        }
+        if g.points.iter().any(|p| *p != BindingOffset::default()) {
+            g.points = [BindingOffset::default(); GAME_OFFSET_BONES.len()];
+            cleared = true;
+        }
+        g.points_enabled = true;
+        for avatar in self.game_avatars.values_mut() {
+            let p = &mut avatar.proportions;
+            if p.leg_percent != 100 {
+                p.leg_percent = 100;
+                cleared = true;
+            }
+            if p.shoulder_percent != 100 {
+                p.shoulder_percent = 100;
+                cleared = true;
+            }
+            if p.hip_percent != 100 {
+                p.hip_percent = 100;
+                cleared = true;
+            }
+            if p.hip_anchor != HipOutputAnchor::Legs {
+                p.hip_anchor = HipOutputAnchor::Legs;
+                cleared = true;
+            }
+            if let Some(points) = avatar.points.take()
+                && points.iter().any(|pt| *pt != BindingOffset::default())
+            {
+                cleared = true;
+            }
+        }
+        cleared
     }
 
     pub fn to_json(&self) -> Result<String, ConfigError> {
@@ -686,6 +753,7 @@ pub(super) fn game_shifts(p: &mut GameProportions) -> [(&'static str, bool, &mut
 fn parse_game_proportions(
     mut fields: Object,
     complete: bool,
+    legacy_v2_defaults: bool,
 ) -> Result<GameProportions, ConfigError> {
     let mut p = GameProportions::default();
     for (key, required, target) in game_scales(&mut p) {
@@ -712,17 +780,23 @@ fn parse_game_proportions(
             .or_else(|| HipOutputAnchor::from_percent(value.as_i32()?.try_into().ok()?))
             .ok_or_else(|| ConfigError::schema("hipAnchor"))?;
     }
-    if let Some(value) = fields.remove("chestAnchor") {
+    let raw_chest_anchor = fields.remove("chestAnchor");
+    let raw_chest_rotation = fields.remove("chestRotationPercent");
+    if let Some(value) = &raw_chest_anchor {
         p.chest_anchor = value
             .as_str()
             .and_then(ChestOutputAnchor::parse)
             .ok_or_else(|| ConfigError::schema("chestAnchor"))?;
+    } else if legacy_v2_defaults && raw_chest_rotation.is_some() {
+        p.chest_anchor = ChestOutputAnchor::Upper;
     }
-    if let Some(value) = fields.remove("chestRotationPercent") {
+    if let Some(value) = &raw_chest_rotation {
         p.chest_rotation_percent = value
             .as_i32()
             .and_then(|n| u8::try_from(n).ok())
             .ok_or_else(|| ConfigError::schema("chestRotationPercent"))?;
+    } else if legacy_v2_defaults && raw_chest_anchor.is_some() {
+        p.chest_rotation_percent = 0;
     }
     if let Some(value) = fields.remove("ankleMode") {
         p.ankle_mode = value
@@ -760,7 +834,7 @@ fn encode_game_proportions(mut p: GameProportions, complete: bool) -> Result<Obj
     if p.chest_anchor != ChestOutputAnchor::default() {
         fields.insert("chestAnchor".to_owned(), p.chest_anchor.as_str().into());
     }
-    if p.chest_rotation_percent != 0 {
+    if p.chest_rotation_percent != GameOffsets::DEFAULT_CHEST_ROTATION_PERCENT {
         fields.insert(
             "chestRotationPercent".to_owned(),
             i32::from(p.chest_rotation_percent).into(),
@@ -772,7 +846,10 @@ fn encode_game_proportions(mut p: GameProportions, complete: bool) -> Result<Obj
     Ok(fields)
 }
 
-fn parse_game_offsets(mut fields: Object) -> Result<GameOffsets, ConfigError> {
+fn parse_game_offsets(
+    mut fields: Object,
+    legacy_v2_defaults: bool,
+) -> Result<GameOffsets, ConfigError> {
     let mut offsets = GameOffsets::default();
     for (key, target) in [
         ("enabled", &mut offsets.enabled),
@@ -792,7 +869,7 @@ fn parse_game_offsets(mut fields: Object) -> Result<GameOffsets, ConfigError> {
     if let Some(value) = fields.remove("points") {
         offsets.points = parse_game_points(value)?;
     }
-    offsets = offsets.with_proportions(parse_game_proportions(fields, false)?);
+    offsets = offsets.with_proportions(parse_game_proportions(fields, false, legacy_v2_defaults)?);
     if !offsets.is_valid() {
         return Err(ConfigError::schema("invalid game offsets"));
     }

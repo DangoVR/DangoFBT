@@ -1091,8 +1091,8 @@ fn exports_round_trip_routing_keybinds_vrm_proportions_logs_and_ota() {
     session.preview_game_offsets(legacy.clone(), 0).unwrap();
     let defaults = session.set_game_offsets(legacy, 0).unwrap();
     assert_eq!(defaults["gameOffsets"]["hipAnchor"], "legs");
-    assert_eq!(defaults["gameOffsets"]["chestAnchor"], "upper");
-    assert_eq!(defaults["gameOffsets"]["chestRotationPercent"], 0);
+    assert_eq!(defaults["gameOffsets"]["chestAnchor"], "center");
+    assert_eq!(defaults["gameOffsets"]["chestRotationPercent"], 50);
     assert!(defaults["gameOffsets"].get("avatarPoints").is_none());
     assert_eq!(defaults["gameOffsets"]["ankleMode"], "skeleton");
     // footAnchor persists and round-trips even while enabled is false.

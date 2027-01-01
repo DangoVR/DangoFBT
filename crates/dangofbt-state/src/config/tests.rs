@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dangofbt_domain::{
-    AnkleOffsetMode, Bone, ChestOutputAnchor, GameAvatar, GameProportions, HipOutputAnchor,
-    RecordingAliases, Revision,
+    AnkleOffsetMode, BindingOffset, Bone, ChestOutputAnchor, FootOutputAnchor, GameAvatar,
+    GameProportions, HipOutputAnchor, RecordingAliases, Revision,
 };
 
 use super::store::{GLOBAL_FILE, LEGACY_FILE};
@@ -257,8 +257,8 @@ fn game_avatars_keep_explicit_neutral_overrides_and_merge_by_id() {
     let original = user.game_avatars["avtr_A"];
     assert_eq!(original.points, None);
     let avatar = original.proportions;
-    assert_eq!(avatar.chest_anchor, ChestOutputAnchor::Upper);
-    assert_eq!(avatar.chest_rotation_percent, 0);
+    assert_eq!(avatar.chest_anchor, ChestOutputAnchor::Center);
+    assert_eq!(avatar.chest_rotation_percent, 50);
     assert_eq!(avatar.arm_percent, 80);
     assert_eq!(avatar.leg_percent, 125);
     assert_eq!(avatar.shoulder_percent, 80);
@@ -1345,7 +1345,7 @@ fn all_four_versioned_documents_round_trip() {
             loaded.user().version(),
             loaded.devices().version()
         ],
-        [1, 3, 2, 2]
+        [1, 3, 3, 2]
     );
     assert!(loaded.settings().to_json().contains("serverFutureSetting"));
     for file in [
@@ -2052,4 +2052,147 @@ fn spine_mode_vrc_warning_is_muted_by_default_and_migrated_once_from_v2() {
     let mut redacted = reloaded;
     redacted.redact_recording(&mut Default::default());
     assert!(redacted.muted_vrc_warnings().is_empty());
+}
+
+#[test]
+fn user_profile_v3_migration_clears_dev_game_offsets_only_when_dev_mode_off() {
+    let v2_with_dev_offsets = r#"{
+        "version":2,
+        "userHeight":1.58,
+        "gameOffsets":{
+            "enabled":true,
+            "torsoPercent":85,
+            "armPercent":94,
+            "elbowShift":0.02,
+            "kneeShift":-0.01,
+            "ankleHeight":-0.03,
+            "ankleShift":0.02,
+            "chestShift":-0.02,
+            "footAnchor":"instep",
+            "legPercent":112,
+            "shoulderPercent":92,
+            "hipPercent":88,
+            "hipAnchor":"pelvis",
+            "pointsEnabled":true,
+            "points":{"HIP":{"up":0.04,"forward":-0.02}}
+        },
+        "gameAvatars":{
+            "avtr_1":{
+                "armPercent":96,
+                "torsoPercent":82,
+                "legPercent":115,
+                "shoulderPercent":90,
+                "hipPercent":108,
+                "hipAnchor":"waist",
+                "elbowShift":0.0,
+                "kneeShift":0.01,
+                "chestShift":0.0,
+                "points":{"LEFT_FOOT":{"up":0.02,"forward":0.01}}
+            }
+        }
+    }"#;
+
+    // Case 1: developerMode off -> clears dev-only fields on active + secondary profiles,
+    // preserves user-facing fields, upgrades to v3, and records migration notice.
+    let dir = TestDir::new();
+    fs::create_dir_all(dir.join("user")).unwrap();
+    dir.write(
+        "global.json",
+        r#"{"version":1,"selectedSettingsProfile":"Default","selectedUserProfile":"Main"}"#,
+    );
+    dir.write("user/Main.json", v2_with_dev_offsets);
+    dir.write("user/Alt.json", v2_with_dev_offsets);
+    dir.write("ui_preferences.json", r#"{"developerMode":false}"#);
+
+    let store = dir.store();
+    let loaded = store.load().unwrap();
+    assert_eq!(loaded.user().version(), UserProfile::VERSION);
+    let g = &loaded.user().game_offsets;
+    assert_eq!(g.torso_percent, 85);
+    assert_eq!(g.arm_percent, 94);
+    assert_eq!(g.ankle_height.0, -0.03);
+    assert_eq!(g.ankle_shift.0, 0.02);
+    assert_eq!(g.chest_shift.0, -0.02);
+    assert_eq!(g.foot_anchor, FootOutputAnchor::Instep);
+    assert_eq!(g.chest_anchor, ChestOutputAnchor::Center);
+    assert_eq!(g.chest_rotation_percent, 50);
+    assert_eq!(g.leg_percent, 100);
+    assert_eq!(g.shoulder_percent, 100);
+    assert_eq!(g.hip_percent, 100);
+    assert_eq!(g.hip_anchor, HipOutputAnchor::Legs);
+    assert!(g.points.iter().all(|p| *p == BindingOffset::default()));
+    let avtr = loaded.user().game_avatars["avtr_1"];
+    assert_eq!(avtr.proportions.torso_percent, 82);
+    assert_eq!(avtr.proportions.leg_percent, 100);
+    assert_eq!(avtr.proportions.shoulder_percent, 100);
+    assert_eq!(avtr.proportions.hip_percent, 100);
+    assert_eq!(avtr.proportions.hip_anchor, HipOutputAnchor::Legs);
+    assert_eq!(avtr.points, None);
+
+    // Secondary profile was also migrated and cleared on disk.
+    let alt = UserProfile::from_json(&dir.read("user/Alt.json")).unwrap();
+    assert_eq!(alt.version(), UserProfile::VERSION);
+    assert_eq!(alt.game_offsets.leg_percent, 100);
+    assert_eq!(alt.game_offsets.torso_percent, 85);
+
+    // Migration notice flag written to ui_preferences.json.
+    let prefs = store.load_ui_preferences().unwrap().unwrap();
+    assert!(prefs.contains(r#""gameOffsetsDevMigrationNotice":true"#));
+
+    // Dismissing notice and reloading stays clean and does not re-trigger migration.
+    store
+        .save_ui_preferences(br#"{"developerMode":false,"gameOffsetsDevMigrationNotice":false}"#)
+        .unwrap();
+    let reloaded = store.load().unwrap();
+    assert_eq!(reloaded.user().version(), UserProfile::VERSION);
+    let prefs_after = store.load_ui_preferences().unwrap().unwrap();
+    assert!(prefs_after.contains(r#""gameOffsetsDevMigrationNotice":false"#));
+
+    // Case 2: developerMode on -> upgrades to v3, preserves dev-only fields, no notice.
+    let dir_dev = TestDir::new();
+    fs::create_dir_all(dir_dev.join("user")).unwrap();
+    dir_dev.write(
+        "global.json",
+        r#"{"version":1,"selectedSettingsProfile":"Default","selectedUserProfile":"Main"}"#,
+    );
+    dir_dev.write("user/Main.json", v2_with_dev_offsets);
+    dir_dev.write("ui_preferences.json", r#"{"developerMode":true}"#);
+
+    let store_dev = dir_dev.store();
+    let loaded_dev = store_dev.load().unwrap();
+    assert_eq!(loaded_dev.user().version(), UserProfile::VERSION);
+    assert_eq!(loaded_dev.user().game_offsets.leg_percent, 112);
+    assert_eq!(loaded_dev.user().game_offsets.shoulder_percent, 92);
+    assert_eq!(loaded_dev.user().game_offsets.hip_percent, 88);
+    assert_eq!(
+        loaded_dev.user().game_offsets.hip_anchor,
+        HipOutputAnchor::Pelvis
+    );
+    assert_eq!(loaded_dev.user().game_offsets.points[0].up.0, 0.04);
+    assert!(loaded_dev.user().game_avatars["avtr_1"].points.is_some());
+    let prefs_dev = store_dev.load_ui_preferences().unwrap().unwrap();
+    assert!(!prefs_dev.contains("gameOffsetsDevMigrationNotice"));
+
+    // Case 3: developerMode off with no dev-only fields -> upgrades to v3, no notice.
+    let dir_clean = TestDir::new();
+    fs::create_dir_all(dir_clean.join("user")).unwrap();
+    dir_clean.write(
+        "global.json",
+        r#"{"version":1,"selectedSettingsProfile":"Default","selectedUserProfile":"Main"}"#,
+    );
+    dir_clean.write(
+        "user/Main.json",
+        r#"{"version":2,"userHeight":1.58,"gameOffsets":{"enabled":true,"torsoPercent":88,"chestAnchor":"upper"}}"#,
+    );
+    let store_clean = dir_clean.store();
+    let loaded_clean = store_clean.load().unwrap();
+    assert_eq!(loaded_clean.user().version(), UserProfile::VERSION);
+    assert_eq!(loaded_clean.user().game_offsets.torso_percent, 88);
+    // Explicit v2 chestAnchor:"upper" with omitted rotation preserves v2's Upper/0.
+    assert_eq!(
+        loaded_clean.user().game_offsets.chest_anchor,
+        ChestOutputAnchor::Upper
+    );
+    assert_eq!(loaded_clean.user().game_offsets.chest_rotation_percent, 0);
+    assert!(store_clean.load_ui_preferences().unwrap().is_none());
 }

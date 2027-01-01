@@ -16,6 +16,7 @@ pub const INSTALLED_UPDATE_CHANNEL: &str = "installedUpdateChannel";
 pub const PENDING_APP_UPDATE: &str = "pendingAppUpdate";
 pub const AUTO_CHECK_UPDATES: &str = "autoCheckUpdates";
 pub const LAST_UPDATE_CHECK_AT: &str = "lastUpdateCheckAt";
+pub const GAME_OFFSETS_DEV_MIGRATION_NOTICE: &str = "gameOffsetsDevMigrationNotice";
 const DISMISSED_UPDATE_VERSIONS: &str = "dismissedUpdateVersions";
 
 /// Persisted marker recording an in-app update handoff so the next launch preserves the
@@ -109,9 +110,10 @@ pub fn normalized_preference(key: &str, value: JsonValue) -> JsonValue {
         | "steamVrTrackerAlerts"
         | "steamVrLowBatteryAlerts"
         | AUTO_CHECK_UPDATES => JsonValue::Bool(value.as_bool().unwrap_or(true)),
-        "steamVrOverlay" | "steamVrHidTrackerAlerts" | SETUP_WIZARD_HANDLED => {
-            JsonValue::Bool(value.as_bool().unwrap_or(false))
-        }
+        "steamVrOverlay"
+        | "steamVrHidTrackerAlerts"
+        | SETUP_WIZARD_HANDLED
+        | GAME_OFFSETS_DEV_MIGRATION_NOTICE => JsonValue::Bool(value.as_bool().unwrap_or(false)),
         UPDATE_CHANNEL | INSTALLED_UPDATE_CHANNEL => JsonValue::String(
             parse_update_channel(Some(&value))
                 .unwrap_or_else(default_update_channel)

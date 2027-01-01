@@ -1,6 +1,6 @@
 use dangofbt_domain::{
-    Bone, BoneSpace, FallbackFrameMeta, GAME_OFFSET_BONES, GameOffsets, Point, PoseFrame, Rotation,
-    SkeletonProportions, Vector, WorldSpace, game_pose,
+    Bone, BoneSpace, FallbackFrameMeta, GAME_OFFSET_BONES, GameOffsets, GameProportions, Point,
+    PoseFrame, Rotation, SkeletonProportions, Vector, WorldSpace, game_pose,
 };
 use dangofbt_overlay::BodyFrame;
 use serde::Deserialize;
@@ -139,7 +139,7 @@ impl Layers {
         let proportions = if offsets.enabled && offsets.proportions_enabled {
             offsets.proportions()
         } else {
-            Default::default()
+            GameProportions::PHYSICAL_IDENTITY
         };
         let game = game_pose(
             bones,

@@ -142,9 +142,9 @@ impl Encode for UserProfile {
             (game.ankle_shift.0 != 0.0).then_some((GAME_ANKLE_SHIFT, game.ankle_shift.0)),
             (game.hip_anchor != defaults.hip_anchor)
                 .then_some((GAME_HIP_ANCHOR, hip_tag(game.hip_anchor))),
-            (game.chest_anchor != defaults.chest_anchor)
+            (write_game && game.chest_anchor != ChestOutputAnchor::Upper)
                 .then_some((GAME_CHEST_ANCHOR, chest_tag(game.chest_anchor))),
-            (game.chest_rotation_percent != 0)
+            (write_game && game.chest_rotation_percent != 0)
                 .then_some((GAME_CHEST_ROTATION, f32::from(game.chest_rotation_percent))),
             (game.ankle_mode != defaults.ankle_mode)
                 .then_some((GAME_ANKLE_MODE, ankle_tag(game.ankle_mode))),
@@ -273,6 +273,16 @@ impl<Context> Decode<Context> for UserProfile {
         }
         let mut game_offsets = GameOffsets {
             foot_anchor: FootOutputAnchor::Classic,
+            chest_anchor: if version < 3 {
+                ChestOutputAnchor::Upper
+            } else {
+                ChestOutputAnchor::default()
+            },
+            chest_rotation_percent: if version < 3 {
+                0
+            } else {
+                GameOffsets::DEFAULT_CHEST_ROTATION_PERCENT
+            },
             ..GameOffsets::default()
         };
         let invalid = || DecodeError::Other("invalid recorded game offsets");
@@ -320,6 +330,8 @@ impl<Context> Decode<Context> for UserProfile {
                 _ => Err(invalid()),
             };
             game_offsets.enabled = switch(enabled)?;
+            game_offsets.chest_anchor = ChestOutputAnchor::Upper;
+            game_offsets.chest_rotation_percent = 0;
             game_offsets.proportions_enabled =
                 switch(proportions.remove(GAME_PROPORTIONS_ENABLED).unwrap_or(1.0))?;
             game_offsets.points_enabled =
@@ -365,7 +377,7 @@ impl<Context> Decode<Context> for UserProfile {
                 return Err(invalid());
             }
             let id = id.to_owned();
-            let mut p = GameProportions::default();
+            let mut p = GameProportions::PHYSICAL_IDENTITY;
             for (key, required, scale) in game_scales(&mut p) {
                 if let Some(value) = proportions.remove(&format!("{AVATAR_PREFIX}{id}.{key}")) {
                     *scale = percent(value)?;

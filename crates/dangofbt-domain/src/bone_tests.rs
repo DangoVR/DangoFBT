@@ -407,6 +407,14 @@ fn game_leg_rejects_impossible_folds_and_invalid_lengths_but_allows_roundoff() {
     }
 }
 
+fn legacy_game_offsets() -> GameOffsets {
+    GameOffsets {
+        chest_anchor: ChestOutputAnchor::Upper,
+        chest_rotation_percent: 0,
+        ..GameOffsets::default()
+    }
+}
+
 #[test]
 fn game_offsets_recorded_command_keeps_legacy_layouts() {
     let config = bincode::config::standard();
@@ -415,7 +423,7 @@ fn game_offsets_recorded_command_keeps_legacy_layouts() {
         let mut offsets = GameOffsets {
             enabled,
             foot_anchor: FootOutputAnchor::Classic,
-            ..GameOffsets::default()
+            ..legacy_game_offsets()
         };
         offsets.points[7].up = Metres(-0.03);
         let v2 = bincode::encode_to_vec((50_u32, enabled, offsets.points, epoch), config).unwrap();
@@ -479,7 +487,7 @@ fn game_offsets_recorded_command_preserves_shifts_and_independent_layer_switches
             proportions_enabled,
             points_enabled,
             foot_anchor: FootOutputAnchor::Classic,
-            ..GameOffsets::default()
+            ..legacy_game_offsets()
         };
         offsets.points[3].forward = Metres(0.06);
         assert!(offsets.is_valid());
@@ -635,7 +643,7 @@ fn game_offsets_tag_5_round_trips_foot_anchor_and_legacy_tags_decode_as_classic(
             points_enabled: false,
             foot_anchor: anchor,
             points: [BindingOffset::default(); GAME_OFFSET_BONES.len()],
-            ..GameOffsets::default()
+            ..legacy_game_offsets()
         };
         offsets.points[1] = BindingOffset {
             up: Metres(0.01),
@@ -723,7 +731,7 @@ fn game_offsets_tag_5_round_trips_foot_anchor_and_legacy_tags_decode_as_classic(
         chest_shift: Metres(0.03),
         shoulder_percent: 92,
         hip_percent: 88,
-        ..GameProportions::default()
+        ..GameProportions::PHYSICAL_IDENTITY
     };
     let legacy_props_tuple = (
         legacy_props.arm_percent,
@@ -792,7 +800,7 @@ fn game_offsets_tag_7_keeps_avatar_choices_when_layers_are_disabled() {
             proportions_enabled: false,
             points_enabled: false,
             foot_anchor: FootOutputAnchor::Classic,
-            ..GameOffsets::default()
+            ..legacy_game_offsets()
         };
         let bytes =
             bincode::encode_to_vec(Command::SetGameOffsets { offsets, epoch }, config).unwrap();
@@ -875,6 +883,15 @@ fn game_offsets_tag_8_preserves_independent_output_choices_and_epoch() {
         assert_eq!(decoded, (offsets, epoch));
         assert_eq!(used, bytes.len());
     }
+    let defaults = GameOffsets::default();
+    assert_eq!(defaults.chest_anchor, ChestOutputAnchor::Center);
+    assert_eq!(defaults.chest_rotation_percent, 50);
+    let bytes = bincode::encode_to_vec((defaults, epoch), config).unwrap();
+    assert_eq!(bytes[0], 8);
+    let (decoded, used) =
+        bincode::decode_from_slice::<(GameOffsets, ProfileEpoch), _>(&bytes, config).unwrap();
+    assert_eq!(decoded, (defaults, epoch));
+    assert_eq!(used, bytes.len());
 }
 
 #[test]
@@ -940,7 +957,7 @@ fn game_offsets_tag_6_round_trips_torso_scale_and_ankle_offsets() {
             proportions_enabled: true,
             points_enabled: true,
             foot_anchor: anchor,
-            ..GameOffsets::default()
+            ..legacy_game_offsets()
         };
         offsets.points[2] = BindingOffset {
             up: Metres(-0.02),

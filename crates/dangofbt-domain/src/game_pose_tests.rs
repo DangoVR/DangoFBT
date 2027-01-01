@@ -70,7 +70,12 @@ fn length(leg_percent: u8) -> GameProportions {
 fn neutral_and_isolated_adjustments_keep_existing_outputs() {
     let bones = rig([0.0; 4], [[0.8, -0.7]; 2], -0.02);
     let wrist = Some(bones[LeftLowerArm.index()].tail);
-    let mut p = GameProportions::default();
+    let defaults = GameProportions::default();
+    assert_eq!(defaults.chest_anchor, ChestOutputAnchor::Center);
+    assert_eq!(defaults.chest_rotation_percent, 50);
+    assert!(!defaults.is_physical_identity());
+    let mut p = GameProportions::PHYSICAL_IDENTITY;
+    assert!(p.is_physical_identity());
     let neutral = game_pose(&bones, [None; 2], [PLANTED; 2], p);
     assert_eq!(neutral.points, GAME_OFFSET_BONES.map(|b| bones[b.index()]));
     for (slot, bone) in GAME_OFFSET_BONES.into_iter().enumerate() {

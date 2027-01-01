@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use dangofbt_domain::{
     ActiveStatus, AnkleOffsetMode, ArmReachError, BONE_COUNT, BindingOffset, Bone, BoneRegion,
     BoneSide, BoneSpace, BoneState, ChestOutputAnchor, FootOutputAnchor, GAME_OFFSET_BONES,
-    GamePose, GameProportions, GameSupport, HipOutputAnchor, Metres, Point, Rotation, SensorSpace,
-    SkeletonProportions, TrackerKey, TrackerStatus, Vector, WorldSpace, game_pose,
+    GameOffsets, GamePose, GameProportions, GameSupport, HipOutputAnchor, Metres, Point, Rotation,
+    SensorSpace, SkeletonProportions, TrackerKey, TrackerStatus, Vector, WorldSpace, game_pose,
 };
 use dangofbt_host::{
     EngineHandle, OverviewCadence, OverviewSubscription, TelemetrySample, TelemetryTopic,
@@ -633,6 +633,10 @@ fn default_game_percent() -> u8 {
     100
 }
 
+fn default_chest_rotation_percent() -> u8 {
+    GameOffsets::DEFAULT_CHEST_ROTATION_PERCENT
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GamePoint {
@@ -654,7 +658,10 @@ struct GamePoint {
     hip_anchor: HipOutputAnchor,
     #[serde(default, deserialize_with = "chest_anchor")]
     chest_anchor: ChestOutputAnchor,
-    #[serde(default, deserialize_with = "deserialize_chest_rotation")]
+    #[serde(
+        default = "default_chest_rotation_percent",
+        deserialize_with = "deserialize_chest_rotation"
+    )]
     chest_rotation_percent: u8,
     leg_percent: u8,
     #[serde(default = "default_game_percent")]
@@ -726,7 +733,7 @@ impl GamePoint {
                 hip_percent: self.hip_percent,
             }
         } else {
-            GameProportions::default()
+            GameProportions::PHYSICAL_IDENTITY
         }
     }
 
@@ -2082,6 +2089,7 @@ pub(crate) mod tests {
             "gamePoint": {
                 "bone": bone, "view": view, "detail": detail, "points": points, "armPercent": 100,
                 "legPercent": 100, "chestShiftCm": 0, "shoulderPercent": 100, "hipPercent": 100,
+                "chestAnchor": "upper", "chestRotationPercent": 0,
                 "elbowShiftCm": 0, "kneeShiftCm": 0, "proportionsEnabled": true, "pointsEnabled": true
             }
         })

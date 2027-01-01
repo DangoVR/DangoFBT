@@ -675,8 +675,8 @@ impl HipOutputAnchor {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, bincode::Encode, bincode::Decode)]
 pub enum ChestOutputAnchor {
-    #[default]
     Upper,
+    #[default]
     Center,
     Lower,
 }
@@ -794,7 +794,7 @@ impl From<LegacyGameProportions> for GameProportions {
             chest_shift: p.chest_shift,
             shoulder_percent: p.shoulder_percent,
             hip_percent: p.hip_percent,
-            ..Self::default()
+            ..Self::PHYSICAL_IDENTITY
         }
     }
 }
@@ -806,6 +806,30 @@ impl Default for GameProportions {
 }
 
 impl GameProportions {
+    /// Proportions that match the physical skeleton with zero remapping (upper chest anchor, 0% lower-chest blend).
+    pub const PHYSICAL_IDENTITY: Self = Self {
+        arm_percent: 100,
+        elbow_shift: Metres(0.0),
+        leg_percent: 100,
+        knee_shift: Metres(0.0),
+        ankle_height: Metres(0.0),
+        ankle_shift: Metres(0.0),
+        torso_percent: 100,
+        chest_shift: Metres(0.0),
+        shoulder_percent: 100,
+        hip_percent: 100,
+        hip_anchor: HipOutputAnchor::Legs,
+        ankle_mode: AnkleOffsetMode::Skeleton,
+        chest_anchor: ChestOutputAnchor::Upper,
+        chest_rotation_percent: 0,
+    };
+
+    /// Returns true when these proportions leave every game bone identical to the physical skeleton.
+    #[must_use]
+    pub fn is_physical_identity(self) -> bool {
+        self == Self::PHYSICAL_IDENTITY
+    }
+
     #[must_use]
     pub fn is_valid(&self) -> bool {
         let scale = GameOffsets::MIN_ARM_PERCENT..=GameOffsets::MAX_ARM_PERCENT;
@@ -961,8 +985,8 @@ impl Default for GameOffsets {
             ankle_shift: Metres(0.0),
             ankle_mode: AnkleOffsetMode::Skeleton,
             hip_anchor: HipOutputAnchor::Legs,
-            chest_anchor: ChestOutputAnchor::Upper,
-            chest_rotation_percent: 0,
+            chest_anchor: ChestOutputAnchor::Center,
+            chest_rotation_percent: Self::DEFAULT_CHEST_ROTATION_PERCENT,
             chest_shift: Metres(0.0),
             proportions_enabled: true,
             points_enabled: true,
@@ -982,6 +1006,7 @@ impl GameOffsets {
     pub const MAX_LEG_PERCENT: u8 = 125;
     pub const MIN_TORSO_PERCENT: u8 = 75;
     pub const MAX_TORSO_PERCENT: u8 = 125;
+    pub const DEFAULT_CHEST_ROTATION_PERCENT: u8 = 50;
 
     #[must_use]
     pub fn proportions(self) -> GameProportions {
@@ -1168,6 +1193,8 @@ impl<C> bincode::Decode<C> for GameOffsets {
     ) -> Result<Self, bincode::error::DecodeError> {
         let mut offsets = Self {
             foot_anchor: FootOutputAnchor::Classic,
+            chest_anchor: ChestOutputAnchor::Upper,
+            chest_rotation_percent: 0,
             ..Self::default()
         };
         match u8::decode(decoder)? {

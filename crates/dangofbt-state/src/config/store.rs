@@ -23,6 +23,7 @@ const UI_PREFERENCES_FILE: &str = "ui_preferences.json";
 const OVERLAY_PREFERENCES_FILE: &str = "overlay.json";
 pub(super) const LEGACY_FILE: &str = "vrconfig.yml";
 pub(super) const DEFAULT_PROFILE: &str = "default";
+const GAME_OFFSETS_DEV_MIGRATION_NOTICE_KEY: &str = "gameOffsetsDevMigrationNotice";
 
 pub(super) fn safe_profile_name(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0', ':'])
@@ -148,7 +149,9 @@ impl ConfigStore {
         let user_path = self.profile_path("user", &global.selected_user_profile)?;
         let devices_path = self.root.join(DEVICES_FILE);
         let mut settings = read_with_backup(&settings_path, SettingsProfile::from_json)?;
-        let mut user = read_with_backup(&user_path, UserProfile::from_json)?;
+        let loaded_user = read_with_backup(&user_path, UserProfile::from_json_with_raw_version)?;
+        let mut user_raw_version = loaded_user.as_ref().map(|(_, v)| *v);
+        let mut user = loaded_user.map(|(profile, _)| profile);
         let mut devices = read_with_backup(&devices_path, DevicesConfig::from_json)?;
         let missing = MissingDocuments {
             global: new_global,
@@ -159,9 +162,12 @@ impl ConfigStore {
         // Backups repaired by read_with_backup count as an existing selector.
         if missing.global && (missing.settings || missing.user || missing.devices) {
             self.apply_legacy_fallback(&mut settings, &mut user, &mut devices)?;
+            if user.is_some() && user_raw_version.is_none() {
+                user_raw_version = Some(UserProfile::VERSION);
+            }
         }
         let settings = settings.unwrap_or_default();
-        let user = user.unwrap_or_default();
+        let mut user = user.unwrap_or_default();
         let devices = devices.unwrap_or_default();
         persist_missing_defaults(
             missing,
@@ -170,6 +176,12 @@ impl ConfigStore {
             (&user_path, &user),
             (&devices_path, &devices),
         )?;
+        self.migrate_user_profiles_v3(
+            &global.selected_user_profile,
+            &user_path,
+            &mut user,
+            user_raw_version,
+        )?;
         Ok(PersistentSnapshot::from_profiles(
             Revision(0),
             global,
@@ -177,6 +189,78 @@ impl ConfigStore {
             user,
             devices,
         ))
+    }
+
+    fn developer_mode_enabled(&self) -> bool {
+        let Ok(Some(raw)) = self.load_ui_preferences() else {
+            return false;
+        };
+        matches!(
+            crate::codec::parse_json(&raw),
+            Ok(crate::codec::Value::Object(obj))
+                if matches!(obj.get("developerMode"), Some(crate::codec::Value::Bool(true)))
+        )
+    }
+
+    fn mark_game_offsets_dev_migration_notice(&self) -> Result<(), ConfigError> {
+        let mut obj = self
+            .load_ui_preferences()
+            .ok()
+            .flatten()
+            .and_then(|raw| match crate::codec::parse_json(&raw) {
+                Ok(crate::codec::Value::Object(map)) => Some(map),
+                _ => None,
+            })
+            .unwrap_or_default();
+        obj.insert(
+            GAME_OFFSETS_DEV_MIGRATION_NOTICE_KEY.to_owned(),
+            crate::codec::Value::Bool(true),
+        );
+        let encoded = crate::codec::encode_object(&obj);
+        self.save_ui_preferences(encoded.as_bytes())
+    }
+
+    fn migrate_user_profiles_v3(
+        &self,
+        active_name: &str,
+        active_path: &Path,
+        active_user: &mut UserProfile,
+        active_raw_version: Option<i32>,
+    ) -> Result<(), ConfigError> {
+        let dev_mode = self.developer_mode_enabled();
+        let mut cleared_any = false;
+        if active_raw_version.is_some_and(|v| v < UserProfile::VERSION) {
+            if !dev_mode {
+                cleared_any |= active_user.clear_developer_game_offsets();
+            }
+            let json = active_user
+                .to_json()
+                .map_err(|error| error.at(active_path))?;
+            save_document(active_path, &json, UserProfile::from_json)?;
+        }
+        let user_dir = self.root.join("user");
+        if let Some(stems) = collect_profile_stems(&user_dir)? {
+            for stem in stems {
+                if stem == active_name {
+                    continue;
+                }
+                let path = user_dir.join(format!("{stem}.json"));
+                if let Ok(Some((mut profile, raw_version))) =
+                    read_with_backup(&path, UserProfile::from_json_with_raw_version)
+                    && raw_version < UserProfile::VERSION
+                {
+                    if !dev_mode {
+                        cleared_any |= profile.clear_developer_game_offsets();
+                    }
+                    let json = profile.to_json().map_err(|error| error.at(&path))?;
+                    save_document(&path, &json, UserProfile::from_json)?;
+                }
+            }
+        }
+        if cleared_any {
+            self.mark_game_offsets_dev_migration_notice()?;
+        }
+        Ok(())
     }
 
     fn apply_legacy_fallback(

@@ -3,12 +3,14 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+#[cfg(test)]
+use dangofbt_domain::GameProportions;
 use dangofbt_domain::{
     AnkleOffsetMode, BONE_COUNT, BindingOffset, Bone, BoneState, ChestOutputAnchor, CommandError,
     FallbackFrameMeta, FallbackHandAvailability, FootOutputAnchor, GAME_OFFSET_BONES, GameAvatar,
-    GameOffsets, GameProportions, GameSupport, GameWrist, HipOutputAnchor, PoseFrame, PoseTime,
-    ProfileEpoch, ROUTE_DRIVER, ROUTE_VRCHAT, Revision, Rotation, RoutingOutput, TrackerKey,
-    Vector, WorldSpace, game_pose,
+    GameOffsets, GameSupport, GameWrist, HipOutputAnchor, PoseFrame, PoseTime, ProfileEpoch,
+    ROUTE_DRIVER, ROUTE_VRCHAT, Revision, Rotation, RoutingOutput, TrackerKey, Vector, WorldSpace,
+    game_pose,
 };
 
 const MAX_GAP: Duration = Duration::from_millis(100);
@@ -482,10 +484,7 @@ impl LimbHistory {
         }
         let offsets = key.game.offsets;
         let proportions = offsets.proportions();
-        if offsets.enabled
-            && offsets.proportions_enabled
-            && proportions != GameProportions::default()
-        {
+        if offsets.enabled && offsets.proportions_enabled && !proportions.is_physical_identity() {
             #[cfg(test)]
             {
                 self.solves += 1;
@@ -930,6 +929,8 @@ mod tests {
             foot_anchor: FootOutputAnchor::Ankle,
             ankle_height: Metres(0.03),
             ankle_shift: Metres(0.02),
+            chest_anchor: ChestOutputAnchor::Upper,
+            chest_rotation_percent: 0,
             ..Default::default()
         };
         let avatar = GameAvatar {
@@ -1004,6 +1005,7 @@ mod tests {
             enabled: true,
             points_enabled: false,
             chest_anchor: ChestOutputAnchor::Center,
+            chest_rotation_percent: 0,
             ..Default::default()
         };
         for sequence in 1..=5 {
@@ -1161,6 +1163,8 @@ mod tests {
                 hip_percent: 120,
                 knee_shift: Metres(0.03),
                 foot_anchor: FootOutputAnchor::Classic,
+                chest_anchor: ChestOutputAnchor::Upper,
+                chest_rotation_percent: 0,
                 ..Default::default()
             },
         };

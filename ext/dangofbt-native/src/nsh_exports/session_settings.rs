@@ -57,6 +57,10 @@ fn default_game_percent() -> u8 {
     100
 }
 
+fn default_chest_rotation_percent() -> u8 {
+    GameOffsets::DEFAULT_CHEST_ROTATION_PERCENT
+}
+
 fn game_proportions_json(p: GameProportions) -> JsonValue {
     let mut value = json!({
         "armPercent": p.arm_percent,
@@ -939,7 +943,7 @@ impl DangoFbtEngineSession {
             hip_anchor: HipOutputAnchor,
             #[serde(default, deserialize_with = "super::wire::chest_anchor")]
             chest_anchor: ChestOutputAnchor,
-            #[serde(default)]
+            #[serde(default = "default_chest_rotation_percent")]
             chest_rotation_percent: u8,
             #[serde(default, deserialize_with = "super::wire::ankle_mode")]
             ankle_mode: AnkleOffsetMode,
