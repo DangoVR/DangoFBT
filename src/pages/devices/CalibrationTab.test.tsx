@@ -272,6 +272,11 @@ function Fixture() {
     ...testStore.store,
     t,
     deviceMgmt: controller,
+    trackerKeys: () => trackers().map((row) => trackerKeyId(row.key)),
+    tracker: (key) => {
+      const target = typeof key === "string" ? key : trackerKeyId(key);
+      return trackers().find((row) => trackerKeyId(row.key) === target);
+    },
   };
   const customNames: Readonly<Record<string, string>> = {
     [chest.persistentId]: "Chest",
@@ -1440,7 +1445,7 @@ if (host.params.fixture) {
     await app.press("id:cal-stop");
   });
 
-  test("calibration batch and selected tracker cards highlight only moving trackers", async () => {
+  test("calibration batch cards highlight moving trackers without glowing the target panel", async () => {
     const app = await launch();
     const chestBatchId = `id:cal-batch-card-${chest.persistentId}`;
     const hipBatchId = `id:cal-batch-card-${hip.persistentId}`;
@@ -1458,10 +1463,7 @@ if (host.params.fixture) {
     expect(activeBatch?.boxShadow?.[0]?.spread).toBeGreaterThan(0);
     expect(activeBatch?.borderWidths?.[0]).toBeGreaterThanOrEqual(1);
 
-    const activeTarget = app.viewStyle("id:cal-target-card");
-    expect(activeTarget?.boxShadow?.length).toBe(1);
-    expect(activeTarget?.boxShadow?.[0]?.blur).toBeGreaterThan(0);
-    expect(activeTarget?.boxShadow?.[0]?.spread).toBeGreaterThan(0);
+    expect(app.viewStyle("id:cal-target-card")?.boxShadow).toBeFalsy();
     expect(app.viewStyle(hipBatchId)?.boxShadow).toBeFalsy();
 
     await app.press("id:cal-target");
@@ -1471,6 +1473,35 @@ if (host.params.fixture) {
 
     await app.host.send("velocities", {});
     expect(app.viewStyle(chestBatchId)?.boxShadow).toBeFalsy();
+  });
+
+  test("calibration lists show assigned body parts for assigned trackers only", async () => {
+    const app = await launch();
+    const chestPartId = `id:cal-batch-part-${chest.persistentId}`;
+    const hipPartId = `id:cal-batch-part-${hip.persistentId}`;
+    await app.waitFor(`id:cal-batch-${chest.persistentId}`);
+
+    expect(app.shows(chestPartId)).toBe(false);
+    expect(app.shows(hipPartId)).toBe(false);
+    expect(app.shows("id:cal-target-part")).toBe(false);
+
+    await app.host.send("trackers", [
+      liveTracker(hip, 17),
+      { ...liveTracker(chest, 42), assignedBone: "LeftFoot" },
+    ]);
+    await app.waitFor(chestPartId);
+    expect(app.texts(chestPartId)).toEqual(["body_part-LEFT_FOOT"]);
+    expect(app.shows(hipPartId)).toBe(false);
+    expect(app.texts("id:cal-target-part")).toEqual(["body_part-LEFT_FOOT"]);
+
+    const row = app.layout(`id:cal-batch-${chest.persistentId}`)!;
+    const partBadge = app.layout(chestPartId)!;
+    expect(Math.abs((partBadge.y + partBadge.height / 2) - (row.y + row.height / 2))).toBeLessThanOrEqual(2);
+
+    await app.press("id:cal-target");
+    expect(app.shows("Chest · body_part-LEFT_FOOT · devices-cal-wireless")).toBe(true);
+    await app.press("Hip · devices-cal-wireless");
+    expect(app.shows("id:cal-target-part")).toBe(false);
   });
 
   test("dismissed terminal calibration banners stay hidden across tab switches until a new session starts", async () => {

@@ -14,6 +14,7 @@ export type CalibrationGuideSection = "zro" | "accel" | "gyro" | "mag" | "tcal" 
 export interface CalibrationBatchDevice {
   readonly id: string;
   readonly name: string;
+  readonly assignedPart?: string | null;
   readonly online: boolean;
   readonly magEnabled?: boolean | null;
   readonly capabilities: TrackerCapabilities;

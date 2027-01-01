@@ -6,7 +6,7 @@ import {
   hasFirmwarePluginForMethod,
   type PluginFirmwarePanelContext,
 } from "../../lib/plugins";
-import { defaultTrackerName, hidTrackerShortId } from "../../lib/trackerDisplay";
+import { defaultTrackerName, hidTrackerShortId, trackerBoneLabel } from "../../lib/trackerDisplay";
 import type {
   DeviceManagementController,
   FirmwareCandidateSnapshot,
@@ -311,11 +311,14 @@ export function FirmwareTab(props: FirmwareTabProps) {
       const name = info?.customName?.trim() || defaultTrackerName(row, {
         model: info?.model ?? undefined, pairingId: info?.pairingId ?? undefined,
       }, props.t);
+      const assignedPart = row.assignedBone ? trackerBoneLabel(props.t, row.assignedBone) : null;
+      const appendPart = (label: string) =>
+        assignedPart && !label.includes(assignedPart) ? `${label} · ${assignedPart}` : label;
       if (hardware.kind === "HidRadio" || hardware.kind === "HidRadioV3") {
-        names.set(id, withId(name, id, hidTrackerShortId(hardware)));
+        names.set(id, appendPart(withId(name, id, hidTrackerShortId(hardware))));
       } else if (hardware.kind === "Udp") {
         const device = hardware.deviceMacOrHost;
-        if (!names.has(device)) names.set(device, withId(name, device, device));
+        if (!names.has(device)) names.set(device, appendPart(withId(name, device, device)));
       }
     }
     return names;

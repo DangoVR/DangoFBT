@@ -18,6 +18,7 @@ import {
   type PluginTrackerMenuAction,
 } from "../../lib/plugins";
 import { confirmReceiverPowerAction } from "../../lib/receiverCommands";
+import { trackerBoneLabel } from "../../lib/trackerDisplay";
 import { trackerGlowStyle } from "../../lib/trackerVelocity";
 import type {
   DeviceManagementController, ReceiverManagementSnapshot,
@@ -292,13 +293,20 @@ function WiredRow(props: WiredRowProps) {
   const glow = computed(() =>
     "persistentId" in props.device ? trackerGlowStyle(props.overview.velocityFor?.(props.device.persistentId) ?? 0) : undefined,
   );
+  const assignedPart = computed(() => {
+    const bone = props.summary?.assignedBone;
+    return bone ? trackerBoneLabel(props.overview.t, bone) : null;
+  });
   return (
     <View class="gap-1">
       <View class={`${actions} rounded-lg border border-transparent px-2 py-1.5 ${trackerGlowMotion}`} style={glow()} testID={`devices-wired-${id()}`}>
         <View class="min-w-36 flex-1 gap-1">
           <View class={actions}>
             <Text class="min-w-0 shrink font-medium">{label()}</Text>
-            <If when={direct()}><Badge label={props.overview.t("devices-direct-usb")} /></If>
+            <If when={assignedPart()}>
+              {(part) => <Badge testID={`devices-tracker-part-${id()}`} class="self-center" label={part()} />}
+            </If>
+            <If when={direct()}><Badge class="self-center" label={props.overview.t("devices-direct-usb")} /></If>
           </View>
           <If when={"uf2Volume" in props.device && props.device.uf2Volume.boardId}>
             {(board) => <CardDescription>{board()}</CardDescription>}
@@ -465,14 +473,23 @@ function TrackerRow(props: TrackerRowProps) {
     return { tone: "ok", key: "dongle-status-connected" } as const;
   });
   const glow = computed(() => trackerGlowStyle(props.overview.velocityFor?.(id()) ?? 0));
+  const assignedPart = computed(() => {
+    const bone = props.summary?.assignedBone;
+    return bone ? trackerBoneLabel(props.overview.t, bone) : null;
+  });
   return (
     <View class="border-t border-border pt-1.5">
       <View class={`${actions} rounded-lg border border-transparent px-2 py-1.5 ${trackerGlowMotion}`} style={glow()} testID={`devices-tracker-${id()}`}>
         <View class="min-w-36 flex-1 gap-1">
-          <Text class="font-medium">{name()}</Text>
+          <View class="flex-row flex-wrap items-center gap-1.5">
+            <Text class="min-w-0 shrink font-medium">{name()}</Text>
+            <If when={assignedPart()}>
+              {(part) => <Badge testID={`devices-tracker-part-${id()}`} class="self-center" label={part()} />}
+            </If>
+          </View>
           <View class={actions}>
             <If when={online() ? props.summary : null} else={
-              <Badge status={status().tone} label={props.overview.t(status().key)} />
+              <Badge class="self-center" status={status().tone} label={props.overview.t(status().key)} />
             }>
               {(entry) => <TrackerStatusBadge tracker={entry()} t={props.overview.t} showTelemetry={false} />}
             </If>
@@ -1057,8 +1074,8 @@ function ReceiverCard(props: ReceiverCardProps) {
         <View class="flex-row items-center gap-2">
           <View class={`min-w-0 flex-1 ${actions}`}>
             <CardTitle class="min-w-24 flex-1">{name()}</CardTitle>
-            <Badge status={rx().online ? "ok" : "disconnected"} label={t(rx().online ? "dongle-status-connected" : "dongle-status-disconnected")} />
-            <If when={caps().channels.remoteForwarded}><Badge label={t("devices-remote-forwarded")} /></If>
+            <Badge class="self-center" status={rx().online ? "ok" : "disconnected"} label={t(rx().online ? "dongle-status-connected" : "dongle-status-disconnected")} />
+            <If when={caps().channels.remoteForwarded}><Badge class="self-center" label={t("devices-remote-forwarded")} /></If>
           </View>
           <Button class={touch} variant="ghost" testID={`devices-details-${serial()}`} label={t("overlay-details")}
             onPress={() => props.overview.onOpenDongle(rx().dongleId ?? serial())} />
@@ -1129,11 +1146,11 @@ function ReceiverCard(props: ReceiverCardProps) {
         </View>
         <View class={actions}>
           <If when={name() !== serial()}><CardDescription>{serial()}</CardDescription></If>
-          <Badge label={t(protocolFamilyLabelKey(caps().family))} />
+          <Badge class="self-center" label={t(protocolFamilyLabelKey(caps().family))} />
           <If when={rx().firmwareVersion}><CardDescription>{rx().firmwareVersion}</CardDescription></If>
           <CardDescription>{t("devices-online-count", { count: props.paired.filter(awake).length })}</CardDescription>
           <If when={!isOverviewPanelOpen(`${SLIMENRF_EXTENSION_ID}.channel`) && rx().channel.currentChannel != null}>
-            <Badge testID={`devices-channel-badge-${serial()}`} label={t("devices-channel-current", { channel: rx().channel.currentChannel! })} />
+            <Badge class="self-center" testID={`devices-channel-badge-${serial()}`} label={t("devices-channel-current", { channel: rx().channel.currentChannel! })} />
           </If>
         </View>
       </CardHeader>

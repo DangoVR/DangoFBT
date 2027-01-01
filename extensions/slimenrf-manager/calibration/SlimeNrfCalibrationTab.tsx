@@ -16,6 +16,7 @@ import type {
   CalibrationSessionSnapshot,
   DangoFbtPluginApi,
   FrozenTrackerTarget,
+  PluginTrackerKeyId,
   PluginUiStatus,
   TrackerCalibrations,
   TrackerLinkKind,
@@ -62,6 +63,12 @@ function linkKey(link: TrackerLinkKind) {
   if (link === "external") return "devices-cal-external";
   if ("directUsb" in link) return "devices-cal-usb";
   return "wifiUdp" in link ? "devices-cal-wifi" : "devices-cal-wireless";
+}
+
+function assignedBoneLabel(bone: string | null | undefined, t: PluginTranslate): string | null {
+  if (!bone) return null;
+  const name = bone.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase();
+  return t(`body_part-${name}`);
 }
 
 function sessionTitle(
@@ -114,6 +121,16 @@ export function SlimeNrfCalibrationTab(props: SlimeNrfCalibrationTabProps) {
           })
       : undefined;
 
+  const resolveKey = (id: string) =>
+    props.resolveTrackerKey ? props.resolveTrackerKey(id) : props.host.devices.trackerKey(id);
+  const trackerAssignedPart = (id: string) => {
+    const key = resolveKey(id);
+    const bone = key && /^\d+:\d+$/.test(key)
+      ? props.host.store.tracker(key as PluginTrackerKeyId)?.assignedBone
+      : undefined;
+    return assignedBoneLabel(bone, t);
+  };
+
   const devices = computed(() => {
     const snapshot = props.host.devices.snapshot();
     const rows: Device[] = [];
@@ -125,6 +142,7 @@ export function SlimeNrfCalibrationTab(props: SlimeNrfCalibrationTabProps) {
       rows.push({
         id: tracker.persistentId,
         name: props.host.devices.trackerDisplayName(tracker.persistentId),
+        assignedPart: trackerAssignedPart(tracker.persistentId),
         capabilities: tracker.capabilities,
         online: tracker.online,
         target: tracker.target,
@@ -149,6 +167,7 @@ export function SlimeNrfCalibrationTab(props: SlimeNrfCalibrationTabProps) {
         rows.push({
           id,
           name: props.host.devices.trackerDisplayName(identity) || identity,
+          assignedPart: trackerAssignedPart(identity),
           capabilities,
           online: true,
           target: { directSerial: { identity, portId, portGen } },
@@ -161,7 +180,9 @@ export function SlimeNrfCalibrationTab(props: SlimeNrfCalibrationTabProps) {
   const options = computed(() =>
     devices().map((row) => ({
       value: row.id,
-      title: `${row.name} · ${t(linkKey(row.capabilities.link))}`,
+      title: row.assignedPart
+        ? `${row.name} · ${row.assignedPart} · ${t(linkKey(row.capabilities.link))}`
+        : `${row.name} · ${t(linkKey(row.capabilities.link))}`,
     })),
   );
 
@@ -181,10 +202,6 @@ export function SlimeNrfCalibrationTab(props: SlimeNrfCalibrationTabProps) {
   });
 
   const selected = computed(() => devices().find((row) => row.id === selectedId()));
-  const selectedGlow = computed(() => {
-    const device = selected();
-    return device ? trackerGlowStyle(props.host.devices.trackerVelocity(device.id)) : undefined;
-  });
   const trackerKey = computed(() => {
     const device = selected();
     if (!device) return null;
@@ -510,10 +527,21 @@ export function SlimeNrfCalibrationTab(props: SlimeNrfCalibrationTabProps) {
                           testID={`cal-batch-${row().id}`}
                           class="max-w-full self-stretch pointer-coarse:min-h-12"
                           label={row().name}
+                          accessibilityLabel={row().assignedPart ? `${row().name} · ${row().assignedPart}` : row().name}
                           checked={checked(row().id)}
                           disabled={busy() || !eligible().includes(row())}
                           onChange={(event) => toggle(row().id, event.checked)}
-                        />
+                        >
+                          <If when={row().assignedPart}>
+                            {(part) => (
+                              <Badge
+                                testID={`cal-batch-part-${row().id}`}
+                                class="ms-auto shrink-0 self-center"
+                                label={part()}
+                              />
+                            )}
+                          </If>
+                        </Checkbox>
                         <If when={batchStatus(row())}>
                           {(result) => (
                             <View class="max-w-full flex-row items-center gap-1 px-2 pb-0.5">
@@ -554,14 +582,18 @@ export function SlimeNrfCalibrationTab(props: SlimeNrfCalibrationTabProps) {
               </CardDescription>
             }
           >
-            <Card testID="cal-target-card" class={`gap-3 ${trackerGlowMotion}`} style={selectedGlow()}>
+            <Card testID="cal-target-card" class="gap-3">
               <View class="flex-row flex-wrap items-center gap-2">
                 <CardTitle>{t("devices-cal-target")}</CardTitle>
                 <If when={selected()}>
                   {(row) => (
-                    <View class="flex-row flex-wrap gap-2">
-                      <Badge label={t(linkKey(row().capabilities.link))} />
+                    <View class="flex-row flex-wrap items-center gap-2">
+                      <If when={row().assignedPart}>
+                        {(part) => <Badge testID="cal-target-part" class="self-center" label={part()} />}
+                      </If>
+                      <Badge class="self-center" label={t(linkKey(row().capabilities.link))} />
                       <Badge
+                        class="self-center"
                         status={row().online ? "ok" : "disconnected"}
                         label={t(row().online ? "devices-cal-online" : "devices-cal-offline")}
                       />

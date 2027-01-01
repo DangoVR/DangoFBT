@@ -1985,4 +1985,19 @@ if (host.params.devicesFixture) {
     await app.press("id:devices-return-dismiss");
     expect(app.shows("id:devices-return-bar")).toBe(false);
   });
+
+  test("Devices header beta badge aligns vertically with title and tracker rows show assigned body part", async () => {
+    const app = await workspace();
+    await app.waitFor("id:devices-title");
+    await app.waitFor("id:devices-beta-badge");
+    const title = app.layout("id:devices-title")!;
+    const badge = app.layout("id:devices-beta-badge")!;
+    expect(Math.abs((badge.y + badge.height / 2) - (title.y + title.height / 2))).toBeLessThanOrEqual(2);
+
+    const partId = `id:devices-tracker-part-${paired.persistentId}`;
+    expect(app.shows(partId)).toBe(false);
+    await app.host.send("trackers", [{ ...live, assignedBone: "LeftFoot" }]);
+    await app.waitFor(partId);
+    expect(app.texts(partId)).toEqual(["body_part-LEFT_FOOT"]);
+  });
 }
