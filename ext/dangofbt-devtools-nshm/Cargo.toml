@@ -3,7 +3,7 @@
 [package]
 name = "dangofbt-devtools-nshm"
 description = "Native Shell developer raw tools (HID log, raw capture, offline VQF replay) for DangoFBT."
-version = "26.12.0-beta.9"
+version = "27.1.0-beta.10"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 

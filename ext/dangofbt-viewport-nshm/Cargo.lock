@@ -404,14 +404,14 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-domain"
-version = "26.12.0-beta.9"
+version = "27.1.0-beta.10"
 dependencies = [
  "bincode",
 ]
 
 [[package]]
 name = "dangofbt-engine"
-version = "26.12.0-beta.9"
+version = "27.1.0-beta.10"
 dependencies = [
  "bincode",
  "dangofbt-domain",
@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-host"
-version = "26.12.0-beta.9"
+version = "27.1.0-beta.10"
 dependencies = [
  "dangofbt-domain",
  "dangofbt-engine",
@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-host-core"
-version = "26.12.0-beta.9"
+version = "27.1.0-beta.10"
 dependencies = [
  "bincode",
  "cc",
@@ -450,7 +450,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-native-core"
-version = "26.12.0-beta.9"
+version = "27.1.0-beta.10"
 dependencies = [
  "dangofbt-domain",
  "dangofbt-engine",
@@ -471,7 +471,7 @@ version = "26.12.0-beta.9"
 
 [[package]]
 name = "dangofbt-solver"
-version = "26.12.0-beta.9"
+version = "27.1.0-beta.10"
 dependencies = [
  "bincode",
  "dangofbt-domain",
@@ -479,7 +479,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-state"
-version = "26.12.0-beta.9"
+version = "27.1.0-beta.10"
 dependencies = [
  "bincode",
  "dangofbt-domain",
@@ -487,7 +487,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-viewport"
-version = "26.12.0-beta.9"
+version = "27.1.0-beta.10"
 dependencies = [
  "dangofbt-domain",
  "gltf",
@@ -497,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-viewport-nshm"
-version = "26.12.0-beta.9"
+version = "27.1.0-beta.10"
 dependencies = [
  "dangofbt-domain",
  "dangofbt-host",
