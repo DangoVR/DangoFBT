@@ -8,6 +8,12 @@
 websocket-connecting = Σύνδεση με τον διακομιστή
 websocket-connection_lost = Η σύνδεση μεταξύ του διακομιστή χάθηκε. Προσπαθώντας να επανασυνδεθεί...
 websocket-connection_lost-desc = Φαίνεται ότι ο διακομιστής του { -app-name } κατέρρευσε. Ελέγξτε τα αρχεία καταγραφής και επανεκκινήστε το πρόγραμμα.
+startup-port-in-use = Η θύρα των ανιχνευτών χρησιμοποιείται ήδη
+startup-port-busy = Κλείστε την εφαρμογή που χρησιμοποιεί αυτή τη θύρα και δοκιμάστε ξανά.
+startup-slimevr-running = Το SlimeVR Server χρησιμοποιεί αυτή τη θύρα. Αν το κλείσετε, θα διακοπεί η παρακολούθηση κίνησης στο SlimeVR.
+startup-close-slimevr = Κλείσιμο του SlimeVR Server και νέα προσπάθεια
+startup-closing-slimevr = Κλείσιμο του SlimeVR Server…
+startup-close-slimevr-failed = Δεν ήταν δυνατό το κλείσιμο του SlimeVR Server. Κλείστε το χειροκίνητα και δοκιμάστε ξανά.
 websocket-timedout = Αδυναμία σύνδεσης με τον διακομιστή
 websocket-timedout-desc = Φαίνεται ότι ο διακομιστής του { -app-name } κατέρρευσε ή έληξε το χρονικό όριο σύνδεσης. Ελέγξτε τα αρχεία καταγραφής και επανεκκινήστε το πρόγραμμα.
 websocket-report-question = Βοηθήστε μας να διορθώσουμε αυτό το πρόβλημα στέλνοντας μια αναφορά σφάλματος.

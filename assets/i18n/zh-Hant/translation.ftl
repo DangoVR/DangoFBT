@@ -8,6 +8,12 @@
 websocket-connecting = 載入中…
 websocket-connection_lost = 伺服器當機了！
 websocket-connection_lost-desc = { -app-name } 伺服器程式似乎當機了。請檢查日誌並重新啟動程式
+startup-port-in-use = 追蹤器連接埠已被占用
+startup-port-busy = 請先關閉使用此連接埠的程式，再試一次。
+startup-slimevr-running = SlimeVR Server 正在使用此連接埠。關閉後，SlimeVR 的追蹤會中斷。
+startup-close-slimevr = 關閉 SlimeVR Server 並重試
+startup-closing-slimevr = 正在關閉 SlimeVR Server…
+startup-close-slimevr-failed = 無法關閉 SlimeVR Server，請手動結束程式後再試一次。
 websocket-timedout = 無法連接到伺服器
 websocket-timedout-desc = { -app-name } 伺服器程式似乎已當機或逾時。請檢查日誌並重新啟動程式
 websocket-report-question = 傳送錯誤報告以協助我們修正此問題。

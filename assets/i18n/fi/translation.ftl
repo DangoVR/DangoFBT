@@ -8,6 +8,12 @@
 websocket-connecting = Yhdistetään palvelimeen
 websocket-connection_lost = Yhteys epäonnistui. Yritetään uudelleen...
 websocket-connection_lost-desc = Näyttää siltä, että { -app-name }-palvelin kaatui. Tarkista lokit ja käynnistä ohjelma uudelleen.
+startup-port-in-use = Jäljittimien portti on käytössä
+startup-port-busy = Sulje tätä porttia käyttävä sovellus ja yritä uudelleen.
+startup-slimevr-running = SlimeVR Server käyttää tätä porttia. Sen sulkeminen keskeyttää seurannan SlimeVR:ssä.
+startup-close-slimevr = Sulje SlimeVR Server ja yritä uudelleen
+startup-closing-slimevr = Suljetaan SlimeVR Server…
+startup-close-slimevr-failed = SlimeVR Serverin sulkeminen epäonnistui. Sulje ohjelma itse ja yritä uudelleen.
 websocket-timedout = Palvelimeen ei voitu yhdistää
 websocket-timedout-desc = Näyttää siltä, että { -app-name }-palvelin kaatui tai aikakatkaistiin. Tarkista lokit ja käynnistä ohjelma uudelleen.
 websocket-report-question = Auta meitä korjaamaan tämä lähettämällä virheraportti.

@@ -8,6 +8,12 @@
 websocket-connecting = サーバー接続中
 websocket-connection_lost = サーバーへの接続が失われました。再接続を試みています...
 websocket-connection_lost-desc = { -app-name } サーバーがクラッシュしたようです。ログを確認してプログラムを再起動してください。
+startup-port-in-use = トラッカー用のポートは使用中です
+startup-port-busy = このポートを使用しているアプリを終了してから、もう一度お試しください。
+startup-slimevr-running = SlimeVR Server がこのポートを使用しています。終了すると、SlimeVR でのトラッキングが中断されます。
+startup-close-slimevr = SlimeVR Server を終了して再試行
+startup-closing-slimevr = SlimeVR Server を終了しています…
+startup-close-slimevr-failed = SlimeVR Server を終了できませんでした。手動で終了してから、もう一度お試しください。
 websocket-timedout = サーバーに接続できませんでした
 websocket-timedout-desc = { -app-name } サーバーがクラッシュしたか、タイムアウトしたようです。ログを確認してプログラムを再起動してください。
 websocket-report-question = エラーレポートを送信して、問題の修正にご協力ください。

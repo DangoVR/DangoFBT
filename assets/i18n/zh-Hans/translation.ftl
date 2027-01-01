@@ -8,6 +8,12 @@
 websocket-connecting = 正在连接到服务器
 websocket-connection_lost = 与服务器的连接丢失，正在尝试重新连接...
 websocket-connection_lost-desc = 看起来 { -app-name } 服务器崩溃了。检查日志并重新启动程序
+startup-port-in-use = 追踪器端口被占用
+startup-port-busy = 请先关闭占用此端口的程序，再重试。
+startup-slimevr-running = SlimeVR Server 正在使用此端口。关闭后，SlimeVR 的追踪会中断。
+startup-close-slimevr = 关闭 SlimeVR Server 并重试
+startup-closing-slimevr = 正在关闭 SlimeVR Server…
+startup-close-slimevr-failed = 无法关闭 SlimeVR Server，请手动退出后重试。
 websocket-timedout = 无法连接到服务器
 websocket-timedout-desc = 看起来 { -app-name } 服务器崩溃或超时了。检查日志并重新启动程序
 websocket-report-question = 发送错误报告以帮助我们修复此问题。

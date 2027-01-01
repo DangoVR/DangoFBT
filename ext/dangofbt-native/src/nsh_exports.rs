@@ -13,6 +13,7 @@ mod session_calibration;
 mod session_devices;
 mod session_maintenance;
 mod session_settings;
+mod slimevr_conflict;
 #[cfg(test)]
 mod tests;
 mod ui_state;
@@ -112,6 +113,16 @@ impl DangoFbtEngineSession {
     /// Returns `null` on success, or the updated structured failure on error.
     pub fn retry_startup(&mut self) -> Option<JsonValue> {
         self.retry_startup_impl()
+    }
+
+    /// Identifies SlimeVR Server only if it owns the failed tracker endpoint.
+    pub async fn slime_vr_server_pid(this: Instance<Self>) -> Result<Option<u32>, String> {
+        slimevr_conflict::find(this).await
+    }
+
+    /// Closes the selected server if it still owns the conflicting port.
+    pub async fn close_slime_vr_server(this: Instance<Self>, pid: u32) -> Result<(), String> {
+        slimevr_conflict::close(this, pid).await
     }
 
     /// Returns build metadata (`name`, `appId`, `version`, `build`, `gitSha`, `buildTime`,

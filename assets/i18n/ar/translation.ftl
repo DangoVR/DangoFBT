@@ -8,6 +8,12 @@
 websocket-connecting = جاري التحميل...
 websocket-connection_lost = تعطل الخادم!
 websocket-connection_lost-desc = يبدو أن خادم { -app-name } تعطل. تحقق من السجلات وأعد تشغيل البرنامج
+startup-port-in-use = منفذ المتتبّعات قيد الاستخدام
+startup-port-busy = أغلق التطبيق الذي يستخدم هذا المنفذ، ثم حاول مجددًا.
+startup-slimevr-running = يستخدم SlimeVR Server هذا المنفذ. سيؤدي إغلاقه إلى توقف التتبّع في SlimeVR.
+startup-close-slimevr = إغلاق SlimeVR Server وإعادة المحاولة
+startup-closing-slimevr = جارٍ إغلاق SlimeVR Server…
+startup-close-slimevr-failed = تعذّر إغلاق SlimeVR Server. أغلقه يدويًا، ثم حاول مجددًا.
 websocket-timedout = تعذر الاتصال بالخادم
 websocket-timedout-desc = يبدو أن خادم { -app-name } قد تعطل أو انتهت مهلته. تحقق من السجلات وأعد تشغيل البرنامج
 websocket-report-question = ساعدنا في إصلاح هذه المشكلة بإرسال تقرير خطأ.

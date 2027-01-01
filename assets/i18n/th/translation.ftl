@@ -8,6 +8,12 @@
 websocket-connecting = กำลังเชื่อมต่อกับเซิร์ฟเวอร์...
 websocket-connection_lost = การเชื่อมต่อกับเซิร์ฟเวอร์ขาดหาย!
 websocket-connection_lost-desc = ดูเหมือนว่าเซิร์ฟเวอร์ { -app-name } หยุดการตอบสนองหรือการเชื่อมต่อขาดหาย กรุณาตรวจสอบไฟล์บันทึกและรีสตาร์ทโปรแกรม
+startup-port-in-use = พอร์ตแทร็กเกอร์ถูกใช้งานอยู่
+startup-port-busy = ปิดแอปที่ใช้พอร์ตนี้ แล้วลองอีกครั้ง
+startup-slimevr-running = SlimeVR Server กำลังใช้พอร์ตนี้ หากปิดโปรแกรม การติดตามใน SlimeVR จะหยุดลง
+startup-close-slimevr = ปิด SlimeVR Server แล้วลองอีกครั้ง
+startup-closing-slimevr = กำลังปิด SlimeVR Server…
+startup-close-slimevr-failed = ปิด SlimeVR Server ไม่ได้ โปรดปิดโปรแกรมด้วยตนเองแล้วลองอีกครั้ง
 websocket-timedout = ไม่สามารถเชื่อมต่อกับเซิร์ฟเวอร์ได้
 websocket-timedout-desc = ดูเหมือนว่าเซิร์ฟเวอร์ { -app-name } ขัดข้องหรือหมดเวลาการเชื่อมต่อ กรุณาตรวจสอบไฟล์บันทึกและรีสตาร์ทโปรแกรม
 websocket-report-question = ช่วยเราแก้ไขปัญหานี้ด้วยการส่งรายงานข้อผิดพลาด

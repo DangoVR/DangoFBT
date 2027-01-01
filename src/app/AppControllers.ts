@@ -240,6 +240,17 @@ export function createAppRuntime(props: AppProps) {
     parseStartupFailure(nativeHandle?.session.startupError()),
   );
   const retryingStartup = signal(false);
+  const slimeVrPid = linkedSignal<number | null | undefined>(() =>
+    startupError()?.stage === "udp-tracker-bind" ? undefined : null,
+  );
+  const slimeVrClose = signal<"idle" | "closing" | "failed">("idle");
+  effect(() => {
+    const failure = startupError();
+    if (!nativeHandle || failure?.stage !== "udp-tracker-bind") return;
+    void nativeHandle.session.slimeVrServerPid().catch(() => null).then((pid) => {
+      if (startupError() === failure) slimeVrPid.set(pid);
+    });
+  });
   const wizardVrmBusy = signal(false);
   const consentBusy = signal(false);
   const capabilities = getPlatformCapabilities();
@@ -400,7 +411,8 @@ export function createAppRuntime(props: AppProps) {
     if (nativeHandle && !setupWizardHandled()) nativeHandle.session.setPreference("setupWizardHandled", true);
   };
   const retryStartup = () => {
-    if (!nativeHandle || retryingStartup()) return;
+    if (!nativeHandle || retryingStartup() || slimeVrClose() === "closing") return;
+    slimeVrClose.set("idle");
     retryingStartup.set(true);
     try {
       const nextError = parseStartupFailure(nativeHandle.session.retryStartup());
@@ -411,6 +423,20 @@ export function createAppRuntime(props: AppProps) {
     } finally {
       retryingStartup.set(false);
     }
+  };
+  const closeSlimeVrAndRetry = async (failure: StartupFailure) => {
+    const pid = slimeVrPid();
+    if (!nativeHandle || pid == null || startupError() !== failure) return;
+    if (retryingStartup() || slimeVrClose() === "closing") return;
+    slimeVrClose.set("closing");
+    try {
+      await nativeHandle.session.closeSlimeVrServer(pid);
+    } catch {
+      slimeVrClose.set("failed");
+      return;
+    }
+    slimeVrClose.set("idle");
+    retryStartup();
   };
   const shortcutRecording = signal(false);
 
@@ -1291,6 +1317,9 @@ export function createAppRuntime(props: AppProps) {
     motion,
     startupError,
     retryingStartup,
+    slimeVrPid,
+    slimeVrClose,
+    closeSlimeVrAndRetry,
     wizardVrmBusy,
     consentBusy,
     currentRoute,

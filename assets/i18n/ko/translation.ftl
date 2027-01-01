@@ -8,6 +8,12 @@
 websocket-connecting = 서버에 연결하는 중...
 websocket-connection_lost = 서버와의 연결이 끊어졌어요. 다시 연결하는 중...
 websocket-connection_lost-desc = { -app-name } 서버에 오류가 발생한 것 같습니다. 로그를 확인하고 프로그램을 재시작해 주세요
+startup-port-in-use = 트래커 포트 사용 중
+startup-port-busy = 이 포트를 사용하는 앱을 종료한 후 다시 시도해 주세요.
+startup-slimevr-running = SlimeVR Server가 이 포트를 사용하고 있습니다. 종료하면 SlimeVR의 트래킹이 중단됩니다.
+startup-close-slimevr = SlimeVR Server 종료 후 다시 시도
+startup-closing-slimevr = SlimeVR Server 종료 중…
+startup-close-slimevr-failed = SlimeVR Server를 종료할 수 없습니다. 직접 종료한 후 다시 시도해 주세요.
 websocket-timedout = 서버에 연결할 수 없습니다
 websocket-timedout-desc = { -app-name } 서버에 오류가 발생했거나 연결 시간이 초과된 것 같습니다. 로그를 확인하고 프로그램을 재시작해 주세요
 websocket-report-question = 오류 보고서를 보내 문제 해결에 도움을 주세요.

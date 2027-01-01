@@ -8,6 +8,12 @@
 websocket-connecting = Verbindung zum Server wird hergestellt...
 websocket-connection_lost = Verbindung zum Server verloren. Versuche Verbindung wiederherzustellen ...
 websocket-connection_lost-desc = Es sieht so aus, als wäre der { -app-name }-Server abgestürzt. Überprüfen Sie die Protokolle und starten Sie das Programm neu.
+startup-port-in-use = Tracker-Port belegt
+startup-port-busy = Beenden Sie die App, die diesen Port verwendet, und versuchen Sie es erneut.
+startup-slimevr-running = SlimeVR Server verwendet diesen Port. Wenn Sie das Programm beenden, wird das Tracking in SlimeVR unterbrochen.
+startup-close-slimevr = SlimeVR Server beenden und erneut versuchen
+startup-closing-slimevr = SlimeVR Server wird beendet…
+startup-close-slimevr-failed = SlimeVR Server konnte nicht beendet werden. Beenden Sie das Programm manuell und versuchen Sie es erneut.
 websocket-timedout = Es konnte keine Verbindung zum Server hergestellt werden.
 websocket-timedout-desc = Es sieht so aus, als ob der { -app-name }-Server abgestürzt ist oder nicht rechtzeitig geantwortet hat. Überprüfen Sie die Protokolle und starten Sie das Programm neu.
 websocket-report-question = Helfen Sie uns, dieses Problem zu beheben, indem Sie einen Fehlerbericht senden.

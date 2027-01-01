@@ -8,6 +8,12 @@
 websocket-connecting = connyecting to teh sewvew
 websocket-connection_lost = oopsie woopsie~ connyection wost to teh sewvew ;m;... uwu am twying to weconnyect owo!
 websocket-connection_lost-desc = uh ohs! it look like da { -app-name } serber cwashed... check ur logs and stuffs and maybe westawt da pwogwam.
+startup-port-in-use = Twackew powt in use
+startup-port-busy = Cwose da app using dis powt, den twy again.
+startup-slimevr-running = SlimeVR Server is using dis powt. Cwosing it wiww intewwupt twacking in SlimeVR.
+startup-close-slimevr = Cwose SlimeVR Server and wetwy
+startup-closing-slimevr = Cwosing SlimeVR Server…
+startup-close-slimevr-failed = Couwd nawt cwose SlimeVR Server. Quit it manuawwy, den twy again.
 websocket-timedout = could nawt connec to da serwer
 websocket-timedout-desc = it look like da { -app-name } serwer cwashed ow time out, omg!! check da log and westawt da pwogwam.
 websocket-report-question = Hewp us fix dis by sending an ewwow wepowt owo.

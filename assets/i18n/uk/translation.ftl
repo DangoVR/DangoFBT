@@ -8,6 +8,12 @@
 websocket-connecting = Підключення до сервера
 websocket-connection_lost = З'єднання з сервером втрачено. Повторне підключення...
 websocket-connection_lost-desc = Схоже, сервер { -app-name } аварійно завершив роботу. Перевірте журнали та перезапустіть програму.
+startup-port-in-use = Порт трекерів зайнятий
+startup-port-busy = Закрийте застосунок, який використовує цей порт, і спробуйте ще раз.
+startup-slimevr-running = Цей порт використовує SlimeVR Server. Якщо закрити програму, відстеження в SlimeVR перерветься.
+startup-close-slimevr = Закрити SlimeVR Server і спробувати ще раз
+startup-closing-slimevr = Завершення роботи SlimeVR Server…
+startup-close-slimevr-failed = Не вдалося закрити SlimeVR Server. Закрийте його вручну й спробуйте ще раз.
 websocket-timedout = Не вдалося підключитися до сервера
 websocket-timedout-desc = Схоже, сервер { -app-name } аварійно завершив роботу або вичерпав час очікування. Перевірте журнали та перезапустіть програму.
 websocket-report-question = Допоможіть нам виправити це, надіславши звіт про помилку.

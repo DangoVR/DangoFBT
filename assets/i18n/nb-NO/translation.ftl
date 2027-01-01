@@ -8,6 +8,12 @@
 websocket-connecting = Laster...
 websocket-connection_lost = Mistet server-tilkobling. Vennligst vent mens koblingen gjenopprettes...
 websocket-connection_lost-desc = Det ser ut som at { -app-name } serveren har krasjet. Sjekk loggene og restart programmet.
+startup-port-in-use = Porten for sporere er i bruk
+startup-port-busy = Avslutt appen som bruker denne porten, og prøv igjen.
+startup-slimevr-running = SlimeVR Server bruker denne porten. Hvis du avslutter programmet, avbrytes sporingen i SlimeVR.
+startup-close-slimevr = Avslutt SlimeVR Server og prøv igjen
+startup-closing-slimevr = Avslutter SlimeVR Server…
+startup-close-slimevr-failed = Kunne ikke avslutte SlimeVR Server. Avslutt programmet manuelt og prøv igjen.
 websocket-timedout = Klarte ikke å koble til serveren.
 websocket-timedout-desc = Det ser ut som at { -app-name } serveren har krasjet eller har brukt for lang til på å koble til. Sjekk loggene og restart programmet.
 websocket-report-question = Hjelp oss med å fikse dette ved å sende en feilrapport.

@@ -8,6 +8,12 @@
 websocket-connecting = Chargement...
 websocket-connection_lost = Connexion avec le serveur perdue. Reconnexion...
 websocket-connection_lost-desc = Il semble que le serveur { -app-name } ait planté. Vérifiez les logs et redémarrez le programme.
+startup-port-in-use = Port des trackers occupé
+startup-port-busy = Quittez l’application qui utilise ce port, puis réessayez.
+startup-slimevr-running = SlimeVR Server utilise ce port. Si vous le fermez, le suivi dans SlimeVR sera interrompu.
+startup-close-slimevr = Fermer SlimeVR Server et réessayer
+startup-closing-slimevr = Fermeture de SlimeVR Server…
+startup-close-slimevr-failed = Impossible de fermer SlimeVR Server. Fermez-le manuellement, puis réessayez.
 websocket-timedout = Impossible de se connecter au serveur
 websocket-timedout-desc = Il semble que le serveur { -app-name } ait planté ou que le délai d'attente ait expiré. Vérifiez les logs et redémarrez le programme.
 websocket-report-question = Aidez-nous à corriger ce problème en envoyant un rapport d'erreur.

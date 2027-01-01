@@ -8,6 +8,12 @@
 websocket-connecting = Serveriga ühendamine
 websocket-connection_lost = Ühendus serveriga on kaotatud. Ühenduse taastamine...
 websocket-connection_lost-desc = Paistab, et { -app-name } server jooksis kokku. Kontrollige logisid ja taaskäivitage programm.
+startup-port-in-use = Jälgijate port on hõivatud
+startup-port-busy = Sulgege seda porti kasutav rakendus ja proovige uuesti.
+startup-slimevr-running = Seda porti kasutab SlimeVR Server. Selle sulgemisel katkeb jälgimine SlimeVR-is.
+startup-close-slimevr = Sulge SlimeVR Server ja proovi uuesti
+startup-closing-slimevr = SlimeVR Serveri sulgemine…
+startup-close-slimevr-failed = SlimeVR Serverit ei õnnestunud sulgeda. Sulgege see käsitsi ja proovige uuesti.
 websocket-timedout = Serveriga ei õnnestunud ühendust luua
 websocket-timedout-desc = Paistab, et { -app-name } server jooksis kokku või ühendus aegus. Kontrollige logisid ja taaskäivitage programm.
 websocket-report-question = Aidake meil seda parandada, saates veateate.

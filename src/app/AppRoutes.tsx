@@ -99,15 +99,25 @@ export function renderSkeleton(
 
 function renderStartupFailure(runtime: AppRuntime, failure: StartupFailure): JSX.Element {
   const { store, router, nativeHandle, retryingStartup, retryStartup } = runtime;
+  const checking = () => runtime.slimeVrPid() === undefined;
+  const hasServer = () => runtime.slimeVrPid() != null;
+  const portBusy = () => (failure.stage === "udp-tracker-bind" && failure.addrInUse) || hasServer();
+  const closing = () => runtime.slimeVrClose() === "closing";
   return (
     <View class="flex-1 items-center justify-center p-6">
       <Card testID="startup-failure-card" class="w-full max-w-xl gap-4 p-6">
         <CardHeader>
           <View class="flex-row items-center gap-3">
             <Icon name="alert-triangle" size={24} tone="destructive" />
-            <CardTitle>{store.t("websocket-timedout")}</CardTitle>
+            <CardTitle class="min-w-0 shrink">
+              {store.t(portBusy() ? "startup-port-in-use" : checking() ? "websocket-connecting" : "websocket-timedout")}
+            </CardTitle>
           </View>
-          <CardDescription>{store.t("websocket-timedout-desc")}</CardDescription>
+          <If when={portBusy() || !checking()}>
+            <CardDescription accessibilityLiveRegion="polite">
+              {store.t(hasServer() ? "startup-slimevr-running" : portBusy() ? "startup-port-busy" : "websocket-timedout-desc")}
+            </CardDescription>
+          </If>
         </CardHeader>
         <View class="gap-2 rounded-lg bg-muted p-3">
           <View class="flex-row flex-wrap items-center gap-2">
@@ -118,18 +128,22 @@ function renderStartupFailure(runtime: AppRuntime, failure: StartupFailure): JSX
           </View>
           <Text class="text-(length:--type-xs) text-muted-foreground">{failure.message}</Text>
         </View>
+        <If when={runtime.slimeVrClose() === "failed"}>
+          <Text role="alert" class="text-(length:--type-sm) text-destructive">{store.t("startup-close-slimevr-failed")}</Text>
+        </If>
         <View class="flex-row flex-wrap gap-2">
           <Button
             testID="startup-retry"
-            variant="primary"
-            label={store.t("crash_screen-reload")}
-            disabled={retryingStartup() || !nativeHandle}
+            variant={hasServer() ? "secondary" : "primary"}
+            label={store.t(portBusy() || checking() ? "firmware_update-retry" : "crash_screen-reload")}
+            disabled={retryingStartup() || closing() || !nativeHandle}
             onPress={retryStartup}
           />
           <Button
             testID="startup-open-logs"
             variant="secondary"
             label={store.t("websocket-error-logs")}
+            disabled={closing()}
             onPress={() => {
               if (nativeHandle?.desktopShell) {
                 void nativeHandle.desktopShell.openLogsDirectory();
@@ -142,9 +156,24 @@ function renderStartupFailure(runtime: AppRuntime, failure: StartupFailure): JSX
             testID="startup-diagnostics"
             variant="ghost"
             label={store.t("settings-sidebar-logs")}
+            disabled={closing()}
             onPress={() => router.navigate("/settings/logs")}
           />
         </View>
+        <If when={checking() || hasServer()}>
+          <View class="min-h-8 pointer-coarse:min-h-10">
+            <If when={hasServer()}>
+              <Button
+                testID="startup-close-slimevr"
+                variant="primary"
+                label={store.t(closing() ? "startup-closing-slimevr" : "startup-close-slimevr")}
+                busy={closing()}
+                disabled={retryingStartup()}
+                onPress={() => void runtime.closeSlimeVrAndRetry(failure)}
+              />
+            </If>
+          </View>
+        </If>
       </Card>
     </View>
   );

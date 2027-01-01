@@ -8,6 +8,12 @@
 websocket-connecting = מתחבר לשרת
 websocket-connection_lost = החיבור לשרת אבד. מנסה להתחבר מחדש
 websocket-connection_lost-desc = נראה ששרת { -app-name } קרס. יש לבדוק את קובצי היומן ולהפעיל את התוכנה מחדש.
+startup-port-in-use = יציאת הגששים תפוסה
+startup-port-busy = יש לסגור את היישום שמשתמש ביציאה זו ולנסות שוב.
+startup-slimevr-running = היישום SlimeVR Server משתמש ביציאה זו. סגירתו תפסיק את המעקב ב־SlimeVR.
+startup-close-slimevr = סגירת SlimeVR Server וניסיון חוזר
+startup-closing-slimevr = כעת מתבצעת סגירה של SlimeVR Server…
+startup-close-slimevr-failed = לא ניתן לסגור את SlimeVR Server. יש לסגור אותו ידנית ולנסות שוב.
 websocket-timedout = לא ניתן להתחבר לשרת
 websocket-timedout-desc = נראה ששרת { -app-name } קרס או שחרג מזמן ההמתנה. יש לבדוק את קובצי היומן ולהפעיל את התוכנה מחדש.
 websocket-report-question = עזרו לנו לתקן זאת על ידי שליחת דוח שגיאות.

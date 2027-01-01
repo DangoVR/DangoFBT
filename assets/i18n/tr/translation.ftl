@@ -8,6 +8,12 @@
 websocket-connecting = Sunucuya bağlanılıyor...
 websocket-connection_lost = Sunucuyla bağlantı kesildi. Tekrar bağlanılmaya çalışılıyor...
 websocket-connection_lost-desc = { -app-name } sunucusu çöktü. Kayıtları kontrol edip programı yeniden başlat.
+startup-port-in-use = Takipçi bağlantı noktası kullanımda
+startup-port-busy = Bu bağlantı noktasını kullanan uygulamayı kapat ve tekrar dene.
+startup-slimevr-running = SlimeVR Server bu bağlantı noktasını kullanıyor. Programı kapatırsan SlimeVR'da takip kesilir.
+startup-close-slimevr = SlimeVR Server'ı kapat ve tekrar dene
+startup-closing-slimevr = SlimeVR Server kapatılıyor…
+startup-close-slimevr-failed = SlimeVR Server kapatılamadı. Programı elle kapat ve tekrar dene.
 websocket-timedout = Sunucuya bağlanılamadı
 websocket-timedout-desc = { -app-name } sunucusu çöktü veya zaman aşımına uğradı. Kayıtları kontrol et ve programı yeniden başlat.
 websocket-report-question = Hata raporu göndererek bunu düzeltmemize yardımcı ol.

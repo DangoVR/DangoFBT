@@ -8,6 +8,12 @@
 websocket-connecting = Đang kết nối với máy chủ
 websocket-connection_lost = Kết nối với máy chủ đã mất. Đang kết nối lại...
 websocket-connection_lost-desc = Máy chủ { -app-name } bị dừng. Hãy kiểm tra nhật ký logs và khởi động lại chương trình.
+startup-port-in-use = Cổng dành cho tracker đang được sử dụng
+startup-port-busy = Đóng ứng dụng đang dùng cổng này rồi thử lại.
+startup-slimevr-running = SlimeVR Server đang dùng cổng này. Nếu bạn đóng ứng dụng, việc theo dõi chuyển động trong SlimeVR sẽ bị gián đoạn.
+startup-close-slimevr = Đóng SlimeVR Server và thử lại
+startup-closing-slimevr = Đang đóng SlimeVR Server…
+startup-close-slimevr-failed = Không thể đóng SlimeVR Server. Hãy đóng ứng dụng theo cách thủ công rồi thử lại.
 websocket-timedout = Không thể tìm thấy máy chủ
 websocket-timedout-desc = Có vẻ như máy chủ { -app-name } đã bị sập hoặc hết thời gian chờ. Vui lòng kiểm tra nhật ký logs và khởi động lại chương trình.
 websocket-report-question = Hãy gửi báo cáo lỗi để giúp chúng tôi khắc phục sự cố này.

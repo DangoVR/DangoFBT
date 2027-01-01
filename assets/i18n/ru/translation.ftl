@@ -8,6 +8,12 @@
 websocket-connecting = Загрузка...
 websocket-connection_lost = Произошел сбой сервера!
 websocket-connection_lost-desc = Похоже, что произошел сбой сервера { -app-name }. Проверьте логи и перезапустите программу
+startup-port-in-use = Порт трекеров занят
+startup-port-busy = Закройте приложение, которое использует этот порт, и повторите попытку.
+startup-slimevr-running = Этот порт использует SlimeVR Server. Если закрыть его, отслеживание в SlimeVR прервётся.
+startup-close-slimevr = Закрыть SlimeVR Server и повторить попытку
+startup-closing-slimevr = Завершение работы SlimeVR Server…
+startup-close-slimevr-failed = Не удалось закрыть SlimeVR Server. Закройте его вручную и повторите попытку.
 websocket-timedout = Не удалось подключиться к серверу
 websocket-timedout-desc = Похоже, что произошел сбой сервера { -app-name } или превышено время ожидания. Проверьте логи и перезапустите программу
 websocket-report-question = Помогите нам исправить это, отправив отчёт об ошибке.

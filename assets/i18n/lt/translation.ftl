@@ -8,6 +8,12 @@
 websocket-connecting = Įkeliama...
 websocket-connection_lost = Įvyko techninė klaida!
 websocket-connection_lost-desc = Panašu, kad įvyko techninė klaida { -app-name } serveryje. Patikrinkite log'us ir bandykite jį perkrauti.
+startup-port-in-use = Sekiklių prievadas užimtas
+startup-port-busy = Uždarykite šį prievadą naudojančią programą ir bandykite dar kartą.
+startup-slimevr-running = Šį prievadą naudoja „SlimeVR Server“. Jei uždarysite šią programą, sekimas per „SlimeVR“ nutrūks.
+startup-close-slimevr = Uždaryti „SlimeVR Server“ ir bandyti dar kartą
+startup-closing-slimevr = Uždaroma „SlimeVR Server“…
+startup-close-slimevr-failed = Nepavyko uždaryti „SlimeVR Server“. Uždarykite programą rankiniu būdu ir bandykite dar kartą.
 websocket-timedout = Nepavyko susisiekti su serveriu
 websocket-timedout-desc = Panašu, kad { -app-name } serveris užstrigo. Patikrinkite log'us ir bandykite jį perkrauti.
 websocket-report-question = Padėkite mums tai ištaisyti atsiųsdami klaidos ataskaitą.

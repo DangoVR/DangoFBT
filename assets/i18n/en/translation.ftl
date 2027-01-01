@@ -11,6 +11,12 @@
 websocket-connecting = Loading...
 websocket-connection_lost = The server crashed!
 websocket-connection_lost-desc = It looks like the { -app-name } server crashed. Check the logs and restart the program.
+startup-port-in-use = Tracker port in use
+startup-port-busy = Close the app using this port, then try again.
+startup-slimevr-running = SlimeVR Server is using this port. Closing it will interrupt tracking in SlimeVR.
+startup-close-slimevr = Close SlimeVR Server and retry
+startup-closing-slimevr = Closing SlimeVR Server…
+startup-close-slimevr-failed = Could not close SlimeVR Server. Quit it manually, then try again.
 websocket-timedout = Could not connect to the server
 websocket-timedout-desc = It looks like the { -app-name } server crashed or timed out. Check the logs and restart the program.
 websocket-report-question = Help us fix this by sending an error report.

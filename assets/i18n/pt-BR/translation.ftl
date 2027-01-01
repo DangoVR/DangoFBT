@@ -8,6 +8,12 @@
 websocket-connecting = Carregando...
 websocket-connection_lost = O servidor parou de funcionar!
 websocket-connection_lost-desc = Parece que o servidor do { -app-name } parou de funcionar. Verifique os logs e reinicie o programa.
+startup-port-in-use = Porta dos rastreadores em uso
+startup-port-busy = Feche o aplicativo que está usando esta porta e tente novamente.
+startup-slimevr-running = O SlimeVR Server está usando esta porta. Se você fechar o programa, o rastreamento no SlimeVR será interrompido.
+startup-close-slimevr = Fechar o SlimeVR Server e tentar novamente
+startup-closing-slimevr = Fechando o SlimeVR Server…
+startup-close-slimevr-failed = Não foi possível fechar o SlimeVR Server. Feche o programa manualmente e tente novamente.
 websocket-timedout = Não foi possível conectar-se ao servidor
 websocket-timedout-desc = Parece que o servidor do { -app-name } parou de funcionar ou atingiu o tempo limite. Verifique os logs e reinicie o programa.
 websocket-report-question = Ajude-nos a corrigir isso enviando um relatório de erro.

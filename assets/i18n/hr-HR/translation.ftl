@@ -8,6 +8,12 @@
 websocket-connecting = Učitavanje...
 websocket-connection_lost = Poslužitelj se srušio!
 websocket-connection_lost-desc = Čini se da se { -app-name } poslužitelj srušio. Provjerite zapisnike i ponovno pokrenite program.
+startup-port-in-use = Priključak za tragače je zauzet
+startup-port-busy = Zatvorite aplikaciju koja koristi ovaj priključak i pokušajte ponovno.
+startup-slimevr-running = SlimeVR Server koristi ovaj priključak. Ako ga zatvorite, praćenje u aplikaciji SlimeVR će se prekinuti.
+startup-close-slimevr = Zatvori SlimeVR Server i pokušaj ponovno
+startup-closing-slimevr = Zatvaranje programa SlimeVR Server…
+startup-close-slimevr-failed = Nije moguće zatvoriti SlimeVR Server. Zatvorite ga ručno i pokušajte ponovno.
 websocket-timedout = Nije moguće povezati se s poslužiteljem
 websocket-timedout-desc = Čini se da se { -app-name } poslužitelj srušio ili je isteklo vrijeme čekanja. Provjerite zapisnike i ponovno pokrenite program.
 websocket-report-question = Pomozite nam riješiti ovaj problem slanjem izvješća o pogrešci.
