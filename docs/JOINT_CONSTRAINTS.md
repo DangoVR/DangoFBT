@@ -103,6 +103,8 @@ When you pull a leg back, the correction fades gradually so the other ankle does
 
 As the tracked torso approaches horizontal, the solver fades out extra knee spacing and reduces the influence of thigh rotations on the spine. A pillow can tilt the headset without changing this decision. The standing and bent lower-leg alignment settings still apply.
 
+When you lie on your back or stomach, the chest and pelvis determine how much sideways hip tilt to correct. The thighs help distinguish tracker misalignment from a real sideways bend. Raising one leg leaves the other as the heading reference. When both knees point up, the solver uses the axes around which the thighs bend.
+
 When you lie face down with your legs extended, floor clipping lifts the leg from the hip so the toes can clear the floor without bending the knee. **Foot Shift** still places the ankle relative to the shin. With a nonzero shift, the line from knee to ankle can look angled even when the thigh and shin trackers agree.
 
 With joint limits on, a nearly straight, horizontal leg can show a sideways kink when the thigh and shin disagree. The solver leaves the first 6° alone and shares the correction between the two segments, up to 3° each. It does not pull the legs together. The correction fades as you raise, bend or cross a leg, or roll onto your side. A measured knee or ankle position takes priority.

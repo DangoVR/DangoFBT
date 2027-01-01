@@ -69,6 +69,9 @@ suffixes:
   constraints oppose each other; kept the pelvis steady during seated leg lifts without
   misclassifying hanging shins as kneeling; preserved thigh and calf clearance when retargeting
   side-lying poses without widening hip sockets or pulling crossed feet apart.
+- Fixed an issue with joint limits enabled that could make your hips rock or turn as you raised
+  or lowered a leg while lying on your back or stomach. This could happen when your chest and
+  hips faced different directions.
 - Improved step calibration recovery: separated stance, step, and recording timeouts, discarded
   short shuffles, restarted the active motion after a head turn or tilt, let quiet HID trackers
   rejoin without reusing stale poses across gaps, and preserved valid per-side guided
