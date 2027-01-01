@@ -887,17 +887,20 @@ fn opposing_extended_legs_reduce_together_as_contact_builds() {
     }
 }
 
+fn rotate_rig(bones: &mut [BoneState; BONE_COUNT], rotation: Rotation<WorldSpace, WorldSpace>) {
+    for bone in bones {
+        bone.head = rotation.rotate_point(bone.head);
+        bone.tail = rotation.rotate_point(bone.tail);
+        bone.rotation = rotation * bone.rotation;
+        bone.geometric_orientation = rotation * bone.geometric_orientation;
+        bone.output_orientation = rotation * bone.output_orientation;
+    }
+}
+
 #[test]
 fn widths_follow_local_lateral_axes_and_leave_the_tracked_wrist_fixed() {
     let mut bones = rig([0.0; 4], [[0.0; 2]; 2], 0.0);
-    let yaw = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::Y, FRAC_PI_2);
-    for bone in &mut bones {
-        bone.head = yaw.rotate_point(bone.head);
-        bone.tail = yaw.rotate_point(bone.tail);
-        bone.rotation = yaw * bone.rotation;
-        bone.geometric_orientation = yaw * bone.geometric_orientation;
-        bone.output_orientation = yaw * bone.output_orientation;
-    }
+    rotate_rig(&mut bones, Rotation::from_axis_angle(Vector::Y, FRAC_PI_2));
     let wrist = bones[LeftLowerArm.index()].tail + Vector::Y.scale(0.03);
     let p = GameProportions {
         hip_percent: 80,
@@ -1289,14 +1292,7 @@ fn anti_knee_crossing_preserves_uncrossed_legs_and_leaves_physical_crossing_inta
             bones[foot.index()] = segment(ankle, 0.07, 0.12, 0.0);
         }
         if yaw_rad != 0.0 {
-            let yaw = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::Y, yaw_rad);
-            for bone in &mut bones {
-                bone.head = yaw.rotate_point(bone.head);
-                bone.tail = yaw.rotate_point(bone.tail);
-                bone.rotation = yaw * bone.rotation;
-                bone.geometric_orientation = yaw * bone.geometric_orientation;
-                bone.output_orientation = yaw * bone.output_orientation;
-            }
+            rotate_rig(&mut bones, Rotation::from_axis_angle(Vector::Y, yaw_rad));
         }
         bones
     };
@@ -1576,6 +1572,107 @@ fn ankle_height_and_shift_move_ankle_and_foot_along_shin_local_axes() {
     assert!(collapsed.limbs[3].unwrap().is_some());
 }
 
+fn side_rest(roll: f32, ankle_gap: f32) -> [BoneState; BONE_COUNT] {
+    let mut bones = rig([0.0; 4], [[0.0; 2]; 2], 0.0);
+    let hip = bones[Hip.index()].tail;
+    for (side, [upper, lower]) in LEGS.into_iter().enumerate() {
+        let sign = if side == 0 { -1.0 } else { 1.0 };
+        let socket = hip + Vector::X.scale(sign * 0.12);
+        // Stagger the knees along the shin axis, so the closest calf points are at different heights.
+        let span = |dx: f32, pitch: f32| {
+            let yz = (0.4 * 0.4 - dx * dx).sqrt();
+            Vector::new(dx, -yz * pitch.cos(), -yz * pitch.sin())
+        };
+        let knee = socket + span(-sign * 0.03, 1.09 + sign * 0.18);
+        let ankle = knee + span(sign * (0.5 * ankle_gap - 0.09), 1.09 - FRAC_PI_2);
+        for (bone, head, tail) in [(upper, socket, knee), (lower, knee, ankle)] {
+            let rot = Rotation::from_two_vectors(Vector::new(0.0, -1.0, 0.0), tail - head);
+            bones[bone.index()] = BoneState::new(head, tail, rot);
+        }
+        bones[[LeftFoot, RightFoot][side].index()] = segment(ankle, 0.07, 0.12, 0.0);
+    }
+    let yaw = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::Y, 0.83);
+    rotate_rig(&mut bones, yaw * Rotation::from_axis_angle(Vector::Z, roll));
+    bones
+}
+
+#[test]
+fn narrow_hips_keep_free_side_rest_knees_and_staggered_calves_apart() {
+    let p = GameProportions {
+        hip_percent: 80,
+        torso_percent: 81,
+        ..length(96)
+    };
+    for roll in [-1.05, 1.05] {
+        let bones = side_rest(roll, 0.12);
+        let lateral = bones[Hip.index()].rotation.rotate_vector(Vector::X);
+        let pose = game_pose(&bones, [None; 2], [FREE; 2], p);
+        let [lh, lk, la] = pose.limbs[2].unwrap().unwrap();
+        let [rh, rk, ra] = pose.limbs[3].unwrap().unwrap();
+        near(lateral.dot(rh - lh), 0.24 * 0.80);
+        for length in [
+            lh.distance(lk),
+            lk.distance(la),
+            rh.distance(rk),
+            rk.distance(ra),
+        ] {
+            near(length, 0.40 * 0.96);
+        }
+        let gap = lateral.dot(rk - lk);
+        assert!((gap - 0.18).abs() < 0.015, "roll={roll} knee gap={gap}");
+        let shin = la - lk;
+        let nearest = lk + shin.scale(((ra - lk).dot(shin) / shin.length_sq()).clamp(0.0, 1.0));
+        assert!(nearest.distance(ra) > 0.11, "roll={roll} calves too close");
+    }
+}
+
+#[test]
+fn rolling_onto_one_side_preserves_loaded_contacts() {
+    let p = GameProportions {
+        hip_percent: 80,
+        ..Default::default()
+    };
+    let kneeling = GameSupport {
+        knee: 1.0,
+        foot: 0.0,
+    };
+    for (support, joint) in [(PLANTED, 2), (kneeling, 1)] {
+        for roll in [0.0, 0.6, 1.05] {
+            let bones = side_rest(roll, 0.12);
+            let pose = game_pose(&bones, [None; 2], [support, FREE], p);
+            let measured = bones[LEGS[0][joint - 1].index()].tail;
+            let mapped = pose.limbs[2].unwrap().unwrap()[joint];
+            assert!(mapped.distance(measured) <= CONTACT_TOLERANCE + 1e-5);
+        }
+    }
+}
+
+#[test]
+fn side_rest_releases_smoothly_as_the_ankles_cross() {
+    let p = GameProportions {
+        hip_percent: 80,
+        ..length(96)
+    };
+    let mut previous: Option<[Position; 4]> = None;
+    for mm in (-140_i16..=120).rev() {
+        let bones = side_rest(1.05, f32::from(mm) * 0.001);
+        let pose = game_pose(&bones, [None; 2], [FREE; 2], p);
+        let [_, lk, la] = pose.limbs[2].unwrap().unwrap();
+        let [_, rk, ra] = pose.limbs[3].unwrap().unwrap();
+        let joints = [lk, la, rk, ra];
+        if let Some(last) = previous {
+            for (a, b) in joints.into_iter().zip(last) {
+                assert!(a.distance(b) < 0.003, "jump at ankle gap {mm} mm");
+            }
+        }
+        previous = Some(joints);
+        if mm == -140 {
+            let lateral = bones[Hip.index()].rotation.rotate_vector(Vector::X);
+            assert!(lateral.dot(ra - la) < -0.10);
+        }
+    }
+}
+
 #[test]
 fn lifted_side_by_side_legs_stay_uncrossed_at_ankles_while_crossed_and_kicks_remain_intact() {
     let supine_lift = |knee_x: f32, ankle_x: f32, knee_bend: f32, yaw_rad: f32| {
@@ -1610,14 +1707,7 @@ fn lifted_side_by_side_legs_stay_uncrossed_at_ankles_while_crossed_and_kicks_rem
             bones[foot.index()] = segment(ankle, 0.07, 0.12, 0.0);
         }
         if yaw_rad != 0.0 {
-            let yaw = Rotation::<WorldSpace, WorldSpace>::from_axis_angle(Vector::Y, yaw_rad);
-            for bone in &mut bones {
-                bone.head = yaw.rotate_point(bone.head);
-                bone.tail = yaw.rotate_point(bone.tail);
-                bone.rotation = yaw * bone.rotation;
-                bone.geometric_orientation = yaw * bone.geometric_orientation;
-                bone.output_orientation = yaw * bone.output_orientation;
-            }
+            rotate_rig(&mut bones, Rotation::from_axis_angle(Vector::Y, yaw_rad));
         }
         bones
     };

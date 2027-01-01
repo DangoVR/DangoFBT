@@ -548,12 +548,12 @@ fn apply_leg_separation(
     let deficit = phys_ksep.min(gap) - game_ksep;
     if deficit > 0.0 && phys_ksep > -gap {
         let correction = deficit * smoothstep(-gap, 0.0, phys_ksep);
-        restore_knee_separation(chains, legs, hip_right, correction);
+        restore_knee_separation(chains, legs, hip_right, correction, 1.0);
     }
     let phys_adiff = legs[1].phys_ankle - legs[0].phys_ankle;
     let phys_asep = hip_right.dot(phys_adiff);
-    let eff_ankle = |i: usize| chains[i][2] + legs[i].shin_offset.scale(fractions[i]);
-    let game_asep = hip_right.dot(eff_ankle(1) - eff_ankle(0));
+    let offset = [0, 1].map(|i| legs[i].shin_offset.scale(fractions[i]));
+    let game_asep = hip_right.dot((chains[1][2] + offset[1]) - (chains[0][2] + offset[0]));
     let sagittal = (phys_adiff - hip_right.scale(phys_asep)).length();
     let proximity = smoothstep(0.25, 0.12, sagittal);
     let ankle_gap = 0.10;
@@ -562,6 +562,51 @@ fn apply_leg_separation(
         let correction = ankle_deficit * smoothstep(-gap, 0.0, phys_asep) * proximity;
         restore_ankle_separation(chains, legs, hip_right, correction);
     }
+
+    // On one side the legs can stack even when staggered knees and ankles are well apart.
+    let roll = smoothstep(0.35, 0.8, hip_right.0[1].abs());
+    if roll == 0.0 || phys_ksep <= gap {
+        return;
+    }
+    let width = hip_right.dot(chains[1][0] - chains[0][0]);
+    let knee_gap = hip_right.dot(chains[1][1] - chains[0][1]);
+    let loss = phys_ksep.min(width) - knee_gap.max(gap);
+    let load = legs
+        .iter()
+        .map(|leg| leg.support.knee.max(leg.effective_foot()))
+        .fold(0.0_f32, f32::max);
+    if loss <= 0.0 || load >= 1.0 {
+        return;
+    }
+
+    // Use the scaled hip span for clearance, with narrower calves than thighs.
+    let [[lh, lk, la], [rh, rk, ra]] = *chains;
+    let thigh_gap = segment_gap(lh, lk, rh, rk);
+    let calf_gap = segment_gap(lk, la + offset[0], rk, ra + offset[1]);
+    let close = smoothstep(1.25, 0.85, thigh_gap.min(1.5 * calf_gap) / width);
+    let correction = loss * close * roll * (1.0 - load);
+    if correction > 0.0 {
+        // Swivel instead of uncrossing the feet as the ankles come together.
+        let follow = smoothstep(0.0, ankle_gap, phys_asep);
+        restore_knee_separation(chains, legs, hip_right, correction, follow);
+    }
+}
+
+fn segment_gap(a: Position, b: Position, c: Position, d: Position) -> f32 {
+    let u = b - a;
+    let v = d - c;
+    let w = a - c;
+    let uu = u.length_sq().max(1e-12);
+    let vv = v.length_sq().max(1e-12);
+    let uv = u.dot(v);
+    let uw = u.dot(w);
+    let vw = v.dot(w);
+    // Clamp the closest pair to the finite segments, including parallel overlap.
+    let det = (uu * vv - uv * uv).max(1e-12);
+    let s = ((uv * vw - vv * uw) / det).clamp(0.0, 1.0);
+    let t = ((vw + uv * s) / vv).clamp(0.0, 1.0);
+    let s = ((uv * t - uw) / uu).clamp(0.0, 1.0);
+    (w + u.scale(s) - v.scale(t)).length()
 }
 
 fn restore_knee_separation(
@@ -569,6 +614,7 @@ fn restore_knee_separation(
     legs: &[Leg; 2],
     hip_right: Span,
     correction: f32,
+    ankle_follow: f32,
 ) {
     let eff_foot = legs.each_ref().map(Leg::effective_foot);
     let mobility = legs.each_ref().map(|leg| 1.0 - leg.support.knee);
@@ -582,7 +628,7 @@ fn restore_knee_separation(
             return need;
         }
         let outward = hip_right.scale(if side == 0 { -1.0 } else { 1.0 });
-        let free_need = need * (1.0 - eff_foot[side]);
+        let free_need = need * (1.0 - eff_foot[side]) * ankle_follow;
         let achieved = abduct_free_leg(&mut chains[side], outward, free_need);
         let swivel_need = (need - achieved).max(0.0);
         let swivel =
