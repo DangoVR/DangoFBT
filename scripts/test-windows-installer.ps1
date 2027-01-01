@@ -1887,6 +1887,30 @@ exit 1
                 Assert-Condition ($mismatchProc.ExitCode -ne 0) "/APPUPDATE=1 with mismatched /DIR must fail"
                 Assert-Condition (Test-Path -LiteralPath (Join-Path $installDir "$testAppName.exe")) "Failed /APPUPDATE=1 must leave existing install intact"
 
+                # Seed NSH Fast OTA artifacts before Main -> Beta channel downgrade to verify
+                # CurStepChanged(ssPostInstall) removes superseded app packages while preserving
+                # extensions, disabled extensions, trust store, staging, and storage.json.
+                foreach ($dir in @(
+                    (Join-Path $testAppDataDir "updates\extensions\ext1"),
+                    (Join-Path $testAppDataDir "updates\extensions-disabled\ext2"),
+                    (Join-Path $testAppDataDir "updates\trust"),
+                    (Join-Path $testAppDataDir "updates\staging"),
+                    (Join-Path $testAppDataDir "updates\packages\pkg1")
+                )) {
+                    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+                }
+                [IO.File]::WriteAllText((Join-Path $testAppDataDir "storage.json"), '{"nsh":true}', $utf8NoBomTest)
+                [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\extensions\ext1\current.nshpkg"), "ext1-pkg", $utf8NoBomTest)
+                [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\extensions-disabled\ext2\current.nshpkg"), "ext2-pkg", $utf8NoBomTest)
+                [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\trust\nsh-trust.json"), '{"trusted":true}', $utf8NoBomTest)
+                [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\staging\keep.bin"), "staging", $utf8NoBomTest)
+                [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\packages\pkg1\payload.bin"), "pkg-payload", $utf8NoBomTest)
+                [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\current.nshpkg"), "cur-main", $utf8NoBomTest)
+                [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\next.nshpkg"), "next-main", $utf8NoBomTest)
+                [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\trying-42.nshpkg"), "trying-main", $utf8NoBomTest)
+                [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\next-abc.nshpkg.part"), "part-main", $utf8NoBomTest)
+                [IO.File]::WriteAllText((Join-Path $testAppDataDir "updates\patch-abc.nshpatch"), "patch-main", $utf8NoBomTest)
+
                 $backToBeta = Start-Process -FilePath $setupA -ArgumentList @(
                     '/APPUPDATE=1', '/SP-', '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
                     '/NOCLOSEAPPLICATIONS', '/NORESTARTAPPLICATIONS', '/RESTARTEXITCODE=3010'
@@ -1896,7 +1920,18 @@ exit 1
                 Assert-Condition ($beta.version -eq "26.12.0-beta.2" -and $beta.build -eq 2) "Setup must allow a lower target build"
                 Assert-Condition ((Get-Content -LiteralPath (Join-Path $installDir "drivers\current.txt") -Raw).Trim() -eq $buildA) "Beta must select its own driver"
                 Assert-Condition (Test-Path -LiteralPath (Join-Path $installDir "drivers\install.pending")) "Channel changes must preserve driver preferences"
-                Write-Host "Isolated live Inno Setup Beta -> Main -> Beta passed." -ForegroundColor Green
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\current.nshpkg"))) "Setup install must clear stale Fast OTA current.nshpkg"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\next.nshpkg"))) "Setup install must clear stale Fast OTA next.nshpkg"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\trying-42.nshpkg"))) "Setup install must clear stale Fast OTA trying-*.nshpkg"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\next-abc.nshpkg.part"))) "Setup install must clear stale Fast OTA next-*.nshpkg.part"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\patch-abc.nshpatch"))) "Setup install must clear stale Fast OTA patch-*.nshpatch"
+                Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\packages"))) "Setup install must clear stale Fast OTA updates\packages"
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $testAppDataDir "storage.json") -PathType Leaf) "Setup install must preserve NSH storage.json"
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\extensions\ext1\current.nshpkg") -PathType Leaf) "Setup install must preserve NSH updates\extensions"
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\extensions-disabled\ext2\current.nshpkg") -PathType Leaf) "Setup install must preserve NSH updates\extensions-disabled"
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\trust\nsh-trust.json") -PathType Leaf) "Setup install must preserve NSH updates\trust"
+                Assert-Condition (Test-Path -LiteralPath (Join-Path $testAppDataDir "updates\staging\keep.bin") -PathType Leaf) "Setup install must preserve NSH updates\staging"
+                Write-Host "Isolated live Inno Setup Beta -> Main -> Beta (including post-install OTA cache cleanup) passed." -ForegroundColor Green
 
                 function Seed-SandboxedConfigDir {
                     param(

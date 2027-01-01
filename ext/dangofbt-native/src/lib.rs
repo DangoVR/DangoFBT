@@ -17,6 +17,12 @@ mod linux_pointer;
 #[cfg(target_os = "linux")]
 mod linux_single_instance;
 pub mod nsh_exports;
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, any(feature = "windows-desktop", test))
+))]
+mod shell_reconcile;
 #[cfg(all(windows, feature = "windows-desktop"))]
 mod windows_single_instance;
 
@@ -37,6 +43,14 @@ fn native(registry: &mut nsh_core::element::Registry) {
     ios_hid::register_mobile_hooks();
     #[cfg(target_os = "linux")]
     linux_single_instance::enforce_before_launch(APP_ID);
+    #[cfg(target_os = "linux")]
+    if !nsh_core::element::DECLARATIONS && !std::env::args_os().any(|arg| arg == "--overlay") {
+        shell_reconcile::reconcile_before_launch(false);
+    }
+    #[cfg(target_os = "macos")]
+    if !nsh_core::element::DECLARATIONS {
+        shell_reconcile::reconcile_before_launch(true);
+    }
     #[cfg(target_os = "linux")]
     linux_pointer::install();
 
@@ -68,6 +82,7 @@ pub extern "C" fn dangofbt_main() -> i32 {
     if windows_single_instance::try_forward(APP_ID) {
         return 0;
     }
+    shell_reconcile::reconcile_before_launch(false);
 
     use nsh_base::parts::{Part, core, fields, overlays, select};
 

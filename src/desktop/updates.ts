@@ -872,6 +872,9 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
   let stagedPackageOffer: UpdateOffer | null = null;
   let packageOpQueue: Promise<void> = Promise.resolve();
   let extensionOpQueue: Promise<void> = Promise.resolve();
+  // Serializes only nsh/updater Kind::Update operations (download/install/restart) so they
+  // never collide on nsh-core's Found mutex while keeping Kind::Check decoupled.
+  let nshUpdateOpQueue: Promise<void> = Promise.resolve();
   let latestExtGeneration = 0;
   const stagedExtensionBuilds = new Map<string, number>();
   const inFlightExtensionPromises = new Map<string, Promise<void>>();
@@ -1031,6 +1034,12 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
   function enqueuePackageOp<T>(fn: () => Promise<T>): Promise<T> {
     const run = packageOpQueue.then(fn, fn);
     packageOpQueue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  function enqueueNshUpdateOp<T>(fn: () => Promise<T>): Promise<T> {
+    const run = nshUpdateOpQueue.then(fn, fn);
+    nshUpdateOpQueue = run.then(() => undefined, () => undefined);
     return run;
   }
 
@@ -1441,6 +1450,8 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
 
         const url = `${origin}/${encodeURIComponent(id)}/latest.json`;
         try {
+          await nshUpdateOpQueue;
+          if (isExtensionRunStale(extGeneration, expectedChannel)) return;
           const available = await updater.checkForExtension!(id, { url, locale: targetLocale });
           if (isExtensionRunStale(extGeneration, expectedChannel)) return;
           if (
@@ -1509,8 +1520,11 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
         try {
           let downloaded = false;
           try {
-            await updater.downloadExtension(extUpdate);
-            downloaded = true;
+            downloaded = await enqueueNshUpdateOp(async () => {
+              if (isExtensionRunStale(extGeneration, expectedChannel)) return false;
+              await updater.downloadExtension!(extUpdate);
+              return true;
+            });
           } catch {
             // Best-effort extension staging never fails app update checks.
           }
@@ -1634,6 +1648,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
         const shellPromise = options.session.checkAppUpdate(targetChannel, targetLocale);
         const pkgPromise: Promise<PackageUpdate | null> = pkgOpts !== null && updater.checkForPackage
           ? enqueuePackageOp(async () => {
+              await nshUpdateOpQueue;
               if (generation !== checkGeneration || hasPendingChannelInvalidation(targetChannel)) {
                 return null;
               }
@@ -1772,7 +1787,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
           | { readonly kind: "downloaded"; readonly version: string; readonly build: number }
           | { readonly kind: "mismatched"; readonly rechecked: PackageUpdate | null }
           | { readonly kind: "invalidated" }
-        >(async () => {
+        >(() => enqueueNshUpdateOp(async () => {
           if (hasPendingChannelInvalidation(current.channel)) {
             return { kind: "invalidated" };
           }
@@ -1795,7 +1810,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
           }
           await updater.downloadPackage!(onProgress);
           return { kind: "downloaded", version: recheckedVersion, build: recheckedBuild };
-        });
+        }));
 
         if (pkgOutcome.kind === "invalidated") {
           return false;
@@ -1860,6 +1875,13 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
         const abortController = new AbortController();
         activeAbortController = abortController;
         const locale = untracked(() => options.locale());
+        await nshUpdateOpQueue;
+        if (hasPendingChannelInvalidation(current.channel)) return false;
+        if (downloadCancelled || abortController.signal.aborted) {
+          progress.set(null);
+          phase.set("available");
+          return false;
+        }
         const candidate = await updater.checkForUpdate(current.channel === "stable"
           ? { locale }
           : { channel: current.channel, locale }).catch((cause: unknown) => {
@@ -1894,7 +1916,15 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
           phase.set("available");
           return false;
         }
-        await updater.downloadUpdate(onProgress, { signal: abortController.signal });
+        await enqueueNshUpdateOp(async () => {
+          if (downloadCancelled || abortController.signal.aborted) {
+            const abortErr = new Error("download cancelled") as Error & { code?: string };
+            abortErr.name = "AbortError";
+            abortErr.code = "ABORT_ERR";
+            throw abortErr;
+          }
+          await updater.downloadUpdate(onProgress, { signal: abortController.signal });
+        });
       }
       if (hasPendingChannelInvalidation(current.channel)) return false;
       if (downloadCancelled) {
@@ -2042,7 +2072,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
         }
         persistPendingAppUpdate({ version: current.version, channel: current.channel });
         try {
-          await updater.restartToPackage();
+          await enqueueNshUpdateOp(() => updater.restartToPackage!());
           handoffCommitted = true;
         } catch (cause) {
           persistPendingAppUpdate(null);
@@ -2136,7 +2166,7 @@ export function createAppUpdateController(options: AppUpdateControllerOptions): 
         // failures leave tracking running without disruption.
         persistPendingAppUpdate({ version: current.version, channel: current.channel });
         try {
-          await updater.installAndRestart();
+          await enqueueNshUpdateOp(() => updater.installAndRestart());
           handoffCommitted = true;
         } catch (cause) {
           persistPendingAppUpdate(null);

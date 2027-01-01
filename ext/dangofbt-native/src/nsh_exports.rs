@@ -1,6 +1,6 @@
 //! NSH modules and classes exported to TSX by `dangofbt-native`.
 
-mod app_updater;
+pub(crate) mod app_updater;
 mod channel_backup;
 mod config_backup;
 mod device_firmware;

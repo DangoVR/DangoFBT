@@ -17,7 +17,7 @@ pub(super) const DRIVERS_CURRENT_REL: &str = "drivers/current.txt";
 pub(super) const MAX_EXTRA_USER_ENTRIES: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::nsh_exports) enum TargetOs {
+pub(crate) enum TargetOs {
     Windows,
     Linux,
     MacOs,
@@ -27,7 +27,7 @@ pub(in crate::nsh_exports) enum TargetOs {
 }
 
 impl TargetOs {
-    pub(in crate::nsh_exports) const fn current() -> Self {
+    pub(crate) const fn current() -> Self {
         if cfg!(target_os = "windows") {
             Self::Windows
         } else if cfg!(target_os = "linux") {
@@ -579,7 +579,7 @@ pub(super) fn resolve_current_exe_dir() -> Option<PathBuf> {
     cleaned.parent().map(Path::to_path_buf)
 }
 
-pub(in crate::nsh_exports) fn resources_dir_for_exe_dir(os: TargetOs, exe_dir: &Path) -> PathBuf {
+pub(crate) fn resources_dir_for_exe_dir(os: TargetOs, exe_dir: &Path) -> PathBuf {
     if os == TargetOs::MacOs
         && let Some(contents) = exe_dir.parent()
         && exe_dir.file_name().is_some_and(|name| name == "MacOS")

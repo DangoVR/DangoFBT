@@ -1347,33 +1347,23 @@ begin
     Log('Preserved non-empty application directory: ' + AppDir);
 end;
 
-procedure CleanupNshUpdatesDir(const NshUpdatesDir: String; const IncludeAppUpdateArtifacts: Boolean);
+procedure TryDeleteMatchingFilesLogged(const Dir, Pattern: String);
 var
   FindRec: TFindRec;
-  TryingFiles: TArrayOfString;
+  MatchedFiles: TArrayOfString;
   I, Count: Integer;
 begin
-  if IncludeAppUpdateArtifacts then
-  begin
-    TryDelTreeLogged(NshUpdatesDir + '\staging');
-    TryDeleteFileLogged(NshUpdatesDir + '\last-update-error.log');
-  end;
-  TryDelTreeLogged(NshUpdatesDir + '\packages');
-  TryDeleteFileLogged(NshUpdatesDir + '\current.nshpkg');
-  TryDeleteFileLogged(NshUpdatesDir + '\next.nshpkg');
-  TryDeleteFileLogged(NshUpdatesDir + '\trying.nshpkg');
-  TryDeleteFileLogged(NshUpdatesDir + '\lock');
-
-  SetArrayLength(TryingFiles, 0);
+  SetArrayLength(MatchedFiles, 0);
   Count := 0;
-  if FindFirst(NshUpdatesDir + '\trying-*.nshpkg', FindRec) then
+  if FindFirst(Dir + '\' + Pattern, FindRec) then
   begin
     try
       repeat
-        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+        if ((FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0) and
+           ((FindRec.Attributes and FILE_ATTR_REPARSE_POINT) = 0) then
         begin
-          SetArrayLength(TryingFiles, Count + 1);
-          TryingFiles[Count] := NshUpdatesDir + '\' + FindRec.Name;
+          SetArrayLength(MatchedFiles, Count + 1);
+          MatchedFiles[Count] := Dir + '\' + FindRec.Name;
           Count := Count + 1;
         end;
       until not FindNext(FindRec);
@@ -1382,7 +1372,47 @@ begin
     end;
   end;
   for I := 0 to Count - 1 do
-    TryDeleteFileLogged(TryingFiles[I]);
+    TryDeleteFileLogged(MatchedFiles[I]);
+end;
+
+procedure CleanupNshUpdatesDir(const NshUpdatesDir: String; const IncludeAppUpdateArtifacts: Boolean);
+begin
+  if not DirExists(NshUpdatesDir) then
+    Exit;
+  if IsReparsePoint(NshUpdatesDir) then
+  begin
+    Log('Refusing to traverse reparse point NSH updates directory: ' + NshUpdatesDir);
+    Exit;
+  end;
+  if IncludeAppUpdateArtifacts then
+  begin
+    TryDelTreeLogged(NshUpdatesDir + '\staging');
+    TryDeleteFileLogged(NshUpdatesDir + '\last-update-error.log');
+  end;
+  if not IsReparsePoint(NshUpdatesDir + '\packages') then
+    TryDelTreeLogged(NshUpdatesDir + '\packages');
+  TryDeleteFileLogged(NshUpdatesDir + '\current.nshpkg');
+  TryDeleteFileLogged(NshUpdatesDir + '\next.nshpkg');
+  TryDeleteFileLogged(NshUpdatesDir + '\trying.nshpkg');
+  TryDeleteFileLogged(NshUpdatesDir + '\next.nshpkg.part');
+  TryDeleteFileLogged(NshUpdatesDir + '\lock');
+
+  TryDeleteMatchingFilesLogged(NshUpdatesDir, 'trying-*.nshpkg');
+  TryDeleteMatchingFilesLogged(NshUpdatesDir, 'trying-*.nshpkg.part');
+  TryDeleteMatchingFilesLogged(NshUpdatesDir, 'current-*.nshpkg.part');
+  TryDeleteMatchingFilesLogged(NshUpdatesDir, 'next-*.nshpkg.part*');
+  TryDeleteMatchingFilesLogged(NshUpdatesDir, 'patch-*.nshpatch*');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  RoamingAppDir: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    RoamingAppDir := RemoveBackslashUnlessRoot(ExpandConstant('{userappdata}\@AppId@'));
+    CleanupNshUpdatesDir(RoamingAppDir + '\updates', False);
+  end;
 end;
 
 procedure CleanupTransientUninstallData;

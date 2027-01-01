@@ -1,6 +1,6 @@
 pub(in crate::nsh_exports) mod discovery;
 mod handoff;
-pub(in crate::nsh_exports) mod ownership;
+pub(crate) mod ownership;
 #[cfg(test)]
 mod tests;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

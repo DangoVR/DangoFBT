@@ -4605,7 +4605,9 @@ export async function preinstallBundledExtensions(
 
     if (installed && installed.build >= entry.build) {
       if (installed.state === "running") {
-        const nextBuild = Math.max(prevPreinstalledBuild, entry.build);
+        const nextBuild = prevPreinstalledBuild > installed.build
+          ? installed.build
+          : Math.max(prevPreinstalledBuild, entry.build);
         if (nextBuild !== prevPreinstalledBuild) {
           preinstalledBuilds[entry.id] = nextBuild;
           const writeRes = await writePreinstalledExtensionBuilds(preinstalledBuilds, deps.storage);
@@ -4688,7 +4690,9 @@ export async function preinstallBundledExtensions(
         const livePrevBuild = liveBuilds[entry.id] ?? 0;
         if (liveInstalled && liveInstalled.build >= entry.build) {
           if (liveInstalled.state === "running") {
-            const nextBuild = Math.max(livePrevBuild, entry.build);
+            const nextBuild = livePrevBuild > liveInstalled.build
+              ? liveInstalled.build
+              : Math.max(livePrevBuild, entry.build);
             if (nextBuild !== livePrevBuild) {
               liveBuilds[entry.id] = nextBuild;
               preinstalledBuilds[entry.id] = nextBuild;

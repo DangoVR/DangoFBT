@@ -3664,3 +3664,161 @@ test("legacy beta/stable manifests without build or commitSha respect SemVer pre
   expect(mirroredStable.controller.phase()).toBe("up-to-date");
   mirroredStable.controller.dispose();
 });
+
+test("serializes nsh/updater Kind::Update operations across package and extension OTA without blocking restart", async () => {
+  // Mirrors nsh-core's Found state machine: any check or update call while Kind::Update is active rejects.
+  let activeUpdateKind: "update" | null = null;
+  const events: string[] = [];
+
+  const ext1DownloadStarted = deferred<void>();
+  const ext1DownloadGate = deferred<void>();
+  const ext2DownloadStarted = deferred<void>();
+  const ext2DownloadGate = deferred<void>();
+  const pkgDownloadGate = deferred<void>();
+
+  const enterCheck = (label: string) => {
+    if (activeUpdateKind === "update") {
+      throw new Error("an update operation is already in progress");
+    }
+    events.push(`start:${label}`);
+  };
+  const leaveCheck = (label: string) => {
+    events.push(`end:${label}`);
+  };
+  const enterUpdate = (label: string) => {
+    if (activeUpdateKind === "update") {
+      throw new Error("an update operation is already in progress");
+    }
+    activeUpdateKind = "update";
+    events.push(`start:${label}`);
+  };
+  const leaveUpdate = (label: string) => {
+    activeUpdateKind = null;
+    events.push(`end:${label}`);
+  };
+
+  const h = createHarness({
+    initialChannel: "stable",
+    env: {
+      distribution: "windows-installed",
+      canInstallWindowsSetup: true,
+      canInstallStandalone: false,
+      runningVersion: "27.1.0",
+      runningBuild: 26,
+      availableChannels: ["stable", "beta", "nightly"],
+      extensionsOrigin: "https://updates.dangovr.dev/dangofbt/extensions",
+    },
+    shell: { version: "27.1.0", build: 26, nshVersion: "0.12.0", packages: true },
+    checkAppUpdate: async () => ({
+      status: "newer",
+      channel: "stable",
+      version: "27.1.1",
+      build: 28,
+      commitSha: "a".repeat(40),
+      assetUrl: "https://updates.dangovr.dev/setup-27.1.1.exe",
+      setup: {
+        offerId: 77,
+        channel: "stable",
+        version: "27.1.1",
+        notes: "27.1.1",
+        size: 10_000_000,
+        sha256: "f".repeat(64),
+        alreadyStaged: false,
+      },
+    }),
+    nshInstalledExtensions: () => [
+      { id: "dev.dangovr.dangofbt.slimenrf", version: "27.1.0", build: 26, api: "2.0", state: "running" },
+      { id: "dev.dangovr.dangofbt.slimenrf.devtools", version: "27.1.0", build: 26, api: "2.0", state: "running" },
+    ],
+    nshCheckForPackage: async () => {
+      enterCheck("checkPkg");
+      try {
+        await Promise.resolve();
+        return { version: "27.1.1", build: 28, notes: "Fast OTA 27.1.1", size: 120_000 };
+      } finally {
+        leaveCheck("checkPkg");
+      }
+    },
+    nshDownloadPackage: async (onProgress) => {
+      enterUpdate("downloadPkg");
+      try {
+        onProgress?.({ received: 60_000, total: 120_000 });
+        await pkgDownloadGate.promise;
+        onProgress?.({ received: 120_000, total: 120_000 });
+      } finally {
+        leaveUpdate("downloadPkg");
+      }
+    },
+    nshCheckForExtension: async (id) => {
+      enterCheck(`checkExt:${id}`);
+      try {
+        await Promise.resolve();
+        return { id, version: "27.1.1", build: 28, notes: null, size: 80_000 };
+      } finally {
+        leaveCheck(`checkExt:${id}`);
+      }
+    },
+    nshDownloadExtension: async (ext) => {
+      enterUpdate(`downloadExt:${ext.id}`);
+      if (ext.id === "dev.dangovr.dangofbt.slimenrf") {
+        ext1DownloadStarted.resolve();
+        try {
+          await ext1DownloadGate.promise;
+        } finally {
+          leaveUpdate(`downloadExt:${ext.id}`);
+        }
+      } else {
+        ext2DownloadStarted.resolve();
+        try {
+          await ext2DownloadGate.promise;
+        } finally {
+          leaveUpdate(`downloadExt:${ext.id}`);
+        }
+      }
+    },
+    nshRestartToPackage: async () => {
+      enterUpdate("restartToPackage");
+      try {
+        await Promise.resolve();
+      } finally {
+        leaveUpdate("restartToPackage");
+      }
+    },
+  });
+
+  const offer = await h.controller.checkForUpdates();
+  expect(offer?.route).toBe("package");
+
+  // 1. While ext1 download holds Kind::Update, downloadUpdate() queues cleanly behind it.
+  await ext1DownloadStarted.promise;
+  const downloadPromise = h.controller.downloadUpdate();
+  await Promise.resolve();
+
+  ext1DownloadGate.resolve();
+  pkgDownloadGate.resolve();
+  expect(await downloadPromise).toBe(true);
+  expect(h.controller.phase()).toBe("ready-to-install");
+  expect(h.controller.error()).toBeNull();
+
+  // 2. While ext2 download holds Kind::Update, requestInstallAndRestart() waits for ext2
+  //    to finish instead of colliding with nsh-core's Found lock.
+  await ext2DownloadStarted.promise;
+  const restartPromise = h.controller.requestInstallAndRestart();
+  await Promise.resolve();
+  expect(h.calls.nshPackageRestarts).toBe(0);
+
+  ext2DownloadGate.resolve();
+  expect(await restartPromise).toBe(true);
+  expect(h.calls.nshPackageRestarts).toBe(1);
+  expect(h.controller.stagedExtensionIds()).toEqual([
+    "dev.dangovr.dangofbt.slimenrf",
+    "dev.dangovr.dangofbt.slimenrf.devtools",
+  ]);
+  expect(events.indexOf("end:downloadExt:dev.dangovr.dangofbt.slimenrf")).toBeLessThan(
+    events.indexOf("start:checkPkg", 1),
+  );
+  expect(events.indexOf("end:downloadExt:dev.dangovr.dangofbt.slimenrf.devtools")).toBeLessThan(
+    events.indexOf("start:restartToPackage"),
+  );
+  h.controller.dispose();
+});

@@ -5643,6 +5643,39 @@ if (host.params.pluginSlotsFixture) {
         expect(disableRaceResult).toEqual({ installedIds: [], skippedIds: ["dev.dangovr.dangofbt.slimenrf"], failed: [] });
         expect(installed.has("dev.dangovr.dangofbt.slimenrf")).toBe(false);
       }
+
+      // 12. Channel downgrade clamps stale higher preinstalledExtensionBuilds down to the
+      // currently running installed build so later recovery/reinstall is not blocked.
+      {
+        const downgradeStorage = createMemoryStorage();
+        downgradeStorage.data.set(
+          PREINSTALLED_EXTENSION_BUILDS_STORAGE_KEY,
+          JSON.stringify({ "dev.dangovr.dangofbt.slimenrf": 35 }),
+        );
+        installed.clear();
+        installed.set("dev.dangovr.dangofbt.slimenrf", {
+          id: "dev.dangovr.dangofbt.slimenrf",
+          version: "27.1.0",
+          build: 28,
+          api: "2.0",
+          state: "running",
+        });
+
+        const downgradeSync = await preinstallBundledExtensions(store, {
+          listBundledExtensions: async () => [makeEntry("dev.dangovr.dangofbt.slimenrf", 28)],
+          readBundledExtensionBytes: async () => { throw new Error("should not read while build 28 is running"); },
+          listDisabledExtensions: async () => [],
+          storage: downgradeStorage,
+        });
+        expect(downgradeSync).toEqual({
+          installedIds: [],
+          skippedIds: ["dev.dangovr.dangofbt.slimenrf"],
+          failed: [],
+        });
+        expect(JSON.parse(downgradeStorage.data.get(PREINSTALLED_EXTENSION_BUILDS_STORAGE_KEY)!)).toEqual({
+          "dev.dangovr.dangofbt.slimenrf": 28,
+        });
+      }
     } finally {
       unregisterPluginByOwner("dev.dangovr.dangofbt.slimenrf");
       unregisterPluginByOwner("dev.dangovr.dangofbt.slimenrf.devtools");
