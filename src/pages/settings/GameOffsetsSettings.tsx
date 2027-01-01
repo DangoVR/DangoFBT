@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, platform, reduceMotion, Scroll, signal, Text, untracked, View, windowSize, type JSX, type ViewRef } from "nsh";
+import { batch, cleanup, computed, effect, linkedSignal, platform, reduceMotion, Scroll, signal, Text, untracked, View, windowSize, type JSX, type ViewRef } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import { QuickCalibrationBar, type QuickMountingMethod, type QuickStepAlgorithm } from "../../components/QuickCalibrationBar";
 import { Viewport3D, type ArmStatus } from "../../components/Viewport3D";
@@ -37,6 +37,12 @@ export interface GameOffsetsSettingsProps extends SettingsFormProps {
   audio?: ResetCountdownAudio;
   resetDelaysMs?: () => Partial<ResetDelaysMs>;
   onSelectMountingMethod?: (method: Exclude<QuickMountingMethod, "unknown">, algorithm?: QuickStepAlgorithm) => Promise<unknown> | void;
+  /** Explicit developer-mode override (defaults to `settings.values().developerMode === true`). */
+  developerMode?: boolean;
+  /** 3D skeleton render style (`true` = mesh, `false` = lines); defaults to `settings.values().skeletonMesh !== false`. */
+  skeletonMesh?: boolean;
+  /** Optional handler toggling 3D skeleton render style. */
+  onToggleSkeletonMesh?: () => void;
   /** True when mounted inside the unified Body Proportions workspace (full-height split pane). */
   embeddedInWorkspace?: boolean;
   previewWidth?: number;
@@ -58,14 +64,25 @@ const groups = [
   { id: "foot", first: 1, paired: true, hint: "foot" },
   { id: "elbow", first: 6, paired: true, hint: "elbow" },
 ] as const;
-const sections = ["leg", "torso", "arm"] as const;
+const sections = ["torso", "leg", "arm"] as const;
 type Section = typeof sections[number];
 const neutral: GameProportions = {
   armPercent: 100, elbowShiftCm: 0,
   legPercent: 100, kneeShiftCm: 0, ankleMode: "skeleton", ankleHeightCm: 0, ankleShiftCm: 0,
-  torsoPercent: 100, chestShiftCm: 0, chestAnchor: "upper", chestRotationPercent: 0,
+  torsoPercent: 100, chestShiftCm: 0, chestAnchor: "center", chestRotationPercent: 50,
   shoulderPercent: 100, hipPercent: 100, hipAnchor: "legs",
 };
+const physicalIdentity: GameProportions = {
+  ...neutral,
+  chestAnchor: "upper",
+  chestRotationPercent: 0,
+};
+const DEV_ONLY_PROPORTION_KEYS: ReadonlySet<keyof GameProportions> = new Set([
+  "legPercent",
+  "shoulderPercent",
+  "hipPercent",
+  "hipAnchor",
+]);
 const proportionKeys = Object.keys(neutral) as (keyof GameProportions)[];
 const differ = (a: GameProportions, b: GameProportions) => proportionKeys.some((key) => a[key] !== b[key]);
 type Draft = Partial<Omit<GameOffsets, "enabled" | "footAnchor">> & { avatarPoints?: boolean };
@@ -83,7 +100,7 @@ function outputChanged(saved: GameOffsets, next: GameOffsets) {
   if (saved.footAnchor !== next.footAnchor) return true;
   const before = saved.enabled && saved.proportionsEnabled;
   const after = next.enabled && next.proportionsEnabled;
-  if (differ(before ? saved : neutral, after ? next : neutral)) return true;
+  if (differ(before ? saved : physicalIdentity, after ? next : physicalIdentity)) return true;
   const oldPoints = saved.enabled && saved.pointsEnabled;
   const newPoints = next.enabled && next.pointsEnabled;
   if (oldPoints !== newPoints) return (newPoints ? next : saved).points.some(displaced);
@@ -163,6 +180,9 @@ export function GameOffsetsSettings(props: GameOffsetsSettingsProps) {
           audio={props.audio}
           resetDelaysMs={props.resetDelaysMs}
           onSelectMountingMethod={props.onSelectMountingMethod}
+          developerMode={props.developerMode}
+          skeletonMesh={props.skeletonMesh}
+          onToggleSkeletonMesh={props.onToggleSkeletonMesh}
           embeddedInWorkspace={props.embeddedInWorkspace}
           previewWidth={props.previewWidth}
           onPreviewWidthChange={props.onPreviewWidthChange}
@@ -262,7 +282,41 @@ function Editor(props: GameOffsetsSettingsProps & {
   };
   const action = createAction();
   const notice = signal<"saved" | "recalibrate" | null>(null);
-  let lastSection: Section = "leg";
+  const migrationNoticeDismissed = linkedSignal(() => {
+    void props.settings?.values?.()?.gameOffsetsDevMigrationNotice;
+    return false;
+  });
+  const manualCameraReset = signal(0);
+  const localSkeletonMesh = signal<boolean | null>(null);
+  const devMode = computed(() => props.developerMode ?? (props.settings?.values?.()?.developerMode === true));
+  const skeletonMesh = () => localSkeletonMesh() ?? props.skeletonMesh ?? (props.settings?.values?.()?.skeletonMesh !== false);
+  const toggleRenderMode = () => {
+    const next = !skeletonMesh();
+    if (props.onToggleSkeletonMesh) {
+      localSkeletonMesh.set(null);
+      props.onToggleSkeletonMesh();
+    } else if (props.settings?.set) {
+      localSkeletonMesh.set(null);
+      void props.settings.set("skeletonMesh", next, props.store.profileEpoch());
+    } else {
+      localSkeletonMesh.set(next);
+    }
+  };
+  const showMigrationNotice = () =>
+    !migrationNoticeDismissed() && props.settings?.values?.()?.gameOffsetsDevMigrationNotice === true;
+  const dismissMigrationNotice = () => {
+    migrationNoticeDismissed.set(true);
+    if (props.settings?.set) {
+      void props.settings.set("gameOffsetsDevMigrationNotice", false, props.store.profileEpoch());
+    }
+  };
+  const visibleFields = (id: Section) => (
+    devMode() ? fields[id] : fields[id].filter(({ key }) => !DEV_ONLY_PROPORTION_KEYS.has(key))
+  );
+  const visibleProportionKeys = () => (
+    devMode() ? proportionKeys : proportionKeys.filter((key) => !DEV_ONLY_PROPORTION_KEYS.has(key))
+  );
+  let lastSection: Section = "torso";
   let lastPoint: typeof groups[number] = groups[0];
   const selection = signal<typeof groups[number] | Section>(lastSection);
   const modesOpen = signal(false);
@@ -301,9 +355,9 @@ function Editor(props: GameOffsetsSettingsProps & {
     return typeof anchor === "number" ? anchor : hipPositions[anchor];
   };
   const limbStatus = signal<readonly ArmStatus[]>([]);
-  const sectionChanged = computed(() => fields[section()].some(({ key }) => offsets()[key] !== neutral[key]));
+  const sectionChanged = computed(() => visibleFields(section()).some(({ key }) => offsets()[key] !== neutral[key]));
   function resetSection() {
-    patch(Object.fromEntries(fields[section()].map(({ key }) => [key, neutral[key]])));
+    patch(Object.fromEntries(visibleFields(section()).map(({ key }) => [key, neutral[key]])));
   }
   const selected = () => points()[index()]!;
   const text = { up: signal<string | null>(null), forward: signal<string | null>(null) };
@@ -474,16 +528,22 @@ function Editor(props: GameOffsetsSettingsProps & {
   }
 
   effect(() => {
+    if (!devMode() && typeof selection() !== "string") {
+      untracked(() => selectSection(lastSection));
+    }
+  });
+
+  effect(() => {
     const highlight = activeSettingHighlight();
     if (highlight?.route !== "/onboarding/body-proportions/game-offsets") return;
     const matches = (id: string) => highlight.label === t(`game-offsets-${id}`);
-    const point = groups.find((item) => matches(item.id));
-    const target = sections.find((id) => matches(id) || fields[id].some(({ label }) => matches(label)));
+    const point = devMode() ? groups.find((item) => matches(item.id)) : undefined;
+    const target = sections.find((id) => matches(id) || visibleFields(id).some(({ label }) => matches(label)));
     untracked(() => {
       if (point) select(point, 0);
-      else if (matches("points-enabled") || matches("avatar-points")) select(lastPoint, side());
+      else if (devMode() && (matches("points-enabled") || matches("avatar-points"))) select(lastPoint, side());
       else if (target) selectSection(target);
-      else if (matches("hip-position")) selectSection("torso");
+      else if (devMode() && matches("hip-position")) selectSection("torso");
       else if (matches("proportions-enabled")) selectSection(lastSection);
       else if (matches("profiles") && props.settings?.listGameAvatars && !profiles()) loadProfiles();
       else if (matches("modes")) modesOpen.set(true);
@@ -513,7 +573,14 @@ function Editor(props: GameOffsetsSettingsProps & {
 
   function copyProportions(id: string) {
     const { points: _, ...body } = profiles()![id]!;
-    patch(body);
+    if (devMode()) {
+      patch(body);
+      return;
+    }
+    const filtered = Object.fromEntries(
+      Object.entries(body).filter(([key]) => !DEV_ONLY_PROPORTION_KEYS.has(key as keyof GameProportions)),
+    ) as Draft;
+    patch(filtered);
   }
 
   function resetPoints() {
@@ -607,9 +674,15 @@ function Editor(props: GameOffsetsSettingsProps & {
 
   const outputs = computed(() => activeGameOutputs(props));
   const unrouted = () => outputs().checked && outputs().targets.length === 0;
-  const untouched = () => offsets().footAnchor === "ankle" && !differ(offsets(), neutral) && !points().some(displaced);
+  const untouched = () =>
+    offsets().footAnchor === "ankle"
+    && visibleProportionKeys().every((key) => offsets()[key] === neutral[key])
+    && (!devMode() || !points().some(displaced));
   const warning = computed(() => {
     if (!props.saved.enabled) return "disabled";
+    if (!devMode()) {
+      return offsets().proportionsEnabled ? null : "layer-muted";
+    }
     if (!offsets().proportionsEnabled && !offsets().pointsEnabled) return "layers-off";
     if (!(proportions() ? offsets().proportionsEnabled : offsets().pointsEnabled)) return "layer-muted";
     return null;
@@ -632,6 +705,39 @@ function Editor(props: GameOffsetsSettingsProps & {
     { value: "classic", title: t("game-offsets-foot-anchor-classic") },
   ]);
 
+  const renderMigrationNotice = () => (
+    <If when={showMigrationNotice()}>
+      <Card testID="game-offsets-dev-migration-notice" class="min-w-0 gap-2 border-warning/40 bg-warning/10 p-3">
+        <View class="min-w-0 gap-1">
+          <Text role="header" class="text-(length:--type-sm) font-semibold text-foreground">
+            {t("game-offsets-dev-migration-notice-title")}
+          </Text>
+          <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
+            {t("game-offsets-dev-migration-notice-desc")}
+          </Text>
+        </View>
+        <View class="flex-row flex-wrap items-center justify-end gap-2">
+          <If when={!devMode() && props.router}>
+            <Button
+              testID="game-offsets-dev-migration-open-dev"
+              size="sm"
+              variant="secondary"
+              label={t("game-offsets-dev-migration-open-dev")}
+              onPress={() => { props.router?.navigate("/settings/advanced", { highlight: t("settings-general-interface-dev_mode") }); }}
+            />
+          </If>
+          <Button
+            testID="game-offsets-dev-migration-dismiss"
+            size="sm"
+            variant="primary"
+            label={t("game-offsets-dev-migration-dismiss")}
+            onPress={dismissMigrationNotice}
+          />
+        </View>
+      </Card>
+    </If>
+  );
+
   const renderTopCard = () => (
     <Card class="min-w-0 gap-2 p-3">
       <View class="flex-row flex-wrap items-center gap-2">
@@ -640,7 +746,7 @@ function Editor(props: GameOffsetsSettingsProps & {
             checked={props.saved.enabled} disabled={action.pending()} onChange={({ checked }) => setEnabled(checked)} />
         </SearchTarget>
         <If when={!warning() && !unrouted()}>
-          <Badge testID="game-offsets-status-badge" status={outputs().checked ? "ok" : "info"}
+          <Badge testID="game-offsets-status-badge" class="self-center" status={outputs().checked ? "ok" : "info"}
             label={t(outputs().checked ? "game-offsets-status-active" : "settings-routing-output-badge-unavailable")} />
         </If>
         <View testID="game-offsets-scope-summary" class="min-w-24 flex-1">
@@ -676,7 +782,7 @@ function Editor(props: GameOffsetsSettingsProps & {
       <If when={warning()}>
         {(issue) => (
           <View testID="game-offsets-status-banner" class="flex-row flex-wrap items-center gap-2 rounded-lg bg-warning/10 p-2">
-            <Badge testID="game-offsets-status-badge" status="warning"
+            <Badge testID="game-offsets-status-badge" class="self-center" status="warning"
               label={t(issue() === "disabled" ? "game-offsets-status-off" : `game-offsets-status-${issue()}`)} />
             <Text class="min-w-32 flex-1 text-(length:--type-xs) text-warning-text">
               {t(`game-offsets-status-${issue()}-hint`)}
@@ -736,9 +842,11 @@ function Editor(props: GameOffsetsSettingsProps & {
     </Card>
   );
 
+  const changedProportionsCount = () =>
+    visibleProportionKeys().reduce((n, key) => n + Number(offsets()[key] !== neutral[key]), 0);
   const modeLabel = (id: "proportions" | "points") => {
     const count = id === "proportions"
-      ? proportionKeys.reduce((n, key) => n + Number(offsets()[key] !== neutral[key]), 0)
+      ? changedProportionsCount()
       : points().reduce((n, point) => n + Number(displaced(point)), 0);
     const label = t(`game-offsets-tab-${id}`);
     return count ? `${label} (${count})` : label;
@@ -755,18 +863,31 @@ function Editor(props: GameOffsetsSettingsProps & {
     <Card testID="game-offsets-controls-card" class="min-w-0 gap-2 p-3">
       <View ref={modeBar} class="min-w-0 flex-row flex-wrap items-center justify-between gap-2"
         onLayout={({ bounds }) => narrowControls.set(bounds.size.width < 420)}>
-        <Tabs size="sm" orientation={narrowControls() ? "vertical" : "horizontal"}
-          options={[
-            { value: "proportions", testID: "game-offsets-tab-proportions", label: modeLabel("proportions"), disabled: blocked() },
-            { value: "points", testID: "game-offsets-tab-points", label: modeLabel("points") },
-          ]}
-          value={proportions() ? "proportions" : "points"}
-          onChange={({ value }) => value === "proportions" ? selectSection(lastSection) : select(lastPoint, side())} />
-        <SearchTarget label={layerLabel()}>
-          <Switch size="sm" testID={proportions() ? "game-offsets-proportions-enabled" : "game-offsets-points-enabled"}
-            label={layerLabel()} checked={proportions() ? offsets().proportionsEnabled : offsets().pointsEnabled}
-            disabled={blocked() || action.pending()} onChange={({ checked }) => setLayer(checked)} />
-        </SearchTarget>
+        <If when={devMode()} else={(
+          <View class="flex-row flex-wrap items-center gap-2">
+            <SearchTarget label={t("game-offsets-proportions-enabled")}>
+              <Switch size="sm" testID="game-offsets-proportions-enabled"
+                label={t("game-offsets-proportions-enabled")} checked={offsets().proportionsEnabled}
+                disabled={blocked() || action.pending()} onChange={({ checked }) => setLayer(checked)} />
+            </SearchTarget>
+            <If when={changedProportionsCount() > 0}>
+              <Badge testID="game-offsets-changed-count" class="self-center" label={String(changedProportionsCount())} />
+            </If>
+          </View>
+        )}>
+          <Tabs size="sm" orientation={narrowControls() ? "vertical" : "horizontal"}
+            options={[
+              { value: "proportions", testID: "game-offsets-tab-proportions", label: modeLabel("proportions"), disabled: blocked() },
+              { value: "points", testID: "game-offsets-tab-points", label: modeLabel("points") },
+            ]}
+            value={proportions() ? "proportions" : "points"}
+            onChange={({ value }) => value === "proportions" ? selectSection(lastSection) : select(lastPoint, side())} />
+          <SearchTarget label={layerLabel()}>
+            <Switch size="sm" testID={proportions() ? "game-offsets-proportions-enabled" : "game-offsets-points-enabled"}
+              label={layerLabel()} checked={proportions() ? offsets().proportionsEnabled : offsets().pointsEnabled}
+              disabled={blocked() || action.pending()} onChange={({ checked }) => setLayer(checked)} />
+          </SearchTarget>
+        </If>
       </View>
       <If when={proportions()} else={(
         <View testID="game-offsets-points-group" class="min-w-0 gap-2">
@@ -862,7 +983,7 @@ function Editor(props: GameOffsetsSettingsProps & {
           </View>
         </>}>
           <View class="min-w-0 gap-2.5">
-            <Each of={fields[section()]} key={(field) => field.key}>
+            <Each of={visibleFields(section())} key={(field) => field.key}>
               {(field) => {
                 const key = field().key;
                 if (key === "hipAnchor" || key === "chestAnchor" || key === "ankleMode") {
@@ -1019,7 +1140,9 @@ function Editor(props: GameOffsetsSettingsProps & {
         trigger={<Button testID="game-offsets-vrc-workflow" size="sm" class="self-center rounded-full"
           hasPopup expanded={workflowOpen()} icon="info" label={t("game-offsets-workflow")} />}>
         <Text class="text-(length:--type-sm) text-popover-foreground">{t("game-offsets-vrc-workflow-hint")}</Text>
-        <Text class="text-(length:--type-xs) text-muted-foreground">{t("game-offsets-pick")}</Text>
+        <If when={devMode()}>
+          <Text class="text-(length:--type-xs) text-muted-foreground">{t("game-offsets-pick")}</Text>
+        </If>
       </Popover>
     </View>
   );
@@ -1031,7 +1154,8 @@ function Editor(props: GameOffsetsSettingsProps & {
         scene="skeleton"
         t={t}
         class="h-full w-full"
-        resetCamera={(detail() ? index() + 1 : 0) * views.length + views.indexOf(view())}
+        styleMode={skeletonMesh() ? "mesh" : "lines"}
+        resetCamera={manualCameraReset() * 100 + (detail() ? index() + 1 : 0) * views.length + views.indexOf(view())}
         gamePoint={{
           bone: bone(), points: points(), view: view(), detail: detail(), armPercent: offsets().armPercent,
           elbowShiftCm: offsets().elbowShiftCm, kneeShiftCm: offsets().kneeShiftCm,
@@ -1044,7 +1168,7 @@ function Editor(props: GameOffsetsSettingsProps & {
           proportionsEnabled: offsets().proportionsEnabled, pointsEnabled: offsets().pointsEnabled,
           footAnchor: offsets().footAnchor,
         }}
-        onGamePick={pick}
+        onGamePick={devMode() ? pick : undefined}
         onArmStatus={limbStatus.set}
       />
       <View
@@ -1054,6 +1178,28 @@ function Editor(props: GameOffsetsSettingsProps & {
         <Text class="text-(length:--type-xs) font-semibold text-foreground">
           {t(view() === "live" ? "game-offsets-live" : "game-offsets-example")}
         </Text>
+      </View>
+      <View class="absolute bottom-3 end-3 flex-row items-center gap-1.5">
+        <IconButton
+          testID="game-offsets-reset-camera"
+          size="sm"
+          variant="secondary"
+          icon="camera"
+          class="rounded-full bg-secondary/90"
+          accessibilityLabel={t("preview-reset_camera")}
+          tooltip={<Tooltip label={t("preview-reset_camera")} />}
+          onPress={() => manualCameraReset.update((v) => v + 1)}
+        />
+        <IconButton
+          testID="game-offsets-render-mode"
+          size="sm"
+          variant="secondary"
+          icon={skeletonMesh() ? "cube" : "activity"}
+          class="rounded-full bg-secondary/90"
+          accessibilityLabel={t("preview-render_mode")}
+          tooltip={<Tooltip label={t("preview-render_mode")} />}
+          onPress={toggleRenderMode}
+        />
       </View>
     </View>
   );
@@ -1131,7 +1277,7 @@ function Editor(props: GameOffsetsSettingsProps & {
           if (open) loadProfiles();
           else profiles.set(null);
         }}>
-      <Text class="text-(length:--type-xs) text-muted-foreground">{t("game-offsets-shared")}</Text>
+      <Text class="text-(length:--type-xs) text-muted-foreground">{t(devMode() ? "game-offsets-shared" : "game-offsets-shared-basic")}</Text>
       <View class="flex-row flex-wrap items-center gap-2 pt-0.5">
         <If when={avatar && props.settings?.clearGameAvatar}>
           <Button size="sm" testID="game-offsets-clear-avatar" label={t("game-offsets-clear-avatar")}
@@ -1220,6 +1366,7 @@ function Editor(props: GameOffsetsSettingsProps & {
           }}
         >
           <Scroll class="min-h-0 flex-1" contentClass="gap-3 p-3 sm:p-4">
+            {renderMigrationNotice()}
             {renderTopCard()}
             {renderControlsCard()}
             {renderAvatarCard()}
@@ -1305,6 +1452,7 @@ function Editor(props: GameOffsetsSettingsProps & {
 
   return (
     <View class="min-w-0 gap-3 pb-3" onLayout={({ bounds }) => wide.set(bounds.size.width >= 720)}>
+      {renderMigrationNotice()}
       {renderTopCard()}
       <View class={wide() ? "min-w-0 flex-row items-start gap-3" : "min-w-0 gap-3"}>
         <View testID="game-offsets-controls-pane" class="min-w-0 flex-1">

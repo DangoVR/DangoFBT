@@ -28,13 +28,19 @@ mount(() => {
   const neutral = {
     legPercent: 100, torsoPercent: 100, chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100,
     ankleHeightCm: 0, ankleShiftCm: 0,
-    hipAnchor: "legs" as const, chestAnchor: "upper" as const, chestRotationPercent: 0, ankleMode: "skeleton" as const,
+    hipAnchor: "legs" as const, chestAnchor: "center" as const, chestRotationPercent: 50, ankleMode: "skeleton" as const,
   };
   const avatar = signal<string | null>(null);
   const modesRead = signal(false);
+  const developerMode = signal(true);
+  const migrationNotice = signal(false);
+  const skeletonMesh = signal(true);
   const avatars = signal<Record<string, GameAvatar>>({});
   const avatarNames = signal<Record<string, string>>({});
   host.on<string | null>("avatar", avatar.set);
+  host.on<boolean>("developerMode", developerMode.set);
+  host.on<boolean>("migrationNotice", migrationNotice.set);
+  host.on<boolean>("skeletonMesh", skeletonMesh.set);
   const saved = signal<GameOffsets>({
     ...neutral, enabled: false, armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0,
     proportionsEnabled: true, pointsEnabled: true, footAnchor: "ankle", points: initial,
@@ -85,7 +91,17 @@ mount(() => {
     }],
   }));
   const settings: SettingsBackend = {
-    values: () => ({ mountingMethod: mountingMethod() }),
+    values: () => ({
+      mountingMethod: mountingMethod(),
+      developerMode: developerMode(),
+      gameOffsetsDevMigrationNotice: migrationNotice(),
+      skeletonMesh: skeletonMesh(),
+    }),
+    async set(key, value) {
+      if (key === "developerMode") developerMode.set(Boolean(value));
+      else if (key === "gameOffsetsDevMigrationNotice") migrationNotice.set(Boolean(value));
+      else if (key === "skeletonMesh") skeletonMesh.set(Boolean(value));
+    },
     gameOffsets: saved,
     gameAvatarNames: () => avatarNames(),
     listGameAvatars: () => avatars(),
@@ -149,7 +165,7 @@ mount(() => {
   };
   return (
     <Window id="main" title="Game offsets">
-      <QuickSearchDialog t={store.t} navigate={router.navigate} renderTrigger={() => <></>} />
+      <QuickSearchDialog t={store.t} developerMode={developerMode()} navigate={router.navigate} renderTrigger={() => <></>} />
       <If when={embedded()} else={(
         <Scroll class="flex-1">
           <If when={mounted() && router.route() === "/onboarding/body-proportions/game-offsets"}>
@@ -168,6 +184,8 @@ mount(() => {
           <Text>{`recalibration:${gameRecalibrationNeeded(store)}`}</Text>
           <Text>{`resets:${resets().join(",")}`}</Text>
           <Text>{`route:${router.route()}`}</Text>
+          <Text>{`skeletonMesh:${skeletonMesh()}`}</Text>
+          <Text>{`migrationNotice:${migrationNotice()}`}</Text>
           <Text>{router.alonePage() ? "standalone" : "wizard"}</Text>
           <Text>{`methods:${selectedMethods().join(",")}`}</Text>
           <Each of={writes()}>{(write) => <Text>{write()}</Text>}</Each>

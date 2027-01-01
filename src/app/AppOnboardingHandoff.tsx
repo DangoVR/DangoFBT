@@ -55,6 +55,8 @@ export function renderOnboardingHandoff(
     return !!offsets?.enabled && (offsets.proportionsEnabled || offsets.pointsEnabled)
       && activeGameOutputs({ store, settings }).targets.length > 0;
   };
+  const developerMode = () => settings?.values?.()?.developerMode === true;
+  const hipsWidth = () => proportions?.measurements()?.find((row) => row.bone === "HIPS_WIDTH") ?? null;
 
   switch (handoff.route) {
     case "/onboarding/trackers-assign":
@@ -144,6 +146,7 @@ export function renderOnboardingHandoff(
         <BodyProportionsAutoPage
           showGameOffsets={handoff.alonePage || handoff.showGameOffsets}
           gameOffsetsActive={gameOffsetsActive()}
+          developerMode={developerMode()}
           store={store}
           router={router}
           alonePage={handoff.alonePage}
@@ -175,6 +178,7 @@ export function renderOnboardingHandoff(
         <BodyProportionsManualPage
           showGameOffsets={handoff.alonePage || handoff.showGameOffsets}
           gameOffsetsActive={gameOffsetsActive()}
+          developerMode={developerMode()}
           store={store}
           router={router}
           alonePage={handoff.alonePage}
@@ -209,6 +213,9 @@ export function renderOnboardingHandoff(
           alonePage={handoff.alonePage}
           showGameOffsets={handoff.alonePage || handoff.showGameOffsets}
           gameOffsetsActive={gameOffsetsActive()}
+          developerMode={developerMode()}
+          skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
+          onToggleSkeletonMesh={toggleSkeletonMesh}
           store={store}
           router={router}
           settings={settings}
@@ -227,6 +234,7 @@ export function renderOnboardingHandoff(
         <BodyProportionsScaledPage
           gameOffsetsActive={gameOffsetsActive()}
           showGameOffsets={handoff.alonePage || handoff.showGameOffsets}
+          developerMode={developerMode()}
           store={store}
           router={router}
           alonePage={handoff.alonePage}
@@ -237,6 +245,7 @@ export function renderOnboardingHandoff(
           eyeHeightSource={proportions?.eyeHeightSource()}
           hasStandingHeight={proportions?.hasStandingHeight()}
           macroProportions={proportions?.macroProportions() ?? null}
+          hipsWidth={hipsWidth()}
           onSaveHeight={proportions?.onSaveHeight}
           onSetMacroProportions={proportions?.onSetMacroProportions}
           onSampleControllerHeight={proportions?.onSampleControllerHeight}

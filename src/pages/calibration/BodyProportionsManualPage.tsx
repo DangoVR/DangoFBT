@@ -129,6 +129,7 @@ export interface ProportionsFileOptions {
 export interface BodyProportionsManualPageProps extends CalibrationPageProps {
   showGameOffsets?: boolean;
   gameOffsetsActive?: boolean;
+  developerMode?: boolean;
   bodyCheck?: (action: string, options: unknown) => unknown;
   /** Optional shared BodyCheck controller preserved across workspace tabs. */
   bodyCheckController?: BodyCheckController;
@@ -754,6 +755,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
           wizard={!isStandalone()}
           includeGameOffsets={showGameOffsets()}
           gameOffsetsActive={props.gameOffsetsActive}
+          developerMode={props.developerMode}
           disabled={locked()}
           router={props.router}
           t={t}
@@ -802,7 +804,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
                 disabled={!props.onResetDefaults || locked()}
                 onPress={() => { void resetDefaults(); }}
               />
-              <If when={!isStandalone() && !props.bindNextEnabled}>
+              <If when={props.developerMode === true && !isStandalone() && !props.bindNextEnabled}>
                 <Button
                   size="sm" variant="ghost" icon="user"
                   label={t("onboarding-manual_proportions-fine_tuning_button")}

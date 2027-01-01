@@ -11,6 +11,9 @@ export interface BodyProportionsGameOffsetsPageProps {
   alonePage?: boolean;
   showGameOffsets?: boolean;
   gameOffsetsActive?: boolean;
+  developerMode?: boolean;
+  skeletonMesh?: boolean;
+  onToggleSkeletonMesh?: () => void;
   store: EngineStore;
   router: AppRouter;
   settings?: SettingsBackend;
@@ -50,6 +53,7 @@ export function BodyProportionsGameOffsetsPage(props: BodyProportionsGameOffsets
         wizard={props.alonePage === false}
         includeGameOffsets={props.showGameOffsets ?? true}
         gameOffsetsActive={props.gameOffsetsActive}
+        developerMode={props.developerMode}
         router={props.router}
         t={props.store.t}
         bodyCheck={props.bodyCheckController}
@@ -73,6 +77,9 @@ export function BodyProportionsGameOffsetsPage(props: BodyProportionsGameOffsets
         audio={props.audio}
         resetDelaysMs={props.resetDelaysMs}
         onSelectMountingMethod={props.onSelectMountingMethod}
+        developerMode={props.developerMode}
+        skeletonMesh={props.skeletonMesh}
+        onToggleSkeletonMesh={props.onToggleSkeletonMesh}
         embeddedInWorkspace
         previewWidth={props.previewWidth}
         onPreviewWidthChange={props.onPreviewWidthChange}

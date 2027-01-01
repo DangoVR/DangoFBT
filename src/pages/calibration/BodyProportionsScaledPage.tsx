@@ -22,7 +22,7 @@ import {
   Tooltip,
 } from "../../ui";
 import type { ProfileEpoch, Translate } from "../../store";
-import type { ProportionsUpdate } from "./BodyProportionsManualPage";
+import type { ProportionMeasurement, ProportionsUpdate } from "./BodyProportionsManualPage";
 import { BodyCheckActiveBar, BodyCheckDialog, BodyCheckPanel, type BodyCheckController } from "./BodyCheck";
 import { CalibrationError, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
 import { ProportionsWorkspaceBar } from "./ProportionsWorkspaceBar";
@@ -65,12 +65,14 @@ export interface BodyProportionsScaledPageProps extends CalibrationPageProps {
   alonePage?: boolean;
   showGameOffsets?: boolean;
   gameOffsetsActive?: boolean;
+  developerMode?: boolean;
   heightMetres?: number | null;
   hasStandingHeight?: boolean;
   eyeHeightMetres?: number | null;
   skeletonEyeHeightMetres?: number | null;
   eyeHeightSource?: EyeHeightSource;
   macroProportions?: MacroProportions | null;
+  hipsWidth?: ProportionMeasurement | null;
   onSaveHeight?: (event: SaveHeightEvent) => void | Promise<void>;
   onSetMacroProportions?: (event: SetMacroProportionsEvent) => void | Promise<void>;
   onSampleControllerHeight?: (
@@ -168,6 +170,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   const previewCollapsedCompact = signal(false);
   const hipDraft = signal<{ epoch: ProfileEpoch | null; value: number } | null>(null);
   const kneeDraft = signal<{ epoch: ProfileEpoch | null; value: number } | null>(null);
+  const hipsWidthDraft = signal<{ epoch: ProfileEpoch | null; value: number } | null>(null);
   const fullResetPending = signal(false);
   const action = createCalibrationAction();
   const t: Translate = (key, args) => props.store.t(key, args);
@@ -260,6 +263,21 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
     const raw = draft && draft.epoch === props.store.profileEpoch() ? draft.value : m.kneeHeightMetres;
     return clampValue(raw, m.kneeMinMetres, m.kneeMaxMetres);
   };
+  const hipsWidthRange = () => {
+    const hw = props.hipsWidth;
+    if (!hw) return null;
+    const min = clampValue(Math.min(0.10, hw.metres), hw.minMetres, hw.maxMetres);
+    const max = clampValue(Math.max(0.50, hw.metres), hw.minMetres, hw.maxMetres);
+    return { min, max };
+  };
+  const hipsWidthValue = () => {
+    const hw = props.hipsWidth;
+    const range = hipsWidthRange();
+    if (!hw || !range) return 0;
+    const draft = hipsWidthDraft();
+    const raw = draft && draft.epoch === props.store.profileEpoch() ? draft.value : hw.metres;
+    return clampValue(raw, range.min, range.max);
+  };
 
   function stepHeight(target: "standing" | "eye", delta: number) {
     const save = props.onSaveHeight;
@@ -339,6 +357,15 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
     if (!save || locked() || gestureEpoch !== props.store.profileEpoch()) return;
     void action.run(
       () => save({ ...patch, epoch: gestureEpoch }),
+      t("calibration-proportions-save_error"),
+    );
+  }
+
+  function commitHipsWidth(metres: number, gestureEpoch: ProfileEpoch | null) {
+    const save = props.onChangeProportions;
+    if (!save || locked() || gestureEpoch !== props.store.profileEpoch()) return;
+    void action.run(
+      () => save({ update: { kind: "length", bone: "HIPS_WIDTH", metres }, epoch: gestureEpoch }),
       t("calibration-proportions-save_error"),
     );
   }
@@ -500,6 +527,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
           wizard={!isStandalone()}
           includeGameOffsets={showGameOffsets()}
           gameOffsetsActive={props.gameOffsetsActive}
+          developerMode={props.developerMode}
           hasSliders={!!props.macroProportions}
           onSymptom={diagnose}
           router={props.router}
@@ -643,132 +671,175 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               </View>
             </If>
 
-            {/* L1 Macro Proportions Sliders (Hip Height & Knee Height, Eye-Height Conserving) */}
-            <If when={props.macroProportions}>
-              {(macro) => (
-                <Each of={[props.store.profileEpoch() ?? -1]} key={(epochKey) => epochKey}>
-                  {() => (
-                    <View testID="macro-proportions-section" class="gap-2 rounded-xl border border-border bg-card p-3">
-                      <View class={`gap-1 rounded-md ${highlighted() === "hip" ? "ring-1 ring-primary" : ""}`}>
-                        <View class="flex-row items-baseline justify-between gap-2">
-                          <Text class="text-(length:--type-sm) font-medium text-foreground">{t("calibration-height-macro_hip")}</Text>
-                          <Text testID="macro-hip-readout" class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
-                            {formatCm(hipValue())}
-                          </Text>
-                        </View>
-                        <Slider
-                          testID="macro-hip-slider"
-                          ref={(slider) => { controls.hip = slider; }}
-                          tooltip={<Tooltip label={t("calibration-height-macro_hip_hint")} />}
-                          accessibilityLabel={t("calibration-height-macro_hip")}
-                          min={macro().hipMinMetres}
-                          max={macro().hipMaxMetres}
-                          step={0.005}
-                          value={hipValue()}
-                          disabled={!props.onSetMacroProportions || locked() || macro().hipMaxMetres <= macro().hipMinMetres + 1e-4}
-                          onChange={({ value }) => {
-                            const prev = hipDraft();
-                            hipDraft.set({
-                              epoch: prev ? prev.epoch : props.store.profileEpoch(),
-                              value: Number(value),
-                            });
-                          }}
-                          onChangeEnd={({ value }) => {
-                            const startEpoch = hipDraft()?.epoch ?? props.store.profileEpoch();
-                            const metres = Number(value);
-                            hipDraft.set(null);
-                            commitMacro({ hipHeightMetres: metres }, startEpoch);
-                          }}
-                        />
-                        <If when={highlighted() === "hip"}>
-                          <Text testID="scaled-hip-advice" accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-foreground">{t("calibration-guide-hip_fix")}</Text>
-                        </If>
-                      </View>
+            {/* L1 Macro Proportions Sliders (Hip Height, Knee Height, and Hips Width) */}
+            <If when={props.macroProportions || props.hipsWidth}>
+              <Each of={[props.store.profileEpoch() ?? -1]} key={(epochKey) => epochKey}>
+                {() => (
+                  <View testID="macro-proportions-section" class="gap-2 rounded-xl border border-border bg-card p-3">
+                    <If when={props.macroProportions}>
+                      {(macro) => (
+                        <>
+                          <View class={`gap-1 rounded-md ${highlighted() === "hip" ? "ring-1 ring-primary" : ""}`}>
+                            <View class="flex-row items-baseline justify-between gap-2">
+                              <Text class="text-(length:--type-sm) font-medium text-foreground">{t("calibration-height-macro_hip")}</Text>
+                              <Text testID="macro-hip-readout" class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
+                                {formatCm(hipValue())}
+                              </Text>
+                            </View>
+                            <Slider
+                              testID="macro-hip-slider"
+                              ref={(slider) => { controls.hip = slider; }}
+                              tooltip={<Tooltip label={t("calibration-height-macro_hip_hint")} />}
+                              accessibilityLabel={t("calibration-height-macro_hip")}
+                              min={macro().hipMinMetres}
+                              max={macro().hipMaxMetres}
+                              step={0.005}
+                              value={hipValue()}
+                              disabled={!props.onSetMacroProportions || locked() || macro().hipMaxMetres <= macro().hipMinMetres + 1e-4}
+                              onChange={({ value }) => {
+                                const prev = hipDraft();
+                                hipDraft.set({
+                                  epoch: prev ? prev.epoch : props.store.profileEpoch(),
+                                  value: Number(value),
+                                });
+                              }}
+                              onChangeEnd={({ value }) => {
+                                const startEpoch = hipDraft()?.epoch ?? props.store.profileEpoch();
+                                const metres = Number(value);
+                                hipDraft.set(null);
+                                commitMacro({ hipHeightMetres: metres }, startEpoch);
+                              }}
+                            />
+                            <If when={highlighted() === "hip"}>
+                              <Text testID="scaled-hip-advice" accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-foreground">{t("calibration-guide-hip_fix")}</Text>
+                            </If>
+                          </View>
 
-                      <View class={`gap-1 rounded-md ${highlighted() === "knee" ? "ring-1 ring-primary" : ""}`}>
-                        <View class="flex-row items-baseline justify-between gap-2">
-                          <Text class="text-(length:--type-sm) font-medium text-foreground">{t("calibration-height-macro_knee")}</Text>
-                          <Text testID="macro-knee-readout" class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
-                            {formatCm(kneeValue())}
-                          </Text>
+                          <View class={`gap-1 rounded-md ${highlighted() === "knee" ? "ring-1 ring-primary" : ""}`}>
+                            <View class="flex-row items-baseline justify-between gap-2">
+                              <Text class="text-(length:--type-sm) font-medium text-foreground">{t("calibration-height-macro_knee")}</Text>
+                              <Text testID="macro-knee-readout" class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
+                                {formatCm(kneeValue())}
+                              </Text>
+                            </View>
+                            <Slider
+                              testID="macro-knee-slider"
+                              ref={(slider) => { controls.knee = slider; }}
+                              tooltip={<Tooltip label={t("calibration-height-macro_knee_hint")} />}
+                              accessibilityLabel={t("calibration-height-macro_knee")}
+                              min={macro().kneeMinMetres}
+                              max={macro().kneeMaxMetres}
+                              step={0.005}
+                              value={kneeValue()}
+                              disabled={!props.onSetMacroProportions || locked() || macro().kneeMaxMetres <= macro().kneeMinMetres + 1e-4}
+                              onChange={({ value }) => {
+                                const prev = kneeDraft();
+                                kneeDraft.set({
+                                  epoch: prev ? prev.epoch : props.store.profileEpoch(),
+                                  value: Number(value),
+                                });
+                              }}
+                              onChangeEnd={({ value }) => {
+                                const startEpoch = kneeDraft()?.epoch ?? props.store.profileEpoch();
+                                const metres = Number(value);
+                                kneeDraft.set(null);
+                                commitMacro({ kneeHeightMetres: metres }, startEpoch);
+                              }}
+                            />
+                            <If when={highlighted() === "knee"}>
+                              <Text testID="scaled-knee-advice" accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-foreground">{t("calibration-guide-knee_fix")}</Text>
+                            </If>
+                          </View>
+                        </>
+                      )}
+                    </If>
+
+                    <If when={hipsWidthRange()}>
+                      {(range) => (
+                        <View class="gap-1 rounded-md">
+                          <View class="flex-row items-baseline justify-between gap-2">
+                            <Text class="text-(length:--type-sm) font-medium text-foreground">{t("skeleton_bone-HIPS_WIDTH")}</Text>
+                            <Text testID="macro-hips-width-readout" class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
+                              {formatCm(hipsWidthValue())}
+                            </Text>
+                          </View>
+                          <Slider
+                            testID="macro-hips-width-slider"
+                            tooltip={<Tooltip label={t("skeleton_bone-HIPS_WIDTH-desc")} />}
+                            accessibilityLabel={t("skeleton_bone-HIPS_WIDTH")}
+                            min={range().min}
+                            max={range().max}
+                            step={0.005}
+                            value={hipsWidthValue()}
+                            disabled={!props.onChangeProportions || locked() || range().max <= range().min + 1e-4}
+                            onChange={({ value }) => {
+                              const prev = hipsWidthDraft();
+                              hipsWidthDraft.set({
+                                epoch: prev ? prev.epoch : props.store.profileEpoch(),
+                                value: Number(value),
+                              });
+                            }}
+                            onChangeEnd={({ value }) => {
+                              const startEpoch = hipsWidthDraft()?.epoch ?? props.store.profileEpoch();
+                              const metres = Number(value);
+                              hipsWidthDraft.set(null);
+                              commitHipsWidth(metres, startEpoch);
+                            }}
+                          />
                         </View>
-                        <Slider
-                          testID="macro-knee-slider"
-                          ref={(slider) => { controls.knee = slider; }}
-                          tooltip={<Tooltip label={t("calibration-height-macro_knee_hint")} />}
-                          accessibilityLabel={t("calibration-height-macro_knee")}
-                          min={macro().kneeMinMetres}
-                          max={macro().kneeMaxMetres}
-                          step={0.005}
-                          value={kneeValue()}
-                          disabled={!props.onSetMacroProportions || locked() || macro().kneeMaxMetres <= macro().kneeMinMetres + 1e-4}
-                          onChange={({ value }) => {
-                            const prev = kneeDraft();
-                            kneeDraft.set({
-                              epoch: prev ? prev.epoch : props.store.profileEpoch(),
-                              value: Number(value),
-                            });
-                          }}
-                          onChangeEnd={({ value }) => {
-                            const startEpoch = kneeDraft()?.epoch ?? props.store.profileEpoch();
-                            const metres = Number(value);
-                            kneeDraft.set(null);
-                            commitMacro({ kneeHeightMetres: metres }, startEpoch);
-                          }}
-                        />
-                        <If when={highlighted() === "knee"}>
-                          <Text testID="scaled-knee-advice" accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-foreground">{t("calibration-guide-knee_fix")}</Text>
-                        </If>
-                      </View>
-                    </View>
-                  )}
-                </Each>
-              )}
+                      )}
+                    </If>
+                  </View>
+                )}
+              </Each>
             </If>
 
             {/* Guided Measurement Tools (kept below sliders so expanding panels never shift Hip/Knee controls) */}
-            <View testID="scaled-guided-tools" class="gap-2 rounded-xl border border-border bg-card p-3">
-              <View class="gap-0.5">
-                <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("calibration-proportions-assistants-title")}</Text>
-                <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-proportions-assistants-desc")}</Text>
-              </View>
-              <View class="gap-1.5">
-                <If when={props.onSampleControllerHeight && props.onEvaluateQuickLegMeasure && props.onSetMacroProportions}>
-                  <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg bg-secondary/40 px-3 py-2">
-                    <Text class="min-w-40 flex-1 text-(length:--type-xs) text-muted-foreground">
-                      {t("calibration-proportions-assistant-quick-leg-desc")}
-                    </Text>
-                    <Button
-                      testID="scaled-quick-measure"
-                      size="sm"
-                      variant={quickMeasureOpen() ? "primary" : "secondary"}
-                      class="rounded-lg pointer-coarse:min-h-12"
-                      icon="ruler"
-                      label={t("calibration-quick_measure-open")}
-                      disabled={(!quickMeasureOpen() && !quickMeasureReady()) || locked()}
-                      onPress={() => {
-                        animatePane();
-                        quickMeasureAppliedEpoch.set(null);
-                        quickMeasureOpen.update((v) => !v);
-                      }}
-                    />
-                  </View>
-                </If>
-                <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg bg-secondary/40 px-3 py-2">
-                  <Text class="min-w-40 flex-1 text-(length:--type-xs) text-muted-foreground">
-                    {t("calibration-proportions-assistant-autobone-desc")}
-                  </Text>
-                  <Button
-                    testID={isStandalone() ? "proportions-tab-auto" : "scaled-autobone"}
-                    size="sm"
-                    variant="secondary"
-                    class="rounded-lg pointer-coarse:min-h-12"
-                    icon="activity"
-                    label={t("calibration-proportions-tab_auto")}
-                    disabled={locked()}
-                    onPress={() => props.router.navigate("/onboarding/body-proportions/auto", { alonePage: isStandalone() })}
-                  />
+            <If when={(props.onSampleControllerHeight && props.onEvaluateQuickLegMeasure && props.onSetMacroProportions) || props.developerMode === true || props.onChangeProportions}>
+              <View testID="scaled-guided-tools" class="gap-2 rounded-xl border border-border bg-card p-3">
+                <View class="gap-0.5">
+                  <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("calibration-proportions-assistants-title")}</Text>
+                  <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-proportions-assistants-desc")}</Text>
                 </View>
+                <View class="gap-1.5">
+                  <If when={props.onSampleControllerHeight && props.onEvaluateQuickLegMeasure && props.onSetMacroProportions}>
+                    <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg bg-secondary/40 px-3 py-2">
+                      <Text class="min-w-40 flex-1 text-(length:--type-xs) text-muted-foreground">
+                        {t("calibration-proportions-assistant-quick-leg-desc")}
+                      </Text>
+                      <Button
+                        testID="scaled-quick-measure"
+                        size="sm"
+                        variant={quickMeasureOpen() ? "primary" : "secondary"}
+                        class="rounded-lg pointer-coarse:min-h-12"
+                        icon="ruler"
+                        label={t("calibration-quick_measure-open")}
+                        disabled={(!quickMeasureOpen() && !quickMeasureReady()) || locked()}
+                        onPress={() => {
+                          animatePane();
+                          quickMeasureAppliedEpoch.set(null);
+                          quickMeasureOpen.update((v) => !v);
+                        }}
+                      />
+                    </View>
+                  </If>
+                  <If when={props.developerMode === true}>
+                    <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg bg-secondary/40 px-3 py-2">
+                      <Text class="min-w-40 flex-1 text-(length:--type-xs) text-muted-foreground">
+                        {t("calibration-proportions-assistant-autobone-desc")}
+                      </Text>
+                      <Button
+                        testID={isStandalone() ? "proportions-tab-auto" : "scaled-autobone"}
+                        size="sm"
+                        variant="secondary"
+                        class="rounded-lg pointer-coarse:min-h-12"
+                        icon="activity"
+                        label={t("calibration-proportions-tab_auto")}
+                        disabled={locked()}
+                        onPress={() => props.router.navigate("/onboarding/body-proportions/auto", { alonePage: isStandalone() })}
+                      />
+                    </View>
+                  </If>
                 <If when={props.onChangeProportions}>
                   <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg bg-secondary/40 px-3 py-2">
                     <Text class="min-w-40 flex-1 text-(length:--type-xs) text-muted-foreground">
@@ -838,6 +909,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                 </Text>
               </If>
             </View>
+            </If>
 
             {/* Collapsible Eye Height & Reset Details */}
             <Collapsible

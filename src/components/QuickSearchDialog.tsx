@@ -471,6 +471,20 @@ function buildSettingsMessages(
 }
 
 const GAME_OFFSETS_ROUTE: RouteId = "/onboarding/body-proportions/game-offsets";
+const DEV_ONLY_GAME_OFFSETS_KEYWORDS: ReadonlySet<string> = new Set([
+  "game-offsets-hip",
+  "game-offsets-chest",
+  "game-offsets-knee",
+  "game-offsets-foot",
+  "game-offsets-elbow",
+  "game-offsets-leg-length",
+  "game-offsets-shoulder-width",
+  "game-offsets-hip-width",
+  "game-offsets-hip-anchor",
+  "game-offsets-hip-position",
+  "game-offsets-avatar-points",
+  "game-offsets-points-enabled",
+]);
 const GAME_OFFSETS_KEYWORDS: readonly string[] = [
   "game-offsets-enabled",
   "game-offsets-foot-anchor",
@@ -584,9 +598,20 @@ function buildAllDestinations(caps: PlatformCapabilities): readonly SettingsSear
 
 export const SETTINGS_SEARCH_DESTINATIONS: readonly SettingsSearchDestination[] = buildAllDestinations(
   getPlatformCapabilities(),
-).filter((destination) =>
-  destination.route !== "/devices/dev-tools" && destination.route !== "/devices/calibration",
-);
+)
+  .filter((destination) =>
+    destination.route !== "/devices/dev-tools"
+    && destination.route !== "/devices/calibration"
+    && destination.route !== "/onboarding/body-proportions/auto"
+    && !(destination.route === GAME_OFFSETS_ROUTE
+      && destination.highlightKey !== undefined
+      && DEV_ONLY_GAME_OFFSETS_KEYWORDS.has(destination.highlightKey)),
+  )
+  .map((destination) => (
+    destination.route === GAME_OFFSETS_ROUTE && !destination.highlightKey && destination.keywordKeys
+      ? { ...destination, keywordKeys: destination.keywordKeys.filter((key) => !DEV_ONLY_GAME_OFFSETS_KEYWORDS.has(key)) }
+      : destination
+  ));
 
 /** Returns the quick-search destinations supported on the given platform. */
 export function getSettingsSearchDestinations(
@@ -598,13 +623,28 @@ export function getSettingsSearchDestinations(
   const showDevTools = developerMode && caps.developerRawTools;
   const hasDevToolsTab = showDevTools
     && findVisibleDevicesWorkspaceTab("dev-tools", { showDevTools }) !== undefined;
-  return (destinations ?? buildAllDestinations(caps)).filter((destination) => {
+  const filtered = (destinations ?? buildAllDestinations(caps)).filter((destination) => {
     if (destination.route === "/devices/calibration") {
       return hasCalibrationTab && (destinations !== undefined || isDestinationRouteSupported(destination.route, caps));
     }
     if (destination.route === "/devices/dev-tools") return hasDevToolsTab;
+    if (!developerMode && destination.route === "/onboarding/body-proportions/auto") return false;
+    if (
+      !developerMode
+      && destination.route === GAME_OFFSETS_ROUTE
+      && destination.highlightKey !== undefined
+      && DEV_ONLY_GAME_OFFSETS_KEYWORDS.has(destination.highlightKey)
+    ) {
+      return false;
+    }
     return destinations !== undefined || isDestinationRouteSupported(destination.route, caps);
   });
+  if (developerMode) return filtered;
+  return filtered.map((destination) => (
+    destination.route === GAME_OFFSETS_ROUTE && !destination.highlightKey && destination.keywordKeys
+      ? { ...destination, keywordKeys: destination.keywordKeys.filter((key) => !DEV_ONLY_GAME_OFFSETS_KEYWORDS.has(key)) }
+      : destination
+  ));
 }
 
 export function buildSearchDestinationsIndex(

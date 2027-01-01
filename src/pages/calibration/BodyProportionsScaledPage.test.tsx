@@ -50,12 +50,28 @@ test("the workspace guide opens the correct physical mode and sends avatar issue
   const app = await open("../../test/fixtures/configuredApp.tsx", { width: 1280, height: 720, platform: "linux", reducedMotion: true });
   await app.press("id:nav-/onboarding/body-proportions/scaled");
   await app.waitFor("id:macro-knee-slider");
+  await app.waitFor("id:macro-hips-width-slider");
   const knee = app.layout("id:macro-knee-slider")!;
   const preview = app.layout("id:scaled-preview-pane")!;
   expect(knee.x + knee.width).toBeLessThanOrEqual(preview.x);
   expect(knee.y + knee.height).toBeLessThanOrEqual(preview.y + preview.height);
   expect(preview.y + preview.height).toBeLessThanOrEqual(720);
   expect(app.accessibility("id:proportions-tab-scaled")?.selected).toBe(true);
+
+  // AutoBone is hidden by default until Developer Mode is enabled.
+  expect(app.shows("id:proportions-tab-auto")).toBe(false);
+  const initialHipsWidth = app.texts("id:macro-hips-width-readout")[0];
+  await app.drag("label:Hips Width", { x: 40, y: 0 });
+  await app.waitUntil(() => app.texts("id:macro-hips-width-readout")[0] !== initialHipsWidth);
+
+  // Enable Developer Mode and confirm AutoBone becomes reachable.
+  await app.press("id:nav-/settings");
+  await app.waitFor("id:settings-nav--settings-advanced");
+  await app.press("id:settings-nav--settings-advanced");
+  await app.waitFor("label:Developer mode");
+  await app.press("label:Developer mode");
+  await app.press("id:nav-/onboarding/body-proportions/scaled");
+  await app.waitFor("id:proportions-tab-auto");
   await app.press("id:proportions-tab-auto");
   await app.waitFor("id:body-proportions-auto");
   expect(app.accessibility("id:proportions-tab-scaled")?.selected).toBe(true);

@@ -1,4 +1,4 @@
-import { mount, signal, View } from "nsh";
+import { host, mount, signal, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { BodyProportionsAutoPage } from "../../pages/calibration/BodyProportionsAutoPage";
 import type { AutoBoneRecordingProgress, AutoBoneState } from "../../pages/calibration/liveProportions";
@@ -150,6 +150,7 @@ function AutoBoneFlowFixture() {
         <BodyProportionsAutoPage
           store={store}
           router={router}
+          developerMode={typeof host.params.developerMode === "boolean" ? host.params.developerMode : undefined}
           autobone={state()}
           heightMetres={1.73}
           footDistanceMetres={0.07}
@@ -175,6 +176,7 @@ function AutoBoneFlowFixture() {
         />
       </View>
       <Button testID="ab-log-probe" label={lastLog()} onPress={() => {}} />
+      <Button testID="ab-route-probe" label={router.route()} onPress={() => {}} />
     </View>
   );
 }

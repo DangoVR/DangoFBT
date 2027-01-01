@@ -136,6 +136,7 @@ export interface SettingValues {
   vmcAnchorHip: boolean;
   vmcMirrorTracking: boolean;
   developerMode: boolean;
+  gameOffsetsDevMigrationNotice: boolean;
   highContrast: boolean;
   preciseRotation: boolean;
   rawSlimeRotation: boolean;

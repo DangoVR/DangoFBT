@@ -20,6 +20,7 @@ export interface ProportionsWorkspaceBarProps {
   disabled?: boolean;
   includeGameOffsets?: boolean;
   gameOffsetsActive?: boolean;
+  developerMode?: boolean;
   wizard?: boolean;
   hasSliders?: boolean;
   onSymptom?: (target: SymptomTarget) => void;
@@ -96,6 +97,7 @@ export function ProportionsWorkspaceBar(props: ProportionsWorkspaceBarProps) {
         <ProportionsGuideSheetOrDialog
           t={props.t}
           showGameOffsets={props.includeGameOffsets !== false}
+          developerMode={props.developerMode}
           hasSliders={props.hasSliders}
           disabled={props.disabled}
           onSelect={(target) => {

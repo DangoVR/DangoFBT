@@ -407,6 +407,7 @@ const defaults = {
   showMountingAngle: true,
   showTrackerStatusDetails: false,
   developerMode: false,
+  gameOffsetsDevMigrationNotice: false,
   highContrast: false,
   preciseRotation: false,
   rawSlimeRotation: false,
@@ -443,9 +444,11 @@ function parseHipAnchor(value: GameAvatar["hipAnchor"]): GameAvatar["hipAnchor"]
 
 function normalizeGameProportions(raw: GameAvatar): GameAvatar {
   const hipAnchor = parseHipAnchor(raw.hipAnchor);
-  const chestAnchor = raw.chestAnchor === "center" || raw.chestAnchor === "lower" ? raw.chestAnchor : "upper";
+  const chestAnchor = raw.chestAnchor === "upper" || raw.chestAnchor === "center" || raw.chestAnchor === "lower"
+    ? raw.chestAnchor
+    : "center";
   const rotation = raw.chestRotationPercent;
-  const chestRotationPercent = Number.isInteger(rotation) && rotation >= 0 && rotation <= 100 ? rotation : 0;
+  const chestRotationPercent = Number.isInteger(rotation) && rotation >= 0 && rotation <= 100 ? rotation : 50;
   const ankleMode = raw.ankleMode === "tracker" ? "tracker" : "skeleton";
   if (hipAnchor === raw.hipAnchor && ankleMode === raw.ankleMode && raw.torsoPercent != null
     && chestAnchor === raw.chestAnchor && chestRotationPercent === raw.chestRotationPercent

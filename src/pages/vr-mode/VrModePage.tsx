@@ -180,13 +180,15 @@ export function VrModePage(props: VrModePageProps) {
             disabled={activeAction() != null || resetCountdown.counting() !== null}
             onPress={() => props.router.navigate("/onboarding/body-proportions/scaled")}
           />
-          <Button
-            testID="vr-mode-autobone" size="lg" class="min-h-12 min-w-12"
-            variant="secondary"
-            label={props.store.t("calibration-proportions-autobone")}
-            disabled={activeAction() != null || resetCountdown.counting() !== null}
-            onPress={() => props.router.navigate("/onboarding/body-proportions/auto")}
-          />
+          <If when={props.settings?.values?.()?.developerMode === true}>
+            <Button
+              testID="vr-mode-autobone" size="lg" class="min-h-12 min-w-12"
+              variant="secondary"
+              label={props.store.t("calibration-proportions-autobone")}
+              disabled={activeAction() != null || resetCountdown.counting() !== null}
+              onPress={() => props.router.navigate("/onboarding/body-proportions/auto")}
+            />
+          </If>
         </View>
         <If when={recording.error()}>
           {(message) => <Text class="text-destructive">{message()}</Text>}

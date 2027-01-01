@@ -188,8 +188,8 @@ test("VR setup offers avatar fitting after physical proportions and reopens Home
     await relaunched.waitFor("id:body-proportions-scaled");
     await relaunched.press("id:onboarding-next");
     await relaunched.press("id:onboarding-game-fit");
-    await relaunched.waitFor("id:game-leg-more");
-    await relaunched.press("id:game-leg-more");
+    await relaunched.waitFor("id:game-torso-more");
+    await relaunched.press("id:game-torso-more");
     relaunched.onDialog((dialog) => dialog.buttons[0] ?? null);
     await relaunched.press("id:topbar-home");
     expect(relaunched.dialogs()).toHaveLength(1);

@@ -8,6 +8,7 @@ export type SymptomTarget = PhysicalTarget | "game-offsets";
 interface DiagnosisProps {
   t: Translate;
   showGameOffsets: boolean;
+  developerMode?: boolean;
   disabled?: boolean;
   hasSliders?: boolean;
   onSelect: (target: SymptomTarget) => void;
@@ -64,7 +65,9 @@ export function ProportionsGuideSheetOrDialog(props: DiagnosisProps) {
         )}>
           {step(1, "calibration-guide-physical")}
           {step(2, "calibration-guide-game")}
-          {step(3, "calibration-guide-points")}
+          <If when={props.developerMode === true}>
+            {step(3, "calibration-guide-points")}
+          </If>
         </If>
         <Text class="pt-1 text-(length:--type-xs) text-muted-foreground">{props.t("calibration-guide-advanced")}</Text>
         <Text role="header" class="pt-2 text-(length:--type-sm) font-semibold text-foreground">{props.t("calibration-height-symptoms_title")}</Text>

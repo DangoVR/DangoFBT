@@ -45,8 +45,8 @@ test("QuickSearch indexes new settings, sections, and top-level pages", () => {
     ["Firmware update", "/firmware-update"],
     ["Recordings", "/recordings"],
     ["VR mode", "/vr-mode"],
-    ["Measure your body", "/onboarding/body-proportions/auto"],
     ["Game offsets", "/onboarding/body-proportions/game-offsets"],
+    ["Torso length", "/onboarding/body-proportions/game-offsets"],
     ["Foot output position", "/onboarding/body-proportions/game-offsets"],
   ];
 
@@ -55,6 +55,26 @@ test("QuickSearch indexes new settings, sections, and top-level pages", () => {
     expect(hits.some((entry) => entry.route === expectedRoute)).toBe(true);
   }
   expect(destinations.some((entry) => (entry.route as string) === "/settings/game-offsets")).toBe(false);
+
+  // AutoBone and dev-only avatar alignment options are hidden unless Developer Mode is enabled.
+  expect(destinations.some((entry) => entry.route === "/onboarding/body-proportions/auto")).toBe(false);
+  expect(SETTINGS_SEARCH_DESTINATIONS.some((entry) => entry.route === "/onboarding/body-proportions/auto")).toBe(false);
+  for (const hiddenKey of [
+    "game-offsets-leg-length",
+    "game-offsets-shoulder-width",
+    "game-offsets-hip-width",
+    "game-offsets-hip-anchor",
+    "game-offsets-hip-position",
+    "game-offsets-points-enabled",
+  ]) {
+    expect(destinations.some((entry) => entry.highlightKey === hiddenKey)).toBe(false);
+  }
+
+  const devDestinations = getSettingsSearchDestinations(desktopCaps, true);
+  const devIndexed = buildSearchDestinationsIndex(devDestinations, (key) => NativeI18n.format("en", key));
+  expect(filterIndexedDestinations(devIndexed, "Measure your body").some((e) => e.route === "/onboarding/body-proportions/auto")).toBe(true);
+  expect(devDestinations.some((entry) => entry.highlightKey === "game-offsets-leg-length")).toBe(true);
+  expect(devDestinations.some((entry) => entry.highlightKey === "game-offsets-points-enabled")).toBe(true);
 });
 
 test("QuickSearch opens mocap controls before pages that only mention VMC", () => {

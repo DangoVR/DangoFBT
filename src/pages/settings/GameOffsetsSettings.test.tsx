@@ -21,7 +21,7 @@ const initial = {
   currentAvatarId: null, enabled: true, armPercent: 100, elbowShiftCm: 0, kneeShiftCm: 0,
   ankleHeightCm: 0, ankleShiftCm: 0, legPercent: 100, torsoPercent: 100,
   chestShiftCm: 0, shoulderPercent: 100, hipPercent: 100, proportionsEnabled: true, pointsEnabled: true,
-  footAnchor: "ankle", hipAnchor: "legs", chestAnchor: "upper", chestRotationPercent: 0, ankleMode: "skeleton",
+  footAnchor: "ankle", hipAnchor: "legs", chestAnchor: "center", chestRotationPercent: 50, ankleMode: "skeleton",
 };
 
 test("relinking asymmetric knees copies only the next edited axis and bypass uses saved points", async () => {
@@ -269,12 +269,13 @@ test("layer switches preview independently and cancel restores saved proportions
 test("saving a muted layer keeps its values without requesting recalibration until enabled", async () => {
   const app = await open(fixture, options);
   await app.press("id:game-offsets-enabled");
-  await app.host.send("dismissRecalibration");
   await app.press(proportions);
+  await app.press(apply);
+  await app.host.send("dismissRecalibration");
   await app.press("id:game-offsets-leg");
   await app.press("id:game-knee-shift-more");
   await app.press(apply);
-  expect(writes(app.texts())[1]).toMatchObject({ proportionsEnabled: false, kneeShiftCm: 0.1 });
+  expect(writes(app.texts())[2]).toMatchObject({ proportionsEnabled: false, kneeShiftCm: 0.1 });
   expect(app.shows(message("recalibrate"))).toBe(false);
   expect(app.texts()).toContain("recalibration:false");
   await app.press(proportions);
@@ -357,8 +358,10 @@ test("hip position follows presets and chest rotation stays adjustable after sel
   await app.press("id:game-offsets-enabled");
   await app.press("id:game-offsets-torso");
   expect(app.enabled("id:game-hip-position-less")).toBe(false);
+  expect(app.shows(message("chest-anchor-center"))).toBe(true);
+  await choose("chest-anchor", "upper");
+  expect(preview(app.texts())).toMatchObject({ chestAnchor: "upper", chestRotationPercent: 0 });
   await choose("chest-anchor", "center");
-  expect(preview(app.texts())).toMatchObject({ chestAnchor: "center", chestRotationPercent: 50 });
   await app.press("id:game-chest-rotation-less");
   await choose("hip-anchor", "pelvis");
   await app.press("id:game-hip-position-more");
@@ -376,7 +379,7 @@ test("hip position follows presets and chest rotation stays adjustable after sel
   await app.press(apply);
   expect(writes(app.texts())[1]).toMatchObject({ hipAnchor: 99, chestAnchor: "lower", chestRotationPercent: 99 });
   await app.press("id:game-torso-reset");
-  expect(preview(app.texts())).toMatchObject({ hipAnchor: "legs", chestAnchor: "upper", chestRotationPercent: 0 });
+  expect(preview(app.texts())).toMatchObject({ hipAnchor: "legs", chestAnchor: "center", chestRotationPercent: 50 });
   await app.press("id:game-offsets-cancel");
   expect(app.shows(message("hip-anchor-custom"))).toBe(true);
   expect(app.shows(message("chest-anchor-lower"))).toBe(true);
@@ -385,8 +388,9 @@ test("hip position follows presets and chest rotation stays adjustable after sel
 test("saving muted hip and ankle choices only prompts for calibration when proportions resume", async () => {
   const app = await open(fixture, { ...options, height: 1600 });
   await app.press("id:game-offsets-enabled");
-  await app.host.send("dismissRecalibration");
   await app.press(proportions);
+  await app.press(apply);
+  await app.host.send("dismissRecalibration");
   await app.press("id:game-offsets-torso");
   await app.press("id:game-offsets-hip-anchor");
   await app.press(`role:option[${NativeI18n.format("en", "game-offsets-hip-anchor-pelvis")}]`);
@@ -394,7 +398,7 @@ test("saving muted hip and ankle choices only prompts for calibration when propo
   await app.press("id:game-offsets-ankle-mode");
   await app.press(`role:option[${NativeI18n.format("en", "game-offsets-ankle-mode-tracker")}]`);
   await app.press(apply);
-  expect(writes(app.texts())[1]).toMatchObject({ proportionsEnabled: false, hipAnchor: "pelvis", ankleMode: "tracker" });
+  expect(writes(app.texts())[2]).toMatchObject({ proportionsEnabled: false, hipAnchor: "pelvis", ankleMode: "tracker" });
   expect(app.shows(message("recalibrate"))).toBe(false);
   expect(app.texts()).toContain("recalibration:false");
   await app.press(proportions);
@@ -444,6 +448,7 @@ test("status strip reflects enabled state, scope, muted layer, routing, and VRCh
   await app.waitFor(message("vrc-workflow-hint"));
   await app.keyboard.press("escape");
   await app.waitUntil(() => !app.shows(message("vrc-workflow-hint")));
+  await app.press("id:game-offsets-leg");
   await app.drag(messageLabel("leg-length"), { x: -app.layout("id:game-leg-slider")!.width, y: 0 });
   expect(preview(app.texts()).legPercent).toBe(75);
   expect(app.enabled("id:game-leg-less")).toBe(false);
@@ -486,6 +491,7 @@ test("Mod+K selects the target layer and opens saved profiles and VRChat setting
     await app.waitUntil(() => !app.shows("id:quick-search-input"));
     await app.waitFor("id:game-offsets-highlight");
   };
+  await app.press("id:game-offsets-leg");
   await app.press("id:game-leg-more");
   await search("elbow");
   expect(app.accessibility(pointTab)?.selected).toBe(true);
@@ -519,6 +525,7 @@ test("unrouted offsets suggest adjustments only for the untouched draft in the s
   expect(app.shows("id:game-offsets-status-badge")).toBe(false);
 
   await app.host.send("avatar", "avtr_adjusted");
+  await app.press("id:game-offsets-leg");
   await app.press("id:game-leg-more");
   expect(app.shows(hint)).toBe(false);
   await app.press("id:game-offsets-avatar-save");
@@ -541,6 +548,7 @@ test("a dirty wizard branch guards the routing link and switching the same edito
   await app.waitFor("text:wizard");
   await app.host.send("routing", {});
   await app.press("id:game-offsets-fix");
+  await app.press("id:game-offsets-leg");
   await app.press("id:game-leg-more");
   await app.host.send("returnToGameOffsets");
   expect(app.shows("text:wizard")).toBe(true);
@@ -975,8 +983,8 @@ test("unified layout places grouped controls left of preview in Settings and pin
   const settingsPreview = settingsApp.layout("id:game-offsets-preview-pane")!;
   expect(settingsApp.shows("id:game-offsets-proportions-group")).toBe(true);
   expect(settingsApp.shows("id:game-offsets-points-group")).toBe(false);
-  expect(settingsApp.accessibility("id:game-offsets-leg")?.selected).toBe(true);
-  await settingsApp.press("id:game-leg-more");
+  expect(settingsApp.accessibility("id:game-offsets-torso")?.selected).toBe(true);
+  await settingsApp.press("id:game-torso-more");
   await settingsApp.press(pointTab);
   expect(settingsApp.accessibility(proportionTab)?.label).toBe(`${NativeI18n.format("en", "game-offsets-tab-proportions")} (1)`);
   expect(settingsApp.shows("id:game-offsets-points-group")).toBe(true);
@@ -1000,7 +1008,7 @@ test("unified layout places grouped controls left of preview in Settings and pin
   expect(wsPreviewPane.width).toBeGreaterThanOrEqual(380);
   expect(wsViewport.height).toBeGreaterThanOrEqual(360);
   expect(wsActionBar.y + wsActionBar.height).toBeLessThanOrEqual(721);
-  for (const slider of ["id:game-leg-slider", "id:game-knee-shift-slider"]) {
+  for (const slider of ["id:game-torso-slider", "id:game-chest-shift-slider"]) {
     const bounds = wsApp.layout(slider)!;
     expect(bounds.clipped).toBe(false);
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(wsActionBar.y);
@@ -1069,4 +1077,59 @@ test("foot output position selector saves immediately even when game offsets are
   expect(writes(app.texts())[4]).toMatchObject({
     avatarId: "avtr_foot", removeAvatar: true, footAnchor: "classic",
   });
+});
+
+test("non-developer mode prioritizes torso with center chest default, hides dev options, shows migration notice, and exposes 3D preview controls", async () => {
+  const app = await open(fixture, { ...options, height: 1400 });
+  await app.host.send("developerMode", false);
+  await app.host.send("migrationNotice", true);
+
+  // Torso is first and selected by default with Center chest reference.
+  expect(app.accessibility("id:game-offsets-torso")?.selected).toBe(true);
+  expect(app.layout("id:game-offsets-torso")!.x).toBeLessThan(app.layout("id:game-offsets-leg")!.x);
+  expect(app.shows(message("chest-anchor-center"))).toBe(true);
+
+  // Dev-only controls and the entire binding-points tab are hidden.
+  expect(app.shows(pointTab)).toBe(false);
+  expect(app.shows("id:game-shoulder-width-slider")).toBe(false);
+  expect(app.shows("id:game-hip-width-slider")).toBe(false);
+  expect(app.shows("id:game-offsets-hip-anchor")).toBe(false);
+  expect(app.shows("id:game-hip-position-slider")).toBe(false);
+  expect(app.shows("id:game-torso-slider")).toBe(true);
+  expect(app.shows("id:game-offsets-chest-anchor")).toBe(true);
+
+  // Changed-count badge next to the proportions switch stays vertically centered with the switch.
+  await app.press("id:game-torso-more");
+  await app.waitFor("id:game-offsets-changed-count");
+  const sw = app.layout("id:game-offsets-proportions-enabled")!;
+  const badge = app.layout("id:game-offsets-changed-count")!;
+  expect(Math.abs((badge.y + badge.height / 2) - (sw.y + sw.height / 2))).toBeLessThanOrEqual(2);
+  await app.press("id:game-offsets-cancel");
+
+  await app.press("id:game-offsets-leg");
+  expect(app.shows("id:game-leg-slider")).toBe(false);
+  expect(app.shows("id:game-knee-shift-slider")).toBe(true);
+  expect(app.shows("id:game-ankle-height-slider")).toBe(true);
+  expect(app.shows("id:game-ankle-shift-slider")).toBe(true);
+
+  // 3D preview exposes camera reset and render-mode toggle buttons.
+  expect(app.shows("id:game-offsets-reset-camera")).toBe(true);
+  expect(app.shows("id:game-offsets-render-mode")).toBe(true);
+  expect(app.texts()).toContain("skeletonMesh:true");
+  await app.press("id:game-offsets-render-mode");
+  expect(app.texts()).toContain("skeletonMesh:false");
+  await app.press("id:game-offsets-reset-camera");
+
+  // Migration notice displays, links to Developer settings, and persists dismissal.
+  expect(app.shows("id:game-offsets-dev-migration-notice")).toBe(true);
+  expect(app.shows("id:game-offsets-dev-migration-open-dev")).toBe(true);
+  await app.press("id:game-offsets-dev-migration-dismiss");
+  expect(app.shows("id:game-offsets-dev-migration-notice")).toBe(false);
+  expect(app.texts()).toContain("migrationNotice:false");
+
+  // Re-opening notice and clicking Developer settings navigates to /settings/advanced.
+  await app.host.send("migrationNotice", true);
+  await app.waitFor("id:game-offsets-dev-migration-open-dev");
+  await app.press("id:game-offsets-dev-migration-open-dev");
+  await app.waitFor("text:route:/settings/advanced");
 });

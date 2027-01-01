@@ -35,6 +35,7 @@ import type {
 export interface BodyProportionsAutoPageProps extends CalibrationPageProps {
   showGameOffsets?: boolean;
   gameOffsetsActive?: boolean;
+  developerMode?: boolean;
   autobone?: AutoBoneState | null;
   heightMetres?: number | null;
   /** Resolved ankle-to-floor offset (FOOT_DISTANCE) added to leg estimates for floor-relative Hip/Knee heights. */
@@ -763,6 +764,7 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
           wizard={!isStandalone()}
           includeGameOffsets={showGameOffsets()}
           gameOffsetsActive={props.gameOffsetsActive}
+          developerMode={props.developerMode}
           router={props.router}
           t={t}
           disabled={locked()}
@@ -770,7 +772,11 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
           onBeforeLayoutChange={animatePane}
         />
       </If>
-      <If when={!bodyCheck?.globalHosted && showActiveBodyCheckBar() ? bodyCheck ?? null : null}>
+      <If
+        when={props.developerMode === false}
+        else={(
+          <>
+            <If when={!bodyCheck?.globalHosted && showActiveBodyCheckBar() ? bodyCheck ?? null : null}>
         {(ctrl) => (
           <View class="shrink-0 border-b border-border px-3 py-2 sm:px-4">
             <BodyCheckActiveBar controller={ctrl()} showQuickLayers={dockedLayout()} onBeforeLayoutChange={animatePane} />
@@ -782,7 +788,7 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
         else={
           <CalibrationLayout
             title={t("onboarding-automatic_proportions-title")}
-            badge={<Badge testID="autobone-beta-badge" status="warning" label={t("calibration-autobone-beta_badge")} />}
+            badge={<Badge testID="autobone-beta-badge" class="self-center" status="warning" label={t("calibration-autobone-beta_badge")} />}
             description={phase() === "idle" ? t("calibration-autobone-intro") : undefined}
           >
             <Button
@@ -831,7 +837,7 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
                   <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">
                     {t("onboarding-automatic_proportions-title")}
                   </Text>
-                  <Badge testID="autobone-beta-badge" status="warning" label={t("calibration-autobone-beta_badge")} />
+                  <Badge testID="autobone-beta-badge" class="self-center" status="warning" label={t("calibration-autobone-beta_badge")} />
                 </View>
                 <If when={phase() === "idle"}>
                   <Text class="text-muted-foreground">{t("calibration-autobone-intro")}</Text>
@@ -965,6 +971,42 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
       </If>
       <If when={!bodyCheck?.globalHosted && bodyCheck?.available() && (!dockedLayout() || !props.skeletonSlot) ? bodyCheck : null}>
         {(ctrl) => <BodyCheckDialog controller={ctrl()} onBeforeLayoutChange={animatePane} />}
+      </If>
+          </>
+        )}
+      >
+        <View class="min-h-0 flex-1 items-center justify-center p-4">
+          <Card testID="autobone-dev-only-gate" class="w-full max-w-lg gap-3 p-4">
+            <View class="flex-row items-center gap-2">
+              <Icon name="alert-triangle" size={18} tone="warning-text" />
+              <Text role="header" class="min-w-0 flex-1 text-(length:--type-base) font-semibold text-foreground">
+                {t("onboarding-automatic_proportions-title")}
+              </Text>
+              <Badge class="self-center" status="warning" label={t("settings-general-interface-dev_mode")} />
+            </View>
+            <Text class="text-(length:--type-sm) leading-relaxed text-muted-foreground">
+              {t("calibration-autobone-dev_only")}
+            </Text>
+            <View class="flex-row flex-wrap items-center gap-2 pt-1">
+              <Button
+                testID="autobone-dev-back-scaled"
+                size="sm"
+                variant="primary"
+                icon="arrow-left"
+                label={t("calibration-proportions-back-scaled")}
+                onPress={() => props.router.navigate("/onboarding/body-proportions/scaled", { alonePage: isStandalone() })}
+              />
+              <Button
+                testID="autobone-dev-open-settings"
+                size="sm"
+                variant="secondary"
+                icon="settings"
+                label={t("game-offsets-dev-migration-open-dev")}
+                onPress={() => props.router.navigate("/settings/advanced", { highlight: t("settings-general-interface-dev_mode") })}
+              />
+            </View>
+          </Card>
+        </View>
       </If>
     </View>
   );

@@ -283,3 +283,20 @@ test("BodyProportionsAutoPage drives idle, recording, processing, ready, apply, 
   await app.waitFor("id:autobone-start");
   expect(app.accessibility("id:ab-log-probe")?.name).toBe("cancel:42");
 });
+
+test("BodyProportionsAutoPage gates AutoBone behind Developer Mode when developerMode is false", async () => {
+  const app = await open("../../test/fixtures/autoboneFlow.tsx", {
+    width: 960,
+    height: 820,
+    platform: "linux",
+    reducedMotion: true,
+    host: { params: { developerMode: false } },
+  });
+
+  await app.waitFor("id:autobone-dev-only-gate");
+  expect(app.shows("id:autobone-start")).toBe(false);
+  await app.press("id:autobone-dev-open-settings");
+  expect(app.accessibility("id:ab-route-probe")?.name).toBe("/settings/advanced");
+  await app.press("id:autobone-dev-back-scaled");
+  expect(app.accessibility("id:ab-route-probe")?.name).toBe("/onboarding/body-proportions/scaled");
+});

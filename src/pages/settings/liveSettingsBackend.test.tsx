@@ -123,7 +123,7 @@ test("liveSettingsBackend wires keybinds, routing, VMC avatar, VRC warnings, log
   await backend.clearGameAvatar!(3);
   expect(backend.vrcOscStatus?.()?.avatarId).toBeNull();
   expect(backend.listGameAvatars!(3).avtr_other).toMatchObject({
-    armPercent: 98, hipAnchor: "legs", ankleMode: "skeleton", chestAnchor: "upper", chestRotationPercent: 0,
+    armPercent: 98, hipAnchor: "legs", ankleMode: "skeleton", chestAnchor: "center", chestRotationPercent: 50,
   });
   await expect(backend.setRouting!(["Hip"], "vrchat", false, 999)).rejects.toThrow("The active profile changed.");
 
@@ -1316,7 +1316,7 @@ test("game output modes default for legacy profiles and round-trip on preview an
     },
   });
 
-  const profileDefaults = { hipAnchor: "legs", ankleMode: "skeleton", chestAnchor: "upper", chestRotationPercent: 0 };
+  const profileDefaults = { hipAnchor: "legs", ankleMode: "skeleton", chestAnchor: "center", chestRotationPercent: 50 };
   const defaults = { ...profileDefaults, footAnchor: "ankle" };
   expect(backend.gameOffsets?.()).toMatchObject(defaults);
   expect(backend.gameAvatars?.()?.avtr_invalid).toMatchObject(profileDefaults);
@@ -1351,7 +1351,7 @@ test("game output modes default for legacy profiles and round-trip on preview an
   await backend.createProfile!("settings", "p2");
   expect(backend.gameOffsets?.()).toMatchObject(defaults);
   expect(backend.listGameAvatars!(3).avtr_local).toMatchObject({
-    hipAnchor: 73, chestAnchor: "upper", chestRotationPercent: 0, points: override.points,
+    hipAnchor: 73, chestAnchor: "center", chestRotationPercent: 50, points: override.points,
   });
 });
 
