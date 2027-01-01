@@ -798,3 +798,161 @@ fn height_calibration_ignores_stalled_lower_controller_on_other_hand_updates() {
         HeightCalibrationStatus::WaitingForRise
     );
 }
+
+#[test]
+fn standing_full_reset_after_height_change_keeps_legs_straight_instead_of_sitting() {
+    let mut core = engine();
+    let mut out = Collect::default();
+    let mut ring = AdmissionRing::new(64, 4);
+    let head = channel(1, 0);
+    let hand = channel(1, 1);
+    let l_thigh = channel(2, 0);
+    let r_thigh = channel(2, 1);
+    let l_shin = channel(2, 2);
+    let r_shin = channel(2, 3);
+    let hip = channel(2, 4);
+    let chest = channel(2, 5);
+
+    admit(&mut ring, 0, open(head, TransportOrigin::Driver));
+    admit(&mut ring, 0, open(l_thigh, TransportOrigin::Udp));
+    admit(
+        &mut ring,
+        0,
+        registered(
+            head,
+            HardwareTrackerId::Driver {
+                hardware_id: "hmd-height-sit".into(),
+            },
+            Some(Bone::Head),
+        ),
+    );
+    admit(
+        &mut ring,
+        0,
+        registered(
+            hand,
+            HardwareTrackerId::Driver {
+                hardware_id: "ctrl-height-sit".into(),
+            },
+            Some(Bone::LeftHand),
+        ),
+    );
+    for (ch, id, bone) in [
+        (chest, "chest", Bone::UpperChest),
+        (hip, "hip", Bone::Hip),
+        (l_thigh, "l_thigh", Bone::LeftUpperLeg),
+        (r_thigh, "r_thigh", Bone::RightUpperLeg),
+        (l_shin, "l_shin", Bone::LeftLowerLeg),
+        (r_shin, "r_shin", Bone::RightLowerLeg),
+    ] {
+        admit(
+            &mut ring,
+            0,
+            registered(
+                ch,
+                HardwareTrackerId::Udp {
+                    device_mac_or_host: id.into(),
+                    sensor_index: 0,
+                },
+                Some(bone),
+            ),
+        );
+    }
+
+    // Calibrate VR height at 1.45 m eye height with physical floor at y = 0.0 (FloorSource::Absolute).
+    admit(&mut ring, 0, command(1, Command::StartHeightCalibration));
+    core.advance(ring.seal(ms(0)), &mut out);
+    let down =
+        Rotation::<WorldSpace, WorldSpace>::from_euler_yxz(-std::f32::consts::FRAC_PI_2, 0.0, 0.0);
+    for at in (16..=320).step_by(16) {
+        admit(
+            &mut ring,
+            at,
+            sample_pose(
+                hand,
+                at,
+                Some(down),
+                Some(dangofbt_domain::Point::new(0.0, 0.0, 0.0)),
+            ),
+        );
+        core.advance(ring.seal(ms(at)), &mut out);
+    }
+    for at in (3360..=4368).step_by(16) {
+        admit(
+            &mut ring,
+            at,
+            sample_pose(
+                head,
+                at,
+                Some(Rotation::IDENTITY),
+                Some(dangofbt_domain::Point::new(0.0, 1.45, 0.0)),
+            ),
+        );
+        core.advance(ring.seal(ms(at)), &mut out);
+    }
+    assert!((core.floor_level().0 - 0.0).abs() < 1e-4);
+
+    // User switches to an estimated standing height of 1.90 m (eye ~ 1.78 m, +33 cm taller)
+    // and then stands upright at head y = 1.45 m and triggers a Full Reset.
+    let epoch = core.project_overview().profile_epoch;
+    admit(
+        &mut ring,
+        4400,
+        command(
+            2,
+            Command::ScaleFromStandingHeight {
+                metres: 1.90,
+                epoch,
+            },
+        ),
+    );
+    for ch in [chest, hip, l_thigh, r_thigh, l_shin, r_shin] {
+        admit(
+            &mut ring,
+            4416,
+            sample_pose(ch, 4416, Some(Rotation::IDENTITY), None),
+        );
+    }
+    admit(
+        &mut ring,
+        4416,
+        sample_pose(
+            head,
+            4416,
+            Some(Rotation::IDENTITY),
+            Some(dangofbt_domain::Point::new(0.0, 1.45, 0.0)),
+        ),
+    );
+    admit(&mut ring, 4416, command(3, Command::Reset(ResetKind::Full)));
+    core.advance(ring.seal(ms(4416)), &mut out);
+
+    // Step one pose frame and verify standing knees stay straight rather than bent into a sitting pose.
+    let eye = core.skeleton_proportions().eye_height().0;
+    assert!(
+        (core.floor_level().0 - (1.45 - eye)).abs() < 1e-4,
+        "floor {} did not adjust to standing height {}",
+        core.floor_level().0,
+        1.45 - eye
+    );
+    admit(
+        &mut ring,
+        4432,
+        sample_pose(
+            head,
+            4432,
+            Some(Rotation::IDENTITY),
+            Some(dangofbt_domain::Point::new(0.0, 1.45, 0.0)),
+        ),
+    );
+    core.advance(ring.seal(ms(4432)), &mut out);
+    let pose = out.poses.last().expect("solved standing pose");
+    let thigh = pose.bones[Bone::LeftUpperLeg.index()];
+    let shin = pose.bones[Bone::LeftLowerLeg.index()];
+    let thigh_dir = (thigh.tail - thigh.head).normalize_or_zero();
+    let shin_dir = (shin.tail - shin.head).normalize_or_zero();
+    assert!(
+        thigh_dir.dot(shin_dir) > 0.98,
+        "standing full reset collapsed knee into squat/sit: dot={}",
+        thigh_dir.dot(shin_dir)
+    );
+}

@@ -192,6 +192,30 @@ enum FloorSource {
     Inferred,
 }
 
+/// Transient downward floor-reset allowance accumulated from explicit height edits since the last
+/// floor calibration. Omitted from DANGO checkpoints like `HeadSswFilter` and `SeatedBlend`.
+#[derive(Debug, Clone, Copy, Default)]
+struct FloorHeightEditAllowance(f32);
+
+impl bincode::Encode for FloorHeightEditAllowance {
+    fn encode<E: bincode::enc::Encoder>(
+        &self,
+        _encoder: &mut E,
+    ) -> Result<(), bincode::error::EncodeError> {
+        Ok(())
+    }
+}
+
+impl<C> bincode::Decode<C> for FloorHeightEditAllowance {
+    fn decode<D: bincode::de::Decoder<Context = C>>(
+        _decoder: &mut D,
+    ) -> Result<Self, bincode::error::DecodeError> {
+        Ok(Self::default())
+    }
+}
+
+bincode::impl_borrow_decode!(FloorHeightEditAllowance);
+
 /// Contiguous zero-allocation 61-bone forward/inverse kinematics solver.
 const OUTPUT_VELOCITY_STAGE2_TAU_SECS: f32 = 0.025;
 
@@ -239,6 +263,7 @@ pub struct SkeletonSolver {
     eye_height: f32,
     floor: f32,
     floor_source: FloorSource,
+    floor_height_edit_allowance: FloorHeightEditAllowance,
     initial_head: Option<Position>,
     inputs: [Input; BONE_COUNT],
     seated: input::SeatedBlend,
@@ -303,6 +328,7 @@ impl SkeletonSolver {
             } else {
                 FloorSource::Uncalibrated
             },
+            floor_height_edit_allowance: FloorHeightEditAllowance::default(),
             initial_head,
             inputs: std::array::from_fn(|_| Input::default()),
             seated: input::SeatedBlend::default(),
@@ -579,6 +605,53 @@ impl SkeletonSolver {
         self.reset_filters();
     }
 
+    /// Current resolved standing eye height of the active proportions.
+    #[must_use]
+    pub const fn eye_height(&self) -> Metres {
+        Metres(self.eye_height)
+    }
+
+    /// Reconciles floor calibration after a non-VR height/proportion edit changes `eye_height`.
+    ///
+    /// Records the magnitude of the height change so the next standing Full Reset can safely
+    /// lower a stale floor without weakening seated-reset protection, and immediately lowers
+    /// an absolute or uncalibrated floor if an upright standing headset's feet would otherwise
+    /// sink underground into a squat/sitting pose.
+    pub fn on_height_edited(&mut self, previous_eye_height: f32) -> bool {
+        let delta_abs = (self.eye_height - previous_eye_height).abs();
+        if !delta_abs.is_finite() || delta_abs <= 1e-4 {
+            return false;
+        }
+        self.floor_height_edit_allowance.0 =
+            (self.floor_height_edit_allowance.0 + delta_abs).min(1.5);
+        let head_input = &self.inputs[Bone::Head.index()];
+        let Some(head) = head_input.position() else {
+            return false;
+        };
+        if head_input
+            .active_rotation()
+            .is_some_and(|rot| rot.rotate_vector(Vector::Y).0[1] < 0.75)
+        {
+            return false;
+        }
+        let was_standing = head.0[1] - previous_eye_height >= self.floor - 0.15;
+        let proposed = head.0[1] - self.eye_height;
+        if !was_standing || proposed >= self.floor - 0.02 {
+            return false;
+        }
+        match self.floor_source {
+            FloorSource::Absolute => {
+                self.set_inferred_floor_level(Metres(proposed), Metres(self.eye_height));
+                true
+            }
+            FloorSource::Uncalibrated => {
+                self.floor = proposed;
+                false
+            }
+            FloorSource::Inferred => false,
+        }
+    }
+
     /// Current absolute ground height used for leg tweaks and head position fallback.
     #[must_use]
     pub const fn floor_level(&self) -> Metres {
@@ -601,6 +674,7 @@ impl SkeletonSolver {
     pub fn set_floor_level(&mut self, level: Metres) {
         self.floor = level.0;
         self.floor_source = FloorSource::Absolute;
+        self.floor_height_edit_allowance.0 = 0.0;
         self.skating = SkatingCorrection::default();
         self.localizer.clear_raised_knees();
         self.knee_contacts = [leg_tweaks::KneeContact::default(); 2];
@@ -610,6 +684,7 @@ impl SkeletonSolver {
     pub fn set_inferred_floor_level(&mut self, level: Metres, prior_eye_height: Metres) {
         self.floor = level.0 + (prior_eye_height.0 - self.eye_height);
         self.floor_source = FloorSource::Inferred;
+        self.floor_height_edit_allowance.0 = 0.0;
         self.skating = SkatingCorrection::default();
         self.localizer.clear_raised_knees();
         self.knee_contacts = [leg_tweaks::KneeContact::default(); 2];
@@ -624,11 +699,22 @@ impl SkeletonSolver {
     }
 
     /// Infers the floor from a standing headset, preserving an independent measurement across
-    /// small posture or profile offsets while recovering from upward shifts over 15 cm.
-    /// Rejects missing positions, steep head tilts and drops over 25 cm below an inferred floor.
+    /// small posture or profile offsets while recovering from upward shifts over 15 cm or
+    /// downward shifts that would sink standing feet underground.
+    /// Rejects missing positions, steep head tilts and seated drops beyond the standing guard.
     pub fn reset_floor_level_if_standing(
         &mut self,
         pre_reset_head_rotation: Option<Orientation>,
+    ) -> bool {
+        self.reset_floor_level_if_standing_with_posture(pre_reset_head_rotation, false)
+    }
+
+    /// Variant of [`Self::reset_floor_level_if_standing`] that also accepts physical standing
+    /// confirmation from previously calibrated vertical thigh trackers (`thighs_upright`).
+    pub fn reset_floor_level_if_standing_with_posture(
+        &mut self,
+        pre_reset_head_rotation: Option<Orientation>,
+        thighs_upright: bool,
     ) -> bool {
         let head_input = &self.inputs[Bone::Head.index()];
         let Some(head) = head_input.position() else {
@@ -641,14 +727,18 @@ impl SkeletonSolver {
             return false;
         }
         let proposed = head.0[1] - self.eye_height;
+        let max_drop = 0.25 + self.floor_height_edit_allowance.0;
         if self.floor_source == FloorSource::Absolute {
-            // Preserve controller-measured floors across small posture or profile differences,
-            // but recover if the playspace floor moved noticeably upward.
-            if proposed <= self.floor + 0.15 {
+            // Preserve controller-measured floors across small posture or profile differences
+            // when feet stay above the floor, but recover on large upward playspace shifts or
+            // when standing feet would sink below the floor into a squat/sitting pose.
+            let below_floor = proposed < self.floor - 0.02
+                && (thighs_upright || proposed >= self.floor - max_drop);
+            if proposed <= self.floor + 0.15 && !below_floor {
                 return false;
             }
         }
-        if self.floor_level_calibrated() && proposed < self.floor - 0.25 {
+        if self.floor_level_calibrated() && !thighs_upright && proposed < self.floor - max_drop {
             return false;
         }
         self.set_inferred_floor_level(Metres(proposed), Metres(self.eye_height));
@@ -3437,6 +3527,74 @@ mod tests {
         solver.set_position(Bone::Head, Point::new(0.0, eye_height + 0.30, 0.0));
         assert!(solver.reset_floor_level_if_standing(None));
         assert!((solver.floor_level().0 - 0.30).abs() < 1e-5);
+    }
+
+    #[test]
+    fn height_edit_and_standing_reset_prevent_floor_induced_sitting_pose() {
+        // 1. Live standing headset with an Absolute floor: increasing height immediately lowers
+        //    the floor so standing feet do not sink underground into a sitting pose.
+        let mut solver = solver();
+        let short = SkeletonProportions::for_eye_height(Metres(1.45));
+        solver.set_proportions(short);
+        solver.set_floor_level(Metres(0.0));
+        solver.set_rotation(Bone::Head, pose_time(0), Rotation::IDENTITY);
+        solver.set_position(Bone::Head, Point::new(0.0, 1.45, 0.0));
+
+        let tall = SkeletonProportions::for_eye_height(Metres(1.75));
+        let prev_eye = solver.eye_height().0;
+        solver.set_proportions(tall);
+        assert!(solver.on_height_edited(prev_eye));
+        assert!((solver.floor_level().0 - (-0.30)).abs() < 1e-5);
+
+        // 2. Offline height increase (head absent during edit) with Absolute floor:
+        //    subsequent standing Full Reset recovers the floor instead of staying at 0.0.
+        let mut offline = self::solver();
+        offline.set_proportions(short);
+        offline.set_floor_level(Metres(0.0));
+        let prev_eye = offline.eye_height().0;
+        offline.set_proportions(tall);
+        assert!(!offline.on_height_edited(prev_eye));
+        offline.set_rotation(Bone::Head, pose_time(0), Rotation::IDENTITY);
+        offline.set_position(Bone::Head, Point::new(0.0, 1.45, 0.0));
+        assert!(offline.reset_floor_level_if_standing(None));
+        assert!((offline.floor_level().0 - (-0.30)).abs() < 1e-5);
+
+        // 3. Large height decrease after a higher Inferred floor: set_proportions raises floor,
+        //    and the next standing Full Reset recovers to real floor 0.0.
+        let mut lowered = self::solver();
+        lowered.set_proportions(tall);
+        lowered.set_inferred_floor_level(Metres(0.0), Metres(1.75));
+        let prev_eye = lowered.eye_height().0;
+        lowered.set_proportions(short);
+        lowered.on_height_edited(prev_eye);
+        assert!((lowered.floor_level().0 - 0.30).abs() < 1e-5);
+        lowered.set_rotation(Bone::Head, pose_time(0), Rotation::IDENTITY);
+        lowered.set_position(Bone::Head, Point::new(0.0, 1.45, 0.0));
+        assert!(lowered.reset_floor_level_if_standing(None));
+        assert!(lowered.floor_level().0.abs() < 1e-5);
+
+        // 4. Small +1 cm tweak while seated must NOT defeat seated Full Reset protection.
+        let mut seated = self::solver();
+        seated.set_proportions(short);
+        seated.set_inferred_floor_level(Metres(0.0), Metres(1.45));
+        seated.set_rotation(Bone::Head, pose_time(0), Rotation::IDENTITY);
+        seated.set_position(Bone::Head, Point::new(0.0, 1.00, 0.0));
+        let slightly_taller = SkeletonProportions::for_eye_height(Metres(1.46));
+        let prev_eye = seated.eye_height().0;
+        seated.set_proportions(slightly_taller);
+        assert!(!seated.on_height_edited(prev_eye));
+        assert!(!seated.reset_floor_level_if_standing(None));
+        assert!((seated.floor_level().0 - (-0.01)).abs() < 1e-5);
+
+        // 5. Calibrated upright thighs override a badly elevated floor during standing reset.
+        let mut elevated = self::solver();
+        elevated.set_proportions(short);
+        elevated.set_floor_level(Metres(0.45));
+        elevated.set_rotation(Bone::Head, pose_time(0), Rotation::IDENTITY);
+        elevated.set_position(Bone::Head, Point::new(0.0, 1.45, 0.0));
+        assert!(!elevated.reset_floor_level_if_standing_with_posture(None, false));
+        assert!(elevated.reset_floor_level_if_standing_with_posture(None, true));
+        assert!(elevated.floor_level().0.abs() < 1e-5);
     }
 
     #[test]

@@ -49,7 +49,9 @@ impl Change {
 
 impl World {
     pub(super) fn apply_user_proportions(&mut self, solver: &mut SkeletonSolver) {
+        let previous_eye_height = solver.eye_height().0;
         solver.set_proportions(self.profiles.user.skeleton_proportions());
+        solver.on_height_edited(previous_eye_height);
         if solver.floor_level_calibrated() {
             self.handoff_record_floor_level(solver);
         }
@@ -529,10 +531,13 @@ impl World {
                         .expect("validated calibration height");
                     }
                     user.standing_height = None;
+                    solver.set_proportions(self.profiles.user.skeleton_proportions());
                     if let Some(floor) = self.calibration.height.floor() {
                         solver.set_floor_level(floor);
                     }
-                    self.apply_user_proportions(solver);
+                    if solver.floor_level_calibrated() {
+                        self.handoff_record_floor_level(solver);
+                    }
                     self.fallback.invalidate_both();
                     self.invalidate_autobone(
                         AutoBoneFailure::InterruptedByConfigChange,

@@ -336,6 +336,34 @@ impl World {
                     t.calibration.calibrated(t.raw, 0.0)
                 }
             });
+        let thighs_upright = matches!(kind, ResetKind::Full) && {
+            let mut calibrated_thighs = 0u8;
+            let mut all_upright = true;
+            for (t, &key) in self
+                .calibration
+                .reset_scratch
+                .iter()
+                .zip(&self.calibration.reset_keys)
+            {
+                if matches!(t.bone, Some(Bone::LeftUpperLeg | Bone::RightUpperLeg))
+                    && self
+                        .trackers
+                        .calibration(key)
+                        .is_some_and(|cal| !cal.needs_full_reset)
+                {
+                    calibrated_thighs += 1;
+                    let up_y = t
+                        .calibration
+                        .calibrated(t.raw, 0.0)
+                        .rotate_vector(dangofbt_domain::Vector::Y)
+                        .0[1];
+                    if up_y < 0.85 {
+                        all_upright = false;
+                    }
+                }
+            }
+            calibrated_thighs > 0 && all_upright
+        };
         self.apply_prepared_reset(at, kind)?;
         self.glove.cancel();
         if matches!(kind, ResetKind::MountingStep) {
@@ -358,7 +386,7 @@ impl World {
             }
             self.calibration.last_full_reset = Some(at);
             if let Some(head_rot) = head_reset_orientation
-                && solver.reset_floor_level_if_standing(Some(head_rot))
+                && solver.reset_floor_level_if_standing_with_posture(Some(head_rot), thighs_upright)
             {
                 self.handoff_record_floor_level(solver);
             }
