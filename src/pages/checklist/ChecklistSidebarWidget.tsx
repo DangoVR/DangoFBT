@@ -90,6 +90,7 @@ export function ChecklistSidebarWidget(props: ChecklistSidebarWidgetProps) {
                             onEnableSteamVrDriver={props.onEnableSteamVrDriver}
                             onDisableSteamVrHands={props.onDisableSteamVrHands}
                             onRequestAndroidNotificationPermission={props.onRequestAndroidNotificationPermission}
+                            onTriggerMountingCalibration={props.onTriggerMountingCalibration}
                             primary={!outputWarning()}
                           />
                           <If when={row().step.ignorable}>

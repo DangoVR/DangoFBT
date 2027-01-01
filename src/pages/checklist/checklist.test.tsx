@@ -68,8 +68,10 @@ test("checklist visibility, SteamVR driver remedies, public adapters, and Home t
   // Disabled or clear WHEN_INVALID steps (STANDABLE_INSTALLED, TRACKER_ERROR, UNASSIGNED_HMD, CONTINUOUS_CALIBRATION_CONFIGURED) are hidden.
   expect(report1.active.some((r) => r.step.id === CHECKLIST_STEPS.STANDABLE_INSTALLED)).toBe(false);
   expect(report1.active.some((r) => r.step.id === CHECKLIST_STEPS.CONTINUOUS_CALIBRATION_CONFIGURED)).toBe(false);
-  // Valid ALWAYS step (MOUNTING_CALIBRATION) stays visible as clear.
-  expect(report1.active.find((r) => r.step.id === CHECKLIST_STEPS.MOUNTING_CALIBRATION)?.status).toBe("clear");
+  // Valid ALWAYS step (MOUNTING_CALIBRATION) stays visible as clear and uses mounting-calibration fix kind.
+  const mountRow = report1.active.find((r) => r.step.id === CHECKLIST_STEPS.MOUNTING_CALIBRATION);
+  expect(mountRow?.status).toBe("clear");
+  expect(mountRow?.step.fix).toEqual({ kind: "mounting-calibration", label: "reset-mounting" });
 
   // Public network step carries adapter count & joined names.
   const netRow = report1.active.find((r) => r.step.id === CHECKLIST_STEPS.NETWORK_PROFILE_PUBLIC);

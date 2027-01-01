@@ -55,6 +55,8 @@ test("manual height follows skeleton updates without a change in saved height", 
 test("manual toolbar defaults to current export and reports the selected saved path", async () => {
   const app = await open(fixture, editorOptions);
   const path = "D:\\Profiles\\Body proportions\\body-proportions.json";
+  expect(app.shows("id:proportions-export")).toBe(false);
+  await app.press("id:proportions-transfer-tools");
   await app.waitFor(`text:${message("calibration-proportions-export_format_current")}`);
   await app.host.send("exportPicker", { path, hold: true });
   await app.press("id:proportions-export");
@@ -75,6 +77,7 @@ test("saved paths wrap inside a compact toolbar", async () => {
   const app = await open(fixture, { ...editorOptions, width: 640 });
   const path = `/home/calibration/${"long-export-folder".repeat(10)}/body-proportions.json`;
   await app.host.send("exportPicker", { path });
+  await app.press("id:proportions-transfer-tools");
   await app.press("id:proportions-export");
   await app.waitFor(`text:${message("calibration-proportions-export_saved", { path })}`);
   const status = app.layout("id:proportions-transfer-status");
@@ -87,6 +90,7 @@ test("saved paths wrap inside a compact toolbar", async () => {
 
 test("manual toolbar selects v21 export and shows the geometry limitation", async () => {
   const app = await open(fixture, editorOptions);
+  await app.press("id:proportions-transfer-tools");
   await app.press(`label:${message("calibration-proportions-export_format")}`);
   await app.press(`role:option[${message("calibration-proportions-export_format_v21")}]`);
   await app.waitFor(`text:${message("calibration-proportions-export_v21_note")}`);
@@ -97,9 +101,11 @@ test("manual toolbar selects v21 export and shows the geometry limitation", asyn
 
 test("canceling export clears old success and never writes another file", async () => {
   const app = await open(fixture, editorOptions);
+  await app.press("id:proportions-transfer-tools");
   await app.press("id:proportions-export");
   await app.waitFor("id:proportions-transfer-status");
   await app.host.send("exportPicker", { path: null });
+  await app.press("id:proportions-transfer-tools");
   await app.press("id:proportions-export");
   await app.waitFor("id:proportions-transfer-status", { state: "gone" });
   expect(app.shows("text:Saved files: 1")).toBe(true);
@@ -109,9 +115,11 @@ test("canceling export clears old success and never writes another file", async 
 
 test("failed export replaces old success with a localized write error", async () => {
   const app = await open(fixture, editorOptions);
+  await app.press("id:proportions-transfer-tools");
   await app.press("id:proportions-export");
   await app.waitFor("id:proportions-transfer-status");
   await app.host.send("writeFailure", true);
+  await app.press("id:proportions-transfer-tools");
   await app.press("id:proportions-export");
   await app.waitFor(`text:${message("calibration-proportions-export_error")} Permission denied.`);
   expect(app.shows("id:proportions-transfer-status")).toBe(false);
@@ -121,6 +129,7 @@ test("failed export replaces old success with a localized write error", async ()
 test("changing profiles while the export picker is open prevents writing or success", async () => {
   const app = await open(fixture, editorOptions);
   await app.host.send("exportPicker", { path: "/tmp/old-profile.json", hold: true });
+  await app.press("id:proportions-transfer-tools");
   await app.press("id:proportions-export");
   await app.waitFor("id:proportions-fixture-picker");
   await app.host.send("epoch", 4);
@@ -134,12 +143,14 @@ test("v21 import visibly discloses conversion and keeps the current hand geometr
   const app = await open(fixture, editorOptions);
   // Manual proportions opens in L2 grouped view by default; switch to L3 all-bones view to inspect individual limbs.
   await app.press("id:proportions-toggle-grouped");
+  await app.press("id:proportions-transfer-tools");
   await app.press("id:proportions-import");
   await app.waitFor(`text:${message("calibration-proportions-import_converted")}`);
   expect(app.shows("id:proportion-HAND >> text:10 cm")).toBe(true);
   expect(app.shows("id:proportion-UPPER_ARM >> text:26 cm")).toBe(true);
 
   await app.host.send("importPicker", { raw: JSON.stringify({ version: 2, bones: { HAND: 0.12 } }) });
+  await app.press("id:proportions-transfer-tools");
   await app.press("id:proportions-import");
   await app.waitFor(`text:${message("calibration-proportions-import_applied")}`);
   expect(app.shows("id:proportion-HAND >> text:12 cm")).toBe(true);
@@ -150,6 +161,7 @@ test("partial legacy import uses the current eye height after the picker closes"
   await app.press("id:proportions-toggle-grouped");
   const raw = JSON.stringify({ version: 1, skeletonParts: [{ bone: "WAIST", value: 0.24 }, { bone: "LOWER_LEG", value: 0.45 }] });
   await app.host.send("importPicker", { raw, hold: true });
+  await app.press("id:proportions-transfer-tools");
   await app.press("id:proportions-import");
   await app.waitFor("id:proportions-fixture-picker");
   await app.host.send("eyeHeight", 1.8);
@@ -163,6 +175,7 @@ test("canceling import or changing profiles in its picker leaves measurements un
   const app = await open(fixture, editorOptions);
   await app.press("id:proportions-toggle-grouped");
   await app.host.send("importPicker", { raw: null });
+  await app.press("id:proportions-transfer-tools");
   await app.press("id:proportions-import");
   expect(app.shows("id:proportions-transfer-status")).toBe(false);
   expect(app.shows("id:proportion-UPPER_ARM >> text:29 cm")).toBe(true);
@@ -264,4 +277,23 @@ test("measured heights panel keeps eye height source intact when only hip or kne
   await app.press("id:measured-heights-apply");
   await app.waitFor("id:measured-heights-applied");
   expect(app.shows("text:Eye height: 1.60")).toBe(true);
+});
+
+test("manual transfer popover locks Import/Export and Full Reset during Arms countdown and auto-cancels if controllers drop", async () => {
+  const app = await open(fixture, editorOptions);
+  await app.press("id:proportions-transfer-tools");
+  await app.waitFor("id:manual-arms-from-controllers");
+
+  await app.press("id:manual-arms-from-controllers");
+  await app.waitFor("id:manual-arms-from-controllers >> text:3s");
+  expect(app.enabled("id:proportions-import")).toBe(false);
+  expect(app.enabled("id:proportions-export")).toBe(false);
+  expect(app.enabled("id:manual-full-reset")).toBe(false);
+  expect(app.enabled("id:manual-arms-from-controllers")).toBe(true);
+
+  await app.host.send("armAvailable", false);
+  await app.waitUntil(() => app.enabled("id:proportions-import"));
+  expect(app.enabled("id:proportions-export")).toBe(true);
+  expect(app.enabled("id:manual-full-reset")).toBe(true);
+  expect(app.enabled("id:manual-arms-from-controllers")).toBe(false);
 });

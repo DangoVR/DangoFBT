@@ -388,6 +388,7 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
   });
   const skipNotice = signal<readonly WizardStage[]>([]);
   const visited = new Set<WizardStage>();
+  let visitedGameOffsets = false;
   const bridge = linkedSignal(() => { route(); return false; });
   const nextEnabled = linkedSignal<(() => boolean) | null>(() => { route(); return null; });
   const gaming = computed(() => usage() === "vr-gaming"
@@ -517,6 +518,8 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
     const current = route();
     const active = stage();
     if (active) visited.add(active);
+    if (!props.alonePage && current === "/onboarding/home") visitedGameOffsets = false;
+    if (!props.alonePage && current === gameOffsets) visitedGameOffsets = true;
     if (current === "/onboarding/done" && !props.alonePage) untracked(() => void finish(!finishingGame));
     finishingGame = false;
   });
@@ -581,12 +584,15 @@ export function OnboardingRouter(props: OnboardingRouterProps) {
       case "/onboarding/body-proportions/manual":
       case "/onboarding/body-proportions/scaled":
         if (!usageReady()) { navigate("/onboarding/quiz/usage"); return; }
-        if (!gaming() || bridge()) { exit(); return; }
+        if (!gaming() || bridge() || visitedGameOffsets) { exit(); return; }
         animateProgress(false);
         skipNotice.set([]);
         bridge.set(true);
         return;
       case gameOffsets:
+        if (!usageReady()) { navigate("/onboarding/quiz/usage"); return; }
+        exit();
+        return;
       case "/onboarding/done": exit(); return;
     }
     advance();

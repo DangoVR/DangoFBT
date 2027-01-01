@@ -151,6 +151,12 @@ function DetailFixture(props: { router: AppRouter }) {
       updatedTrackers: [{ ...row, rowRevision: ++revision, rotationDeg }],
     });
   }));
+  cleanup(host.on<number | null>("anomaly", (accelCalibrationAnomalyMps2) => {
+    fixture.pushOverview({
+      initial: false, removedTrackers: [],
+      updatedTrackers: [{ ...row, rowRevision: ++revision, accelCalibrationAnomalyMps2 }],
+    });
+  }));
   const actions: unknown[] = [];
   const record = (action: unknown) => {
     actions.push(action);
@@ -261,7 +267,7 @@ function DetailFixture(props: { router: AppRouter }) {
   });
   if (host.params.dongle) {
     return (
-      <DongleDetailPage id={host.params.bySerial ? rx.serial : engineId} store={store} router={router} charts={() => <View />}
+      <DongleDetailPage id={host.params.bySerial ? rx.serial : engineId} store={store} router={router} charts={() => <Text testID="dongle-charts-mounted">Charts</Text>}
         deviceMgmt={deviceMgmt} onOpenFirmware={onOpenFirmware}
         source={{ onDetails: (id, publish) => {
           if (id === engineId) publish({ customName: "Studio", pairedTrackers: [{ id: wireless.persistentId, key: row.key, name: "Foot" }] });
@@ -284,7 +290,7 @@ function DetailFixture(props: { router: AppRouter }) {
     }));
   }
   return (
-    <TrackerDetailPage trackerKey={trackerKey()} store={store} router={router} charts={() => <View />}
+    <TrackerDetailPage trackerKey={trackerKey()} store={store} router={router} charts={() => <Text testID="tracker-charts-mounted">Charts</Text>}
       source={{
         onDetails: (_, publish) => {
           publish({ customName: "Foot" });
@@ -323,18 +329,28 @@ if (host.params.detailFixture) {
   const toReceiver = (action: unknown) => ({ receiver: { receiverSerial: receiver.serial, action } });
   const confirm = (dialog: Testing.Dialog) => dialog.buttons.at(-1) ?? null;
   const rowMore = `id:dongle-row-more-${tracker.persistentId}`;
-  const rowIdentify = `id:dongle-plugin-tracker-${SLIMENRF_EXTENSION_ID}.tracker-identify-${tracker.persistentId}`;
+  const rowIdentify = `id:dongle-paired-identify-${tracker.persistentId}`;
   const rowSleep = `id:dongle-plugin-tracker-${SLIMENRF_EXTENSION_ID}.tracker-sleep-${tracker.persistentId}`;
   const rowShutdown = `id:dongle-plugin-tracker-${SLIMENRF_EXTENSION_ID}.tracker-shutdown-${tracker.persistentId}`;
   const rowUnpair = `id:dongle-unpair-${tracker.persistentId}`;
   const rxIdentifyAll = `id:devices-identify-all-${receiver.serial}`;
   const rxSleepAll = `id:devices-sleep-all-${receiver.serial}`;
   const rxShutdownAll = `id:devices-shutdown-all-${receiver.serial}`;
-  const rxBatch = `id:devices-batch-commands-${receiver.serial}`;
+  const rxBatch = `id:dongle-plugin-rx-${SLIMENRF_EXTENSION_ID}.rx-batch-commands`;
   const rxFirmware = `id:devices-firmware-${receiver.serial}`;
   const rxMore = "id:dongle-maintenance-menu";
   const rxMaint = (action: string) => `id:dongle-plugin-rx-${SLIMENRF_EXTENSION_ID}.rx-${action}`;
   const rxFeedback = "id:dongle-feedback";
+
+  async function pressTrackerMaint(app: Testing.App, id: string) {
+    await app.press("id:tracker-maintenance-menu");
+    await app.press(`id:tracker-${id}`);
+  }
+  async function openDongleBatch(app: Testing.App) {
+    await app.press(rxMore);
+    await app.press(rxBatch);
+    await app.waitFor("id:receiver-batch-dialog");
+  }
 
   for (const kind of ["tracker", "dongle"]) {
     test(`${kind} Back returns to Devices or falls back to Home for a direct link`, async () => {
@@ -368,11 +384,11 @@ if (host.params.detailFixture) {
     const app = await launch();
     await app.waitFor("id:tracker-device-controls");
     await app.press("id:tracker-identify");
-    await app.press("id:tracker-sleep");
+    await pressTrackerMaint(app, "sleep");
     expect(app.dialogs()[0]?.message).toContain("Foot");
     expect(sent(app)).toEqual([toTracker("identify")]);
     app.onDialog(confirm);
-    await app.press("id:tracker-sleep");
+    await pressTrackerMaint(app, "sleep");
     await app.press("id:tracker-calibrate");
     await app.press("id:tracker-firmware");
     expect(sent(app)).toEqual([
@@ -461,19 +477,18 @@ if (host.params.detailFixture) {
     }
     await app.press("id:tracker-maintenance-menu");
     expect(app.shows("id:tracker-dfu-ble")).toBe(true);
-    for (const id of ["unpair", "dfu-uf2", "resetCalibration", "clearMagnetometerCalibration", "fusionReset", "scanImu", "meow", "reboot", "factoryReset"]) {
+    expect(app.shows("id:tracker-sleep")).toBe(true);
+    for (const id of ["unpair", "dfu-uf2", "resetCalibration", "clearMagnetometerCalibration", "fusionReset", "scanImu", "meow", "reboot", "factoryReset", "shutdown"]) {
       expect(app.shows(`id:tracker-${id}`)).toBe(false);
     }
-    await app.keyboard.press("escape");
-    const capabilities = { ...rx.capabilities, remoteTrackerCommands: { ...remoteTrackerCommands, womSleep: false } };
+    const capabilities = { ...rx.capabilities, remoteTrackerCommands: { ...remoteTrackerCommands, womSleep: false, enterDfuBle: false } };
     await app.host.send("nextSnapshot", { receivers: [{ ...rx, capabilities }], trackers: [tracker], untrackedDevices: [] });
     app.onDialog(async (dialog) => {
-      await app.waitUntil(() => !app.shows("id:tracker-sleep"));
+      await app.waitUntil(() => !app.shows("id:tracker-maintenance-menu"));
       return confirm(dialog);
     });
     await app.press("id:tracker-sleep");
     expect(app.shows("devices-error-changed")).toBe(true);
-    expect(app.shows("id:tracker-sleep")).toBe(false);
     expect(sent(app)).toEqual([]);
   });
 
@@ -584,6 +599,9 @@ if (host.params.detailFixture) {
   test("WOM timeout queries, sets and resets the selected tracker", async () => {
     const app = await launch();
     app.onDialog(confirm);
+    expect(app.shows("id:tracker-wom-query")).toBe(false);
+    await app.press("label:devices-tracker-write-only-settings");
+    await app.waitFor("id:tracker-wom-query");
     await app.press("id:tracker-wom-query");
     await app.press("id:tracker-wom-set");
     await app.clear("id:tracker-wom-minutes");
@@ -674,13 +692,11 @@ if (host.params.detailFixture) {
     expect(app.shows("id:tracker-unpair")).toBe(false);
     expect(app.shows("id:tracker-meow")).toBe(true);
     await app.keyboard.press("escape");
-    await app.press("id:tracker-shutdown");
-    for (const action of ["reboot", "fusionReset", "dfu-uf2", "dfu-ble"]) await maintain(action);
+    for (const action of ["shutdown", "reboot", "fusionReset", "dfu-uf2", "dfu-ble"]) await maintain(action);
     expect(app.dialogs()).toHaveLength(5);
     expect(sent(app)).toEqual([]);
     app.onDialog(confirm);
-    await app.press("id:tracker-shutdown");
-    for (const action of ["reboot", "scanImu", "meow", "fusionReset", "clearMagnetometerCalibration"]) await maintain(action);
+    for (const action of ["shutdown", "reboot", "scanImu", "meow", "fusionReset", "clearMagnetometerCalibration"]) await maintain(action);
     await maintain("resetCalibration");
     expect(app.shows("id:tracker-reset-mag")).toBe(false);
     await app.press("id:tracker-reset-acc");
@@ -737,9 +753,10 @@ if (host.params.detailFixture) {
 
   test("an external OSC tracker's detail stays free of hardware controls", async () => {
     const app = await launch({ external: true });
-    expect(app.texts()).toContain("ext:osc:foot");
     expect(app.shows("id:tracker-device-controls")).toBe(false);
     expect(app.shows("id:tracker-maintenance-menu")).toBe(false);
+    await app.press("tracker-detail-advanced-diagnostics");
+    expect(app.texts()).toContain("ext:osc:foot");
   });
 
   test("V3 receiver details resolve either route ID and dispatch by USB serial", async () => {
@@ -747,7 +764,6 @@ if (host.params.detailFixture) {
       const app = await launch({ dongle: true, v3: true, bySerial });
       await app.waitFor("Studio");
       expect(app.shows("label:dongle-detail-tracker_details: Foot")).toBe(true);
-      await app.press(rowMore);
       await app.press(rowIdentify);
       await app.press(rxIdentifyAll);
       app.onDialog(confirm);
@@ -776,13 +792,16 @@ if (host.params.detailFixture) {
 
   test("the receiver opens live pairing and scans on its own channel panel", async () => {
     const app = await launch({ dongle: true });
-    await app.waitFor("id:devices-channel-panel");
+    await app.waitFor("id:dongle-detail-channel-toggle");
+    expect(app.shows("id:devices-channel-panel")).toBe(false);
     await app.press("id:dongle-settings-pair");
     expect(app.texts("id:devices-pair-receiver")).toEqual(["Studio"]);
     expect(app.shows("devices-pair-slots 1 20")).toBe(true);
     await app.press("id:devices-pair-start");
     await app.press("id:devices-pair-stop");
     await app.press("id:devices-pair-close");
+    await app.press("id:dongle-detail-channel-toggle");
+    await app.waitFor("id:devices-channel-panel");
     await app.press("id:devices-scan-start");
     expect(sent(app)).toEqual([{ startPairing: { targetCount: null } }, "stopPairing", "startRssiScan"].map(toReceiver));
   });
@@ -833,6 +852,8 @@ if (host.params.detailFixture) {
     const capabilities = { ...receiver.capabilities, channel: "none", autoChannel: "unsupported" };
     const rx = { ...receiver, capabilities };
     await app.host.send("snapshot", { receivers: [rx], trackers: [], untrackedDevices: [] });
+    await app.press("id:dongle-detail-channel-toggle");
+    await app.waitFor("id:devices-scan-start");
     expect(app.shows("id:devices-channel-apply")).toBe(false);
     await app.press("id:devices-scan-start");
     expect(sent(app)).toEqual([toReceiver("startRssiScan")]);
@@ -840,15 +861,14 @@ if (host.params.detailFixture) {
     expect(app.shows("id:dongle-settings-pair")).toBe(false);
   });
 
-  test("receiver quick actions hide single-tracker unpair and confirm sleep or shutdown before dispatch", async () => {
+  test("receiver quick actions expose identify inline, hide single-tracker unpair, and confirm sleep or shutdown before dispatch", async () => {
     const app = await launch({ dongle: true });
     expect(app.shows("label:dongle-detail-tracker_details: Foot")).toBe(true);
     expect(app.accessibility(rowMore)?.label).toBe("devices-row-more Foot");
-    expect(app.shows(rowIdentify)).toBe(false);
+    expect(app.shows(rowIdentify)).toBe(true);
     expect(app.shows(rowSleep)).toBe(false);
     expect(app.shows(rowShutdown)).toBe(false);
     await app.press(rowMore);
-    expect(app.shows(rowIdentify)).toBe(true);
     expect(app.shows(rowUnpair)).toBe(false);
     await app.keyboard.press("escape");
     const select = async (selector: string) => {
@@ -858,7 +878,7 @@ if (host.params.detailFixture) {
       expect(app.shows(rowShutdown)).toBe(false);
     };
     await app.press(rxIdentifyAll);
-    await select(rowIdentify);
+    await app.press(rowIdentify);
     expect(app.dialogs()).toHaveLength(0);
     await select(rowSleep);
     await select(rowShutdown);
@@ -886,8 +906,8 @@ if (host.params.detailFixture) {
     await app.clock!.runFor(500);
     expect(app.viewStyle(rowId)?.boxShadow).toBeFalsy();
 
-    await app.press(rxBatch);
-    await app.waitFor("id:receiver-batch-dialog");
+    await openDongleBatch(app);
+    await app.press("devices-batch-advanced-section");
     await app.press("id:batch-test-mode-tps-50");
     await app.press("id:batch-test-mode-enable");
     expect(sent(app)).toEqual([toReceiver({ setAllTestMode: { enabled: true, tps: 50 } })]);
@@ -984,10 +1004,10 @@ if (host.params.detailFixture) {
         expect(app.shows(selector)).toBe(true);
         expect(app.enabled(selector)).toBe(false);
       }
-      expect(app.enabled(rowMore)).toBe(true);
-      await app.press(rowMore);
       expect(app.shows(rowIdentify)).toBe(true);
       expect(app.enabled(rowIdentify)).toBe(false);
+      expect(app.enabled(rowMore)).toBe(true);
+      await app.press(rowMore);
       expect(app.shows(rowSleep)).toBe(true);
       expect(app.enabled(rowSleep)).toBe(false);
       expect(app.shows(rowShutdown)).toBe(true);
@@ -1055,6 +1075,7 @@ if (host.params.detailFixture) {
       width: 1280, height: 940, platform: "linux", host: {},
     });
     await app.waitFor("Firmware version");
+    await app.press("Advanced diagnostics & live charts");
     expect(app.shows("Bootloader")).toBe(false);
     expect(app.accessibility("id:firmware-refresh")).toBeNull();
     await app.host.send("details", { bootloaderVersion: "0.11.0" });
@@ -1073,6 +1094,7 @@ if (host.params.detailFixture) {
     });
     for (const dongle of [false, true]) {
       if (dongle) await app.host.send("dongle", true);
+      await app.press(dongle ? "Advanced hardware & RF live charts" : "Advanced diagnostics & live charts");
       const target = dongle ? "promicro_nrf52840/nrf52840/receiver_cdc_usb" : "xiao_ble/nrf54l15/cpuapp/sense_ext_ant_spi_imu";
       await app.waitFor(target);
       expect(app.shows(dongle ? "UF2 0.11.0" : "MCUboot")).toBe(true);
@@ -1109,6 +1131,7 @@ if (host.params.detailFixture) {
       const index = texts.indexOf(label);
       return index < 0 ? undefined : texts[index + 1];
     };
+    await app.press("Advanced diagnostics & live charts");
     await app.waitFor("Raw rotation (°)");
     await app.host.send("pose", {
       rawRotationDeg: [-123.75, 6, 8.25], rotationDeg: [12, -34.5, 0], positionM: [0, 1.625, -0.007],
@@ -1174,10 +1197,14 @@ if (host.params.detailFixture) {
 
     await app.host.send("slimeNrfEnabled", true);
     await app.waitFor("id:tracker-device-controls");
-    expect(app.shows("id:tracker-sleep")).toBe(true);
-    expect(app.shows("id:tracker-shutdown")).toBe(true);
-    expect(app.shows("id:tracker-wom-minutes")).toBe(true);
+    expect(app.shows("id:tracker-identify")).toBe(true);
+    expect(app.shows("id:tracker-calibrate")).toBe(true);
+    expect(app.shows("id:tracker-firmware")).toBe(true);
+    expect(app.shows("id:tracker-maintenance-menu")).toBe(true);
     expect(app.shows("id:tracker-write-only-settings")).toBe(true);
+    expect(app.shows("id:tracker-sleep")).toBe(false);
+    expect(app.shows("id:tracker-shutdown")).toBe(false);
+    expect(app.shows("id:tracker-wom-minutes")).toBe(false);
 
     await app.host.send("slimeNrfEnabled", false);
     await app.waitUntil(() => !app.shows("id:tracker-device-controls"));
@@ -1206,29 +1233,33 @@ if (host.params.detailFixture) {
       "id:dongle-maintenance-menu",
       `id:slimenrf-rx-more-${receiver.serial}`,
       `id:slimenrf-rx-controls-${receiver.serial}`,
+      rowIdentify,
       rowMore,
+      "id:dongle-channel-summary",
       "id:devices-channel-panel",
     ]) {
       expect(app.shows(selector)).toBe(false);
     }
-    expect(app.shows("devices-batch-commands")).toBe(false);
 
     await app.host.send("slimeNrfEnabled", true);
-    await app.waitFor(rxBatch);
-    expect(app.shows(rxIdentifyAll)).toBe(true);
+    await app.waitFor(rxIdentifyAll);
     expect(app.shows(rxSleepAll)).toBe(true);
     expect(app.shows(rxShutdownAll)).toBe(true);
     expect(app.shows(rxMore)).toBe(true);
     expect(app.shows(`id:slimenrf-rx-more-${receiver.serial}`)).toBe(false);
+    expect(app.shows(rowIdentify)).toBe(true);
     expect(app.shows(rowMore)).toBe(true);
+    expect(app.shows("id:dongle-detail-channel-toggle")).toBe(true);
+    expect(app.shows("id:devices-channel-panel")).toBe(false);
 
     await app.host.send("slimeNrfEnabled", false);
-    await app.waitUntil(() => !app.shows(rxBatch));
-    expect(app.shows(rxIdentifyAll)).toBe(false);
+    await app.waitUntil(() => !app.shows(rxIdentifyAll));
     expect(app.shows(rxSleepAll)).toBe(false);
     expect(app.shows(rxShutdownAll)).toBe(false);
     expect(app.shows(rxMore)).toBe(false);
+    expect(app.shows(rowIdentify)).toBe(false);
     expect(app.shows(rowMore)).toBe(false);
+    expect(app.shows("id:dongle-channel-summary")).toBe(false);
   });
 
   test("firmware magnetometer hides interactive toggle and dispatches nothing when dev.dangovr.dangofbt.slimenrf is disabled", async () => {
@@ -1269,13 +1300,13 @@ if (host.params.detailFixture) {
 
   test("disabling dev.dangovr.dangofbt.slimenrf during tracker shutdown confirmation dispatches zero commands", async () => {
     const app = await launch();
-    await app.waitFor("id:tracker-shutdown");
+    await app.waitFor("id:tracker-maintenance-menu");
     app.onDialog(async (dialog) => {
       await app.waitUntil(() => !app.shows("id:tracker-device-controls"));
       return confirm(dialog);
     });
     await app.host.send("nextSlimeNrfEnabled", false);
-    await app.press("id:tracker-shutdown");
+    await pressTrackerMaint(app, "shutdown");
     expect(sent(app)).toEqual([]);
   });
 
@@ -1339,5 +1370,78 @@ if (host.params.detailFixture) {
     expect(app.shows("id:tracker-assignment")).toBe(true);
     await app.press("id:tracker-identify");
     expect(sent(app)).toEqual([toTracker("identify")]);
+  });
+
+  test("TrackerDetailPage lazy-mounts diagnostic charts and surfaces an inline calibration CTA for accel anomalies", async () => {
+    const app = await launch();
+    await app.waitFor("id:tracker-core-config");
+    expect(app.shows("id:tracker-health-summary")).toBe(true);
+    expect(app.shows("id:tracker-charts-mounted")).toBe(false);
+    expect(app.shows("id:device-hardware")).toBe(false);
+
+    await app.host.send("anomaly", 1.85);
+    await app.waitFor("id:tracker-anomaly-calibrate");
+    await app.press("id:tracker-anomaly-calibrate");
+    expect(sent(app)).toEqual([{ calibrate: tracker.persistentId }]);
+
+    await app.press("tracker-detail-advanced-diagnostics");
+    await app.waitFor("id:tracker-charts-mounted");
+    expect(app.shows("id:device-hardware")).toBe(true);
+  });
+
+  test("DongleDetailPage lazy-mounts RF charts behind Advanced diagnostics", async () => {
+    const app = await launch({ dongle: true });
+    await app.waitFor("id:dongle-health-summary");
+    expect(app.shows("id:dongle-charts-mounted")).toBe(false);
+    expect(app.shows("id:device-hardware")).toBe(false);
+
+    await app.press("dongle-detail-advanced-diagnostics");
+    await app.waitFor("id:dongle-charts-mounted");
+    expect(app.shows("id:device-hardware")).toBe(true);
+  });
+
+  test("DongleDetailPage uses translated auto-channel label, hides duplicate header badges when open, and keeps ChannelPanel open across snapshots", async () => {
+    const app = await launch({ dongle: true });
+    await app.waitFor("id:dongle-channel-summary");
+    await app.host.send("snapshot", {
+      receivers: [{ ...receiver, channel: { currentChannel: 18, autoChannel: true, onlineTrackers: 1 } }],
+      trackers: [tracker, external],
+      untrackedDevices: [],
+    });
+    await app.waitFor("id:dongle-channel-auto-badge");
+    expect(app.texts("id:dongle-channel-auto-badge")[0]).toBe("devices-channel-auto");
+    expect(app.shows("devices-channel-auto-active")).toBe(false);
+
+    await app.press("id:dongle-detail-channel-toggle");
+    await app.waitFor("id:devices-scan-start");
+    expect(app.shows("id:dongle-channel-current-badge")).toBe(false);
+    expect(app.shows("id:dongle-channel-auto-badge")).toBe(false);
+
+    // Subsequent snapshot ticks must not collapse the open channel panel.
+    await app.host.send("snapshot", {
+      receivers: [{ ...receiver, channel: { currentChannel: 18, autoChannel: true, onlineTrackers: 1 } }],
+      trackers: [{ ...tracker, rssiDbm: -55 }, external],
+      untrackedDevices: [],
+    });
+    expect(app.shows("id:devices-scan-start")).toBe(true);
+  });
+
+  test("TrackerDetailPage preserves open SlimeNRF controls state across magnetometer updates and hides accel CTA for non-calibratable Wi-Fi trackers", async () => {
+    const app = await launch({ magnetometer: true });
+    await app.waitFor("id:tracker-device-controls");
+    await app.host.send("details", { magnetometer: { control: "firmware", enabled: false } });
+    await app.waitFor("id:tracker-magnetometer");
+    await app.press("devices-tracker-write-only-settings");
+    await app.waitFor("id:tracker-wom-minutes");
+    await app.press("id:tracker-magnetometer");
+    await app.host.send("details", { magnetometer: { control: "firmware", enabled: true } });
+    expect(app.accessibility("id:tracker-magnetometer")?.checked).toBe("true");
+    expect(app.shows("id:tracker-wom-minutes")).toBe(true);
+
+    const wifiApp = await launch({ udp: true });
+    await wifiApp.waitFor("id:tracker-health-summary");
+    await wifiApp.host.send("anomaly", 1.9);
+    await wifiApp.waitFor("id:tracker-detail-accel-anomaly");
+    expect(wifiApp.shows("id:tracker-anomaly-calibrate")).toBe(false);
   });
 }

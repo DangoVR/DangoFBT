@@ -60,6 +60,7 @@ import {
 import { createChecklistCollapseState, readChecklist } from "../pages/checklist";
 import {
   createDevicesWorkspaceState,
+  type DevicesReturnContext,
   type DevicesWorkspaceTab,
 } from "../pages/devices";
 import {
@@ -287,6 +288,8 @@ export function createAppRuntime(props: AppProps) {
   const currentRoute = () => baseRouter.route();
   const pendingCalibrationTarget = signal<string | null>(null);
   const pendingFirmwareTarget = signal<string | null>(null);
+  const homeMountingPending = signal(false);
+  const devicesWorkspaceState = createDevicesWorkspaceState();
   const selectedPluginDevicesTab = linkedSignal<string | null>(() => {
     currentRoute();
     return null;
@@ -294,10 +297,12 @@ export function createAppRuntime(props: AppProps) {
   const router: AppRouter = {
     ...baseRouter,
     navigate(to, options) {
-      if (to === "/devices") {
+      homeMountingPending.set(false);
+      if (to === "/devices" || to.startsWith("/devices/") || to === "/firmware-update") {
         pendingCalibrationTarget.set(null);
         pendingFirmwareTarget.set(null);
         selectedPluginDevicesTab.set(null);
+        devicesWorkspaceState.returnContext.set(null);
       }
       baseRouter.navigate(to, options);
     },
@@ -924,6 +929,26 @@ export function createAppRuntime(props: AppProps) {
     androidNotificationPermission: androidNotificationsEnabled ? androidNotificationPermission : undefined,
   }));
   const homeTrackerWarningFor = (key: TrackerKeyId) => liveChecklistReport().highlightedTrackers.get(key);
+  const consumeHomeMountingPending = () => { homeMountingPending.set(false); };
+  const triggerHomeMountingCalibration = () => {
+    if (settings?.values?.()?.mountingMethod === "manual") {
+      homeMountingPending.set(false);
+      router.navigate("/onboarding/mounting/manual", { alonePage: true });
+      return;
+    }
+    if (currentRoute() === "/") {
+      homeMountingPending.set(true);
+      return;
+    }
+    const unregister = baseRouter.registerBeforeNavigate?.((target) => {
+      unregister?.();
+      if (target === "/") homeMountingPending.set(true);
+      return true;
+    });
+    if (!unregister) homeMountingPending.set(true);
+    baseRouter.navigate("/");
+    unregister?.();
+  };
   const checklistCollapse = createChecklistCollapseState(
     () => liveChecklistReport().completion,
     () => {
@@ -1025,8 +1050,12 @@ export function createAppRuntime(props: AppProps) {
     || currentRoute() === "/devices/dev-tools"
     || (currentRoute() === "/firmware-update" && store.deviceMgmt !== undefined),
   );
+  effect(() => {
+    if (!isDevices() && untracked(() => devicesWorkspaceState.returnContext()) !== null) {
+      devicesWorkspaceState.returnContext.set(null);
+    }
+  });
   const devicesVelocityFor = createPersistentTrackerVelocity(store, () => windowVisible() && isDevices());
-  const devicesWorkspaceState = createDevicesWorkspaceState();
   const allTrackers = computed<readonly TrackerSummary[]>(() =>
     store.trackerKeys()
       .map((key) => store.tracker(key))
@@ -1070,18 +1099,34 @@ export function createAppRuntime(props: AppProps) {
     const match = allTrackers().find((row) => persistentTrackerId(row) === persistentId);
     if (match) router.navigate(trackerRoute(match.key));
   };
-  const openCalibrationFor = (persistentId: string) => {
+  const inferDetailReturnContext = (targetId?: string): DevicesReturnContext | null => {
+    const route = currentRoute();
+    if (route.startsWith("/tracker/") && targetId) {
+      return { route, label: resolveHostTrackerDisplayName(targetId) };
+    }
+    const dongleId = parseDongleRoute(route);
+    if (dongleId) {
+      return { route, label: resolveHostReceiverDisplayName(dongleId) };
+    }
+    return null;
+  };
+  const openCalibrationFor = (persistentId: string, returnFrom?: DevicesReturnContext | null) => {
     if (!findVisibleDevicesWorkspaceTab("calibration")) {
       pendingCalibrationTarget.set(null);
+      devicesWorkspaceState.returnContext.set(null);
       router.navigate("/devices");
       return;
     }
+    const nextReturn = returnFrom === undefined ? inferDetailReturnContext(persistentId) : returnFrom;
     pendingCalibrationTarget.set(persistentId);
-    router.navigate("/devices/calibration");
+    baseRouter.navigate("/devices/calibration");
+    devicesWorkspaceState.returnContext.set(nextReturn);
   };
-  const openFirmwareFor = (targetId?: string) => {
+  const openFirmwareFor = (targetId?: string, returnFrom?: DevicesReturnContext | null) => {
+    const nextReturn = returnFrom === undefined ? inferDetailReturnContext(targetId) : returnFrom;
     pendingFirmwareTarget.set(targetId ?? null);
-    router.navigate("/devices/firmware");
+    baseRouter.navigate("/devices/firmware");
+    devicesWorkspaceState.returnContext.set(nextReturn);
   };
   let hostDisposed = false;
   const hostActivation = activateHostExtensions(store, {
@@ -1370,6 +1415,9 @@ export function createAppRuntime(props: AppProps) {
     enableSteamVrDriver,
     disableSteamVrHands,
     homeTrackerWarningFor,
+    homeMountingPending,
+    consumeHomeMountingPending,
+    triggerHomeMountingCalibration,
     openTrackerByPersistentId,
     openCalibrationFor,
     openFirmwareFor,

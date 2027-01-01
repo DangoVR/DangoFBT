@@ -669,6 +669,7 @@ type GroupProps = Pick<
   viewportWidth?: number;
   collapsed: boolean;
   onToggle: () => void;
+  firstUnassigned?: boolean;
   persistentSummaries?: () => ReadonlyMap<string, PersistentTrackerEntry>;
 };
 
@@ -1216,22 +1217,23 @@ function TrackerGroupHeader(props: TrackerGroupHeaderProps) {
           <Icon name={props.group.icon} tone={props.group.connected === false ? "muted-foreground" : "primary"} />
         </View>
         <If when={props.group.dongleId} else={(
-          <Text role="header" style={{ numberOfLines: 1 }} class={`min-w-0 truncate text-(length:--type-sm) font-semibold text-foreground ${props.compact ? "flex-1" : "shrink"}`}>{props.group.label}</Text>
+          <Text role="header" style={{ numberOfLines: 1 }} class="min-w-0 shrink truncate text-(length:--type-sm) font-semibold text-foreground">{props.group.label}</Text>
         )}>
           {(id) => (
             <Button
+              testID={`home-receiver-pill-${id()}`}
               variant="ghost" size="sm" role="link"
-              class={`min-w-0 justify-start overflow-hidden px-1 ${props.compact ? "flex-1" : "shrink"}`}
+              class="min-w-0 shrink flex-row items-center justify-start gap-1 overflow-hidden rounded-full border border-border/80 bg-secondary/40 px-2.5 py-1 hover:bg-secondary/70 pointer-coarse:min-h-12"
               accessibilityLabel={props.group.label}
+              tooltip={<Tooltip label={props.store.t("tracker-connection-dongle_settings")} />}
               onPress={() => props.router.navigate(dongleRoute(id()))}
             >
-              <Text role="header" style={{ numberOfLines: 1 }} class="min-w-0 flex-1 truncate text-(length:--type-sm) font-semibold text-foreground">{props.group.label}</Text>
+              <Text role="header" style={{ numberOfLines: 1 }} class="min-w-0 shrink truncate text-(length:--type-sm) font-semibold text-foreground">{props.group.label}</Text>
+              <Icon name="chevron-right" size={14} tone="muted-foreground" class="shrink-0" />
             </Button>
           )}
         </If>
-        <If when={!props.compact}>
-          <View class="min-w-3 flex-1 border-t border-dashed border-border" />
-        </If>
+        <View class={`min-w-3 flex-1 ${props.compact ? "" : "border-t border-dashed border-border"}`} />
         <If when={hasPowerControls() || matchedQuickActions().length > 0}>
           <View class="shrink-0 flex-row items-center gap-0.5 rounded-full bg-secondary/70 px-1 py-0.5">
             <If when={canSleep()}>
@@ -1304,31 +1306,24 @@ function TrackerGroupHeader(props: TrackerGroupHeaderProps) {
             </Each>
           </View>
         </If>
-        <View class="shrink-0 flex-row items-center gap-0.5 rounded-full bg-secondary/70 px-1 py-0.5">
-          <If when={props.group.icon === "usb" || props.group.icon === "wifi"}>
-            <IconButton
-              size="sm" icon="bar-chart" accessibilityLabel={props.store.t("tracker-connection-metrics")}
-              tooltip={<Tooltip label={props.store.t("tracker-connection-metrics")} />}
-              onPress={() => chartOpen.set(true)}
-            />
-          </If>
-          <If when={props.group.dongleId}>
-            {(id) => (
+        <If when={props.group.icon === "usb" || props.group.icon === "wifi" || Boolean(props.onToggle)}>
+          <View class="shrink-0 flex-row items-center gap-0.5 rounded-full bg-secondary/70 px-1 py-0.5">
+            <If when={props.group.icon === "usb" || props.group.icon === "wifi"}>
               <IconButton
-                size="sm" icon="wrench" role="link" accessibilityLabel={props.store.t("tracker-connection-dongle_settings")}
-                tooltip={<Tooltip label={props.store.t("tracker-connection-dongle_settings")} />}
-                onPress={() => props.router.navigate(dongleRoute(id()))}
+                size="sm" icon="bar-chart" accessibilityLabel={props.store.t("tracker-connection-metrics")}
+                tooltip={<Tooltip label={props.store.t("tracker-connection-metrics")} />}
+                onPress={() => chartOpen.set(true)}
               />
-            )}
-          </If>
-          <If when={Boolean(props.onToggle)}>
-            <IconButton
-              size="sm" icon={props.collapsed ? "chevron-down" : "chevron-up"} accessibilityLabel={collapseLabel()}
-              tooltip={<Tooltip label={collapseLabel()} />}
-              onPress={() => props.onToggle?.()}
-            />
-          </If>
-        </View>
+            </If>
+            <If when={Boolean(props.onToggle)}>
+              <IconButton
+                size="sm" icon={props.collapsed ? "chevron-down" : "chevron-up"} accessibilityLabel={collapseLabel()}
+                tooltip={<Tooltip label={collapseLabel()} />}
+                onPress={() => props.onToggle?.()}
+              />
+            </If>
+          </View>
+        </If>
       </View>
       <If when={feedback()}>
         {(notice) => (
@@ -1475,16 +1470,22 @@ function TrackerGroupSection(props: GroupProps) {
             />
           </If>
           <If when={sections().unassigned.length > 0}>
-            <If when={sections().assigned.length > 0}>
-              <View
-                class="flex-row items-center gap-2 bg-background py-1"
-                style={props.table ? { position: "sticky", start: 0, width: props.viewportWidth == null ? undefined : Math.max(0, props.viewportWidth - (props.compact ? compactGroupInsetWidth : groupInsetWidth)) } : undefined}
-              >
-                <View class="h-px flex-1 bg-border" />
-                <Text class="text-(length:--type-xs) text-muted-foreground">{props.store.t("toolbar-unassigned_trackers", { count: sections().unassigned.length })}</Text>
-                <View class="h-px flex-1 bg-border" />
-              </View>
-            </If>
+            <View
+              class="flex-row items-center gap-2 bg-background py-1"
+              style={props.table ? { position: "sticky", start: 0, width: props.viewportWidth == null ? undefined : Math.max(0, props.viewportWidth - (props.compact ? compactGroupInsetWidth : groupInsetWidth)) } : undefined}
+            >
+              <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink truncate text-(length:--type-xs) text-muted-foreground">{props.store.t("toolbar-unassigned_trackers", { count: sections().unassigned.length })}</Text>
+              <View class="h-px min-w-2 flex-1 bg-border" />
+              <Button
+                testID={props.firstUnassigned ? "home-assign-unassigned" : `home-assign-unassigned-${props.group.id}`}
+                size="sm"
+                variant="secondary"
+                icon="arrow-right"
+                class="shrink-0 rounded-full px-2.5 pointer-coarse:min-h-12"
+                label={props.store.t("home-assign-unassigned-cta")}
+                onPress={() => props.router.navigate("/onboarding/trackers-assign", { alonePage: true })}
+              />
+            </View>
             <TrackerRows
               store={props.store} router={props.router} trackerDetails={props.trackerDetails}
               table={props.table} compact={props.compact} orderedColumns={props.orderedColumns} showPairingId={props.showPairingId} columnWidths={props.columnWidths}
@@ -1824,6 +1825,16 @@ export function TrackerTable(props: TrackerTableProps) {
     () => (!props.active || props.active()) && hasCapablePowerReceiver(props.store),
   );
 
+  const firstUnassignedGroupId = computed(() => {
+    for (const group of props.groups) {
+      for (const key of group.trackerKeys) {
+        const tracker = props.store.tracker(key);
+        if (tracker && tracker.assignedBone == null) return group.id;
+      }
+    }
+    return null;
+  });
+
   function Groups(): JSX.Element {
     return (
       <Each of={props.groups} key={(group) => group.id}>
@@ -1836,6 +1847,7 @@ export function TrackerTable(props: TrackerTableProps) {
             highContrast={props.highContrast} preciseRotation={props.preciseRotation} rawSlimeRotation={props.rawSlimeRotation}
             velocityFor={props.velocityFor} warningFor={props.warningFor}
             active={props.active}
+            firstUnassigned={firstUnassignedGroupId() === group().id}
             persistentSummaries={persistentSummaries}
             viewportWidth={width()}
             collapsed={collapsed().has(group().id)} onToggle={() => toggle(group().id)}

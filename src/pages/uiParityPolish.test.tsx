@@ -771,8 +771,16 @@ test("settings UI renders Trackers without dead controls and opens Danger Zone c
 test("Home Settings modal displays title and body controls, and Serial Console uses monospace on macOS", async () => {
   const app = await open("../test/fixtures/configuredApp.tsx", { width: 1280, height: 800, platform: "macos" });
   await app.waitFor("id:home-layout-toggle");
+  await app.waitFor("id:home-display-settings");
 
+  // Layout toggle switches layout directly in 1 click without opening the Home Settings modal.
   await app.press("id:home-layout-toggle");
+  expect(app.shows("id:home-layout-cards")).toBe(false);
+  await app.press("id:home-layout-toggle");
+  expect(app.shows("id:home-layout-cards")).toBe(false);
+
+  // Adjacent Display Settings button opens the Home Settings modal.
+  await app.press("id:home-display-settings");
   await app.waitFor("id:home-layout-cards");
   expect(app.shows("home-settings-title")).toBe(false);
   expect(["en", "zh-Hans", ...NativeI18n.locales()].some((loc) => app.shows(NativeI18n.format(loc, "home-settings")))).toBe(true);
@@ -1000,6 +1008,7 @@ test("BodyAssignmentPage renders separate Controller and Fallback wrist occupant
   await app.host.send("tapSetup", { seq: 2, key: { slot: 1, generation: 1 } });
   await app.waitFor("id:slot-occupant-UpperChest-tracker");
   await app.press("id:tab-manual-props");
+  await app.press("id:proportions-transfer-tools");
   await app.waitFor("id:manual-arms-from-controllers");
   await app.press("id:manual-arms-from-controllers");
   await app.waitFor("2s");

@@ -77,6 +77,8 @@ export interface SidebarProps {
   chooseBvhPath?: () => Promise<string | null>;
   /** Configured BVH directory (string or reactive getter); skips the save dialog when non-empty. */
   defaultBvhDirectory?: (() => string | undefined) | string;
+  /** Triggers the active mounting calibration workflow when the default checklist widget is rendered. */
+  onTriggerMountingCalibration?: () => void;
 }
 
 function renderSlot(slot: Slot | undefined) {
@@ -94,6 +96,9 @@ export function Sidebar(props: SidebarProps) {
       animateSidebar,
     );
   const checklistCollapsed = () => (props.checklistCollapsed ? props.checklistCollapsed() : localChecklistCollapse!.collapsed());
+  const initialChecking = () => !checklistCollapsed() && props.store.checklistBits() === 0 && (
+    props.store.acceptedRevision() === null || props.store.checklistChecking?.() === true
+  );
   const localPreviewVisible = signal<boolean | null>(null);
   const action = signal<Action | null>(null);
   const error = signal<string | null>(null);
@@ -151,6 +156,7 @@ export function Sidebar(props: SidebarProps) {
       <ChecklistSidebarWidget
         store={props.store} router={props.router}
         collapsed={checklistCollapsed()} onCollapsedChange={setCollapsed}
+        onTriggerMountingCalibration={props.onTriggerMountingCalibration}
       />
     ));
 
@@ -162,14 +168,16 @@ export function Sidebar(props: SidebarProps) {
     >
       <View class={checklistCollapsed()
         ? "shrink-0 overflow-hidden rounded-(--radius) border border-border bg-background p-4"
-        : "min-h-0 flex-1 overflow-hidden rounded-(--radius) border border-border bg-background p-4"}
+        : initialChecking()
+          ? "min-h-0 flex-1 overflow-hidden rounded-(--radius) border border-border bg-background p-4"
+          : "max-h-[50%] min-h-32 flex-1 overflow-hidden rounded-(--radius) border border-border bg-background p-3.5"}
       >
         {checklistNode}
       </View>
-      <If when={checklistCollapsed()}>
+      <If when={!initialChecking()}>
         <View
           testID="sidebar-skeleton-panel"
-          class={`relative min-h-0 flex-1 overflow-hidden rounded-(--radius) border border-border ${previewVisible() ? "bg-viewport" : "bg-background"}`}
+          class={`relative min-h-32 flex-1 overflow-hidden rounded-(--radius) border border-border ${previewVisible() ? "bg-viewport" : "bg-background"}`}
         >
           <If when={previewVisible()} else={(
             <Button

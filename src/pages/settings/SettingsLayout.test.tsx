@@ -454,9 +454,13 @@ test("Settings left sidebar and Body Proportions 3D preview resize by drag, keyb
   await app.waitFor("id:manual-preview-pane");
   expect(app.layout("id:manual-preview-pane")!.width).toBe(widenedPreview);
 
+  await app.press("id:proportions-tab-scaled");
+  await app.waitFor("id:proportions-tab-auto");
   await app.press("id:proportions-tab-auto");
   await app.waitFor("id:auto-preview-pane");
   expect(app.layout("id:auto-preview-pane")!.width).toBe(widenedPreview);
+  expect(app.shows("id:autobone-full-reset")).toBe(true);
+  expect(app.shows("id:auto-reset-camera")).toBe(true);
 
   await app.press("id:proportions-tab-game-offsets");
   await app.waitFor("id:game-offsets-preview-pane");

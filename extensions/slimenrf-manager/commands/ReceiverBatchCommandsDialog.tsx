@@ -226,6 +226,7 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
     Button,
     CardDescription,
     Checkbox,
+    Collapsible,
     Dialog,
     Icon,
     IconButton,
@@ -242,6 +243,7 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
   const testTps = signal<number | null>(0);
   const womMinutes = signal<number | null>(null);
   const selectedScopes = signal<readonly CalibrationResetScope[]>([]);
+  const advancedOpen = signal(false);
   const pending = signal<string | null>(null);
   const feedback = signal<{ kind: "ok" | "error"; text: string } | null>(null);
 
@@ -485,15 +487,13 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
   }
 
   const hasPowerSection = () =>
-    remote().womSleep || remote().shutdown || remote().reboot || remote().womTimeout;
-  const hasDebugSection = () =>
-    remote().testMode || remote().identify || remote().meow || remote().scanImu || remote().fusionReset || remote().tdma;
+    remote().womSleep || remote().shutdown || remote().reboot;
   const hasQuickActions = () =>
     remote().identify || remote().meow || remote().scanImu || remote().fusionReset;
   const hasSettingsSection = () =>
     remote().magToggle || remote().magAuto || remote().tcalSettings;
-  const hasMaintenanceSection = () =>
-    remote().resetScopes || remote().enterDfuUf2 || remote().enterDfuBle;
+  const hasAdvancedSection = () =>
+    remote().womTimeout || remote().testMode || remote().tdma || hasSettingsSection() || remote().enterDfuUf2 || remote().enterDfuBle;
 
   const magToggleEligible = computed(() => eligibleEntries("magToggle"));
   const magAutoEligible = computed(() => eligibleEntries("magAuto"));
@@ -693,534 +693,541 @@ function ReceiverBatchCommandsBody(props: ReceiverBatchCommandsBodyProps) {
                   </If>
                 </View>
               </If>
-              <If when={remote().womTimeout}>
-                <View class="gap-2 border-t border-border pt-2">
-                  <Text class="font-medium text-card-foreground" style={typeSmStyle()}>
-                    {t("devices-wom-minutes")}
-                  </Text>
-                  <View class={rowWrap}>
-                    <NumberInput
-                      testID="batch-wom-minutes"
-                      class="w-36 pointer-coarse:min-h-12"
-                      accessibilityLabel={t("devices-wom-minutes")}
-                      value={womMinutes()}
-                      min={1}
-                      max={35791}
-                      step={1}
-                      disabled={busy()}
-                      onChange={(event) => womMinutes.set(event.value)}
-                    />
-                    <Button
-                      class={touch}
-                      size="sm"
-                      testID="batch-wom-set"
-                      label={t("devices-wom-set")}
-                      busy={pending() === "womSet"}
-                      disabled={busy() || !validWomMinutes() || !eligibleEntries("womTimeout").length}
-                      onPress={() => void runBatchCommand({
-                        id: "womSet",
-                        command: "womTimeout",
-                        action: { setWomTimeout: { minutes: womMinutes()! } },
-                        actionLabel: t("devices-wom-set"),
-                      })}
-                    />
-                    <Button
-                      class={touch}
-                      size="sm"
-                      variant="ghost"
-                      testID="batch-wom-reset"
-                      label={t("devices-wom-reset")}
-                      busy={pending() === "womReset"}
-                      disabled={busy() || !eligibleEntries("womTimeout").length}
-                      onPress={() => void runBatchCommand({
-                        id: "womReset",
-                        command: "womTimeout",
-                        action: "resetWomTimeout",
-                        actionLabel: t("devices-wom-reset"),
-                        confirm: (entries) => confirmDialog(
-                          t("devices-wom-reset"),
-                          entries.length === 1
-                            ? t("devices-wom-reset-warning")
-                            : t("devices-batch-wom-reset-warning", { count: entries.length }),
-                          false,
-                        ),
-                      })}
-                    />
-                  </View>
-                </View>
-              </If>
             </View>
           </If>
 
-          <If when={hasDebugSection()}>
+          <If when={hasQuickActions()}>
             <View class={sectionClass}>
               <Text class="font-medium text-foreground">{t("devices-batch-section-debug")}</Text>
-
-              <If when={remote().testMode}>
-                <View class="gap-2">
-                  <View class="gap-0.5">
-                    <Text class="font-medium text-card-foreground" style={typeSmStyle()}>
-                      {t("devices-test-mode")}
-                    </Text>
-                    <CardDescription>{t("devices-test-mode-hint")}</CardDescription>
-                  </View>
-                  <View class="gap-1.5">
-                    <Text class="text-muted-foreground" style={typeXsStyle()}>
-                      {t("devices-test-mode-tps")}
-                    </Text>
-                    <View class={rowWrap}>
-                      <NumberInput
-                        testID="batch-test-mode-tps"
-                        class="w-36 pointer-coarse:min-h-12"
-                        accessibilityLabel={t("devices-test-mode-tps")}
-                        value={testTps()}
-                        min={0}
-                        max={1000}
-                        step={10}
-                        disabled={busy()}
-                        onChange={(event) => testTps.set(event.value)}
-                      />
-                      <Each of={TEST_MODE_PRESETS}>
-                        {(preset) => (
-                          <Button
-                            class={touch}
-                            size="sm"
-                            testID={`batch-test-mode-tps-${preset()}`}
-                            variant={testTps() === preset() ? "primary" : "secondary"}
-                            selected={testTps() === preset()}
-                            label={preset() === 0
-                              ? t("devices-test-mode-tps-default")
-                              : t("devices-test-mode-tps-preset", { tps: preset() })}
-                            disabled={busy()}
-                            onPress={() => testTps.set(preset())}
-                          />
-                        )}
-                      </Each>
-                    </View>
-                  </View>
-                  <If when={allSelected()}>
-                    <CardDescription testID="batch-test-mode-all-note">
-                      {t("devices-test-mode-all-policy-note")}
-                    </CardDescription>
-                  </If>
-                  <View class={rowWrap}>
-                    <Button
-                      class={touch}
-                      size="sm"
-                      variant="primary"
-                      testID="batch-test-mode-enable"
-                      label={t("devices-test-mode-enable")}
-                      busy={pending() === "testMode-on"}
-                      disabled={!testModeCanEnable()}
-                      onPress={() => void runTestMode(true)}
-                    />
-                    <Button
-                      class={touch}
-                      size="sm"
-                      variant="secondary"
-                      testID="batch-test-mode-disable"
-                      label={t("devices-test-mode-disable")}
-                      busy={pending() === "testMode-off"}
-                      disabled={!testModeCanDisable()}
-                      onPress={() => void runTestMode(false)}
-                    />
-                  </View>
-                </View>
-              </If>
-
-              <If when={hasQuickActions()}>
-                <View class={`${rowWrap}${remote().testMode ? " border-t border-border pt-2" : ""}`}>
-                  <If when={remote().identify}>
-                    <Button
-                      class={touch}
-                      size="sm"
-                      icon="zap"
-                      testID="batch-identify"
-                      label={t("devices-identify")}
-                      busy={pending() === "identify"}
-                      disabled={busy() || !eligibleEntries("identify").length}
-                      onPress={() => void runBatchCommand({
-                        id: "identify",
-                        command: "identify",
-                        action: "identify",
-                        actionLabel: t("devices-identify"),
-                      })}
-                    />
-                  </If>
-                  <If when={remote().meow}>
-                    <Button
-                      class={touch}
-                      size="sm"
-                      icon="bell"
-                      testID="batch-meow"
-                      label={t("devices-meow")}
-                      busy={pending() === "meow"}
-                      disabled={busy() || !eligibleEntries("meow").length}
-                      onPress={() => void runBatchCommand({
-                        id: "meow",
-                        command: "meow",
-                        action: "meow",
-                        actionLabel: t("devices-meow"),
-                      })}
-                    />
-                  </If>
-                  <If when={remote().scanImu}>
-                    <Button
-                      class={touch}
-                      size="sm"
-                      icon="search"
-                      testID="batch-scan-imu"
-                      label={t("devices-scan-imu")}
-                      busy={pending() === "scanImu"}
-                      disabled={busy() || !eligibleEntries("scanImu").length}
-                      onPress={() => void runBatchCommand({
-                        id: "scanImu",
-                        command: "scanImu",
-                        action: "scanImu",
-                        actionLabel: t("devices-scan-imu"),
-                      })}
-                    />
-                  </If>
-                  <If when={remote().fusionReset}>
-                    <Button
-                      class={touch}
-                      size="sm"
-                      icon="crosshair"
-                      testID="batch-fusion-reset"
-                      label={t("devices-fusion-reset")}
-                      busy={pending() === "fusionReset"}
-                      disabled={busy() || !eligibleEntries("fusionReset").length}
-                      onPress={() => void runBatchCommand({
-                        id: "fusionReset",
-                        command: "fusionReset",
-                        action: "fusionReset",
-                        actionLabel: t("devices-fusion-reset"),
-                        confirm: (entries) => confirmDialog(
-                          t("devices-fusion-reset"),
-                          entries.length === 1
-                            ? t("devices-fusion-reset-warning", { name: entries[0].name })
-                            : t("devices-batch-fusion-warning", { count: entries.length }),
-                          false,
-                        ),
-                      })}
-                    />
-                  </If>
-                </View>
-              </If>
-
-              <If when={remote().tdma}>
-                <View class={`${rowWrap}${remote().testMode || hasQuickActions() ? " border-t border-border pt-2" : ""}`}>
-                  <Text class="min-w-40 flex-1 font-medium text-card-foreground" style={typeSmStyle()}>
-                    {t("devices-tdma")}
-                  </Text>
-                  <View class="flex-row gap-1">
-                    <Button
-                      class={`min-w-24 ${touch}`}
-                      size="sm"
-                      testID="batch-tdma-on"
-                      label={t("devices-cal-send-on")}
-                      accessibilityLabel={`${t("devices-tdma")} · ${t("devices-cal-send-on")}`}
-                      busy={pending() === "tdma-on"}
-                      disabled={busy() || !eligibleEntries("tdma").length}
-                      onPress={() => void runBatchCommand({
-                        id: "tdma-on",
-                        command: "tdma",
-                        action: { setTdma: { enabled: true } },
-                        actionLabel: `${t("devices-tdma")} · ${t("devices-cal-send-on")}`,
-                      })}
-                    />
-                    <Button
-                      class={`min-w-24 ${touch}`}
-                      size="sm"
-                      testID="batch-tdma-off"
-                      label={t("devices-cal-send-off")}
-                      accessibilityLabel={`${t("devices-tdma")} · ${t("devices-cal-send-off")}`}
-                      busy={pending() === "tdma-off"}
-                      disabled={busy() || !eligibleEntries("tdma").length}
-                      onPress={() => void runBatchCommand({
-                        id: "tdma-off",
-                        command: "tdma",
-                        action: { setTdma: { enabled: false } },
-                        actionLabel: `${t("devices-tdma")} · ${t("devices-cal-send-off")}`,
-                        confirm: () => confirmDialog(t("devices-tdma"), t("devices-tdma-off-warning"), true),
-                      })}
-                    />
-                  </View>
-                </View>
-              </If>
+              <View class={rowWrap}>
+                <If when={remote().identify}>
+                  <Button
+                    class={touch}
+                    size="sm"
+                    icon="zap"
+                    testID="batch-identify"
+                    label={t("devices-identify")}
+                    busy={pending() === "identify"}
+                    disabled={busy() || !eligibleEntries("identify").length}
+                    onPress={() => void runBatchCommand({
+                      id: "identify",
+                      command: "identify",
+                      action: "identify",
+                      actionLabel: t("devices-identify"),
+                    })}
+                  />
+                </If>
+                <If when={remote().meow}>
+                  <Button
+                    class={touch}
+                    size="sm"
+                    icon="bell"
+                    testID="batch-meow"
+                    label={t("devices-meow")}
+                    busy={pending() === "meow"}
+                    disabled={busy() || !eligibleEntries("meow").length}
+                    onPress={() => void runBatchCommand({
+                      id: "meow",
+                      command: "meow",
+                      action: "meow",
+                      actionLabel: t("devices-meow"),
+                    })}
+                  />
+                </If>
+                <If when={remote().scanImu}>
+                  <Button
+                    class={touch}
+                    size="sm"
+                    icon="search"
+                    testID="batch-scan-imu"
+                    label={t("devices-scan-imu")}
+                    busy={pending() === "scanImu"}
+                    disabled={busy() || !eligibleEntries("scanImu").length}
+                    onPress={() => void runBatchCommand({
+                      id: "scanImu",
+                      command: "scanImu",
+                      action: "scanImu",
+                      actionLabel: t("devices-scan-imu"),
+                    })}
+                  />
+                </If>
+                <If when={remote().fusionReset}>
+                  <Button
+                    class={touch}
+                    size="sm"
+                    icon="crosshair"
+                    testID="batch-fusion-reset"
+                    label={t("devices-fusion-reset")}
+                    busy={pending() === "fusionReset"}
+                    disabled={busy() || !eligibleEntries("fusionReset").length}
+                    onPress={() => void runBatchCommand({
+                      id: "fusionReset",
+                      command: "fusionReset",
+                      action: "fusionReset",
+                      actionLabel: t("devices-fusion-reset"),
+                      confirm: (entries) => confirmDialog(
+                        t("devices-fusion-reset"),
+                        entries.length === 1
+                          ? t("devices-fusion-reset-warning", { name: entries[0].name })
+                          : t("devices-batch-fusion-warning", { count: entries.length }),
+                        false,
+                      ),
+                    })}
+                  />
+                </If>
+              </View>
             </View>
           </If>
 
-          <If when={hasSettingsSection()}>
+          <If when={remote().resetScopes}>
             <View class={sectionClass}>
-              <View class="gap-0.5">
-                <Text class="font-medium text-foreground">{t("devices-batch-section-settings")}</Text>
-                <CardDescription>{t("devices-cal-write-only-note")}</CardDescription>
+              <Text class="font-medium text-foreground">{t("devices-batch-section-maintenance")}</Text>
+              <View class="gap-2">
+                <Text class="font-medium text-card-foreground" style={typeSmStyle()}>
+                  {t("devices-cal-reset")}
+                </Text>
+                <View class={rowWrap}>
+                  <Each of={RESET_SCOPES}>
+                    {(scope) => (
+                      <Checkbox
+                        class={touch}
+                        testID={`batch-reset-${scope()}`}
+                        label={t(SCOPE_LABELS[scope()])}
+                        checked={selectedScopes().includes(scope())}
+                        disabled={busy()}
+                        onChange={(event) => selectedScopes.set(
+                          event.checked
+                            ? [...selectedScopes(), scope()]
+                            : selectedScopes().filter((item) => item !== scope()),
+                        )}
+                      />
+                    )}
+                  </Each>
+                </View>
+                <If
+                  when={
+                    selectedScopes().includes("mag")
+                    && selectedEntries().length > 0
+                    && resetEligibleEntries().length < selectedEntries().length
+                  }
+                >
+                  <CardDescription testID="batch-reset-mag-eligible">
+                    {t("devices-batch-mag-eligible", { count: resetEligibleEntries().length })}
+                  </CardDescription>
+                </If>
+                <Button
+                  class={`self-start ${touch}`}
+                  size="sm"
+                  variant="destructive"
+                  testID="batch-reset-cal"
+                  label={t("devices-cal-reset-confirm")}
+                  busy={pending() === "resetCal"}
+                  disabled={busy() || !resetEligibleEntries().length}
+                  onPress={() => {
+                    const scopes = [...selectedScopes()];
+                    if (!scopes.length) return;
+                    const scopesText = scopes.map((scope) => t(SCOPE_LABELS[scope])).join(", ");
+                    void runBatchCommand({
+                      id: "resetCal",
+                      command: "resetScopes",
+                      filter: (entry) => scopes.every((scope) => entry.tracker.capabilities.resets[scope]),
+                      action: { resetCalibration: { scopes } },
+                      actionLabel: t("devices-cal-reset-confirm"),
+                      confirm: (entries) => confirmDialog(
+                        t("devices-cal-reset-confirm"),
+                        entries.length === 1
+                          ? t("devices-cal-reset-warning", { scopes: scopesText })
+                          : t("devices-batch-reset-cal-warning", { scopes: scopesText, count: entries.length }),
+                        true,
+                      ),
+                    });
+                  }}
+                />
               </View>
+            </View>
+          </If>
 
-              <If when={remote().magToggle}>
-                <View class="gap-1">
-                  <View class={rowWrap}>
-                    <Text class="min-w-40 flex-1 font-medium text-card-foreground" style={typeSmStyle()}>
-                      {t("devices-cal-mag-toggle")}
-                    </Text>
-                    <View class="flex-row gap-1">
-                      <Button
-                        class={`min-w-24 ${touch}`}
-                        size="sm"
-                        testID="batch-mag-toggle-on"
-                        label={t("devices-cal-send-on")}
-                        accessibilityLabel={`${t("devices-cal-mag-toggle")} · ${t("devices-cal-send-on")}`}
-                        busy={pending() === "magToggle-on"}
-                        disabled={busy() || !magToggleEligible().length}
-                        onPress={() => void runBatchCommand({
-                          id: "magToggle-on",
-                          command: "magToggle",
-                          action: { setMagnetometer: { enabled: true } },
-                          actionLabel: `${t("devices-cal-mag-toggle")} · ${t("devices-cal-send-on")}`,
-                        })}
-                      />
-                      <Button
-                        class={`min-w-24 ${touch}`}
-                        size="sm"
-                        testID="batch-mag-toggle-off"
-                        label={t("devices-cal-send-off")}
-                        accessibilityLabel={`${t("devices-cal-mag-toggle")} · ${t("devices-cal-send-off")}`}
-                        busy={pending() === "magToggle-off"}
-                        disabled={busy() || !magToggleEligible().length}
-                        onPress={() => void runBatchCommand({
-                          id: "magToggle-off",
-                          command: "magToggle",
-                          action: { setMagnetometer: { enabled: false } },
-                          actionLabel: `${t("devices-cal-mag-toggle")} · ${t("devices-cal-send-off")}`,
-                        })}
-                      />
+          <If when={hasAdvancedSection()}>
+            <View class="rounded-lg border border-border bg-secondary/20 px-3 py-1">
+              <Collapsible
+                open={advancedOpen()}
+                onOpenChange={(event) => advancedOpen.set(event.open)}
+                label={t("devices-batch-advanced-section")}
+              >
+                <View testID="batch-advanced-content" class="gap-3 pb-2">
+                  <If when={remote().womTimeout}>
+                    <View class="gap-2">
+                      <Text class="font-medium text-card-foreground" style={typeSmStyle()}>
+                        {t("devices-wom-minutes")}
+                      </Text>
+                      <View class={rowWrap}>
+                        <NumberInput
+                          testID="batch-wom-minutes"
+                          class="w-36 pointer-coarse:min-h-12"
+                          accessibilityLabel={t("devices-wom-minutes")}
+                          value={womMinutes()}
+                          min={1}
+                          max={35791}
+                          step={1}
+                          disabled={busy()}
+                          onChange={(event) => womMinutes.set(event.value)}
+                        />
+                        <Button
+                          class={touch}
+                          size="sm"
+                          testID="batch-wom-set"
+                          label={t("devices-wom-set")}
+                          busy={pending() === "womSet"}
+                          disabled={busy() || !validWomMinutes() || !eligibleEntries("womTimeout").length}
+                          onPress={() => void runBatchCommand({
+                            id: "womSet",
+                            command: "womTimeout",
+                            action: { setWomTimeout: { minutes: womMinutes()! } },
+                            actionLabel: t("devices-wom-set"),
+                          })}
+                        />
+                        <Button
+                          class={touch}
+                          size="sm"
+                          variant="ghost"
+                          testID="batch-wom-reset"
+                          label={t("devices-wom-reset")}
+                          busy={pending() === "womReset"}
+                          disabled={busy() || !eligibleEntries("womTimeout").length}
+                          onPress={() => void runBatchCommand({
+                            id: "womReset",
+                            command: "womTimeout",
+                            action: "resetWomTimeout",
+                            actionLabel: t("devices-wom-reset"),
+                            confirm: (entries) => confirmDialog(
+                              t("devices-wom-reset"),
+                              entries.length === 1
+                                ? t("devices-wom-reset-warning")
+                                : t("devices-batch-wom-reset-warning", { count: entries.length }),
+                              false,
+                            ),
+                          })}
+                        />
+                      </View>
                     </View>
-                  </View>
-                  <If when={selectedEntries().length > 0 && magToggleEligible().length < selectedEntries().length}>
-                    <CardDescription testID="batch-mag-toggle-eligible">
-                      {t("devices-batch-mag-eligible", { count: magToggleEligible().length })}
-                    </CardDescription>
                   </If>
-                </View>
-              </If>
 
-              <If when={remote().magAuto}>
-                <View class="gap-1">
-                  <View class={rowWrap}>
-                    <Text class="min-w-40 flex-1 font-medium text-card-foreground" style={typeSmStyle()}>
-                      {t("devices-cal-mag-auto")}
-                    </Text>
-                    <View class="flex-row gap-1">
-                      <Button
-                        class={`min-w-24 ${touch}`}
-                        size="sm"
-                        testID="batch-mag-auto-on"
-                        label={t("devices-cal-send-on")}
-                        accessibilityLabel={`${t("devices-cal-mag-auto")} · ${t("devices-cal-send-on")}`}
-                        busy={pending() === "magAuto-on"}
-                        disabled={busy() || !magAutoEligible().length}
-                        onPress={() => void runBatchCommand({
-                          id: "magAuto-on",
-                          command: "magAuto",
-                          action: { setMagnetometerAuto: { enabled: true } },
-                          actionLabel: `${t("devices-cal-mag-auto")} · ${t("devices-cal-send-on")}`,
-                        })}
-                      />
-                      <Button
-                        class={`min-w-24 ${touch}`}
-                        size="sm"
-                        testID="batch-mag-auto-off"
-                        label={t("devices-cal-send-off")}
-                        accessibilityLabel={`${t("devices-cal-mag-auto")} · ${t("devices-cal-send-off")}`}
-                        busy={pending() === "magAuto-off"}
-                        disabled={busy() || !magAutoEligible().length}
-                        onPress={() => void runBatchCommand({
-                          id: "magAuto-off",
-                          command: "magAuto",
-                          action: { setMagnetometerAuto: { enabled: false } },
-                          actionLabel: `${t("devices-cal-mag-auto")} · ${t("devices-cal-send-off")}`,
-                        })}
-                      />
+                  <If when={remote().testMode}>
+                    <View class={`gap-2${remote().womTimeout ? " border-t border-border pt-2" : ""}`}>
+                      <View class="gap-0.5">
+                        <Text class="font-medium text-card-foreground" style={typeSmStyle()}>
+                          {t("devices-test-mode")}
+                        </Text>
+                        <CardDescription>{t("devices-test-mode-hint")}</CardDescription>
+                      </View>
+                      <View class="gap-1.5">
+                        <Text class="text-muted-foreground" style={typeXsStyle()}>
+                          {t("devices-test-mode-tps")}
+                        </Text>
+                        <View class={rowWrap}>
+                          <NumberInput
+                            testID="batch-test-mode-tps"
+                            class="w-36 pointer-coarse:min-h-12"
+                            accessibilityLabel={t("devices-test-mode-tps")}
+                            value={testTps()}
+                            min={0}
+                            max={1000}
+                            step={10}
+                            disabled={busy()}
+                            onChange={(event) => testTps.set(event.value)}
+                          />
+                          <Each of={TEST_MODE_PRESETS}>
+                            {(preset) => (
+                              <Button
+                                class={touch}
+                                size="sm"
+                                testID={`batch-test-mode-tps-${preset()}`}
+                                variant={testTps() === preset() ? "primary" : "secondary"}
+                                selected={testTps() === preset()}
+                                label={preset() === 0
+                                  ? t("devices-test-mode-tps-default")
+                                  : t("devices-test-mode-tps-preset", { tps: preset() })}
+                                disabled={busy()}
+                                onPress={() => testTps.set(preset())}
+                              />
+                            )}
+                          </Each>
+                        </View>
+                      </View>
+                      <If when={allSelected()}>
+                        <CardDescription testID="batch-test-mode-all-note">
+                          {t("devices-test-mode-all-policy-note")}
+                        </CardDescription>
+                      </If>
+                      <View class={rowWrap}>
+                        <Button
+                          class={touch}
+                          size="sm"
+                          variant="primary"
+                          testID="batch-test-mode-enable"
+                          label={t("devices-test-mode-enable")}
+                          busy={pending() === "testMode-on"}
+                          disabled={!testModeCanEnable()}
+                          onPress={() => void runTestMode(true)}
+                        />
+                        <Button
+                          class={touch}
+                          size="sm"
+                          variant="secondary"
+                          testID="batch-test-mode-disable"
+                          label={t("devices-test-mode-disable")}
+                          busy={pending() === "testMode-off"}
+                          disabled={!testModeCanDisable()}
+                          onPress={() => void runTestMode(false)}
+                        />
+                      </View>
                     </View>
-                  </View>
-                  <If when={selectedEntries().length > 0 && magAutoEligible().length < selectedEntries().length}>
-                    <CardDescription testID="batch-mag-auto-eligible">
-                      {t("devices-batch-mag-eligible", { count: magAutoEligible().length })}
-                    </CardDescription>
                   </If>
-                </View>
-              </If>
 
-              <If when={remote().tcalSettings}>
-                <Each of={TCAL_SETTINGS} key={(item) => item.setting}>
-                  {(item) => (
-                    <View class={rowWrap}>
+                  <If when={remote().tdma}>
+                    <View class={`${rowWrap}${remote().womTimeout || remote().testMode ? " border-t border-border pt-2" : ""}`}>
                       <Text class="min-w-40 flex-1 font-medium text-card-foreground" style={typeSmStyle()}>
-                        {t(item().labelKey)}
+                        {t("devices-tdma")}
                       </Text>
                       <View class="flex-row gap-1">
                         <Button
                           class={`min-w-24 ${touch}`}
                           size="sm"
-                          testID={`batch-tcal-${item().setting}-on`}
+                          testID="batch-tdma-on"
                           label={t("devices-cal-send-on")}
-                          accessibilityLabel={`${t(item().labelKey)} · ${t("devices-cal-send-on")}`}
-                          busy={pending() === `tcal-${item().setting}-on`}
-                          disabled={busy() || !eligibleEntries("tcalSettings").length}
+                          accessibilityLabel={`${t("devices-tdma")} · ${t("devices-cal-send-on")}`}
+                          busy={pending() === "tdma-on"}
+                          disabled={busy() || !eligibleEntries("tdma").length}
                           onPress={() => void runBatchCommand({
-                            id: `tcal-${item().setting}-on`,
-                            command: "tcalSettings",
-                            action: { setTcal: { setting: item().setting, enabled: true } },
-                            actionLabel: `${t(item().labelKey)} · ${t("devices-cal-send-on")}`,
+                            id: "tdma-on",
+                            command: "tdma",
+                            action: { setTdma: { enabled: true } },
+                            actionLabel: `${t("devices-tdma")} · ${t("devices-cal-send-on")}`,
                           })}
                         />
                         <Button
                           class={`min-w-24 ${touch}`}
                           size="sm"
-                          testID={`batch-tcal-${item().setting}-off`}
+                          testID="batch-tdma-off"
                           label={t("devices-cal-send-off")}
-                          accessibilityLabel={`${t(item().labelKey)} · ${t("devices-cal-send-off")}`}
-                          busy={pending() === `tcal-${item().setting}-off`}
-                          disabled={busy() || !eligibleEntries("tcalSettings").length}
+                          accessibilityLabel={`${t("devices-tdma")} · ${t("devices-cal-send-off")}`}
+                          busy={pending() === "tdma-off"}
+                          disabled={busy() || !eligibleEntries("tdma").length}
                           onPress={() => void runBatchCommand({
-                            id: `tcal-${item().setting}-off`,
-                            command: "tcalSettings",
-                            action: { setTcal: { setting: item().setting, enabled: false } },
-                            actionLabel: `${t(item().labelKey)} · ${t("devices-cal-send-off")}`,
+                            id: "tdma-off",
+                            command: "tdma",
+                            action: { setTdma: { enabled: false } },
+                            actionLabel: `${t("devices-tdma")} · ${t("devices-cal-send-off")}`,
+                            confirm: () => confirmDialog(t("devices-tdma"), t("devices-tdma-off-warning"), true),
                           })}
                         />
                       </View>
                     </View>
-                  )}
-                </Each>
-              </If>
-            </View>
-          </If>
+                  </If>
 
-          <If when={hasMaintenanceSection()}>
-            <View class={sectionClass}>
-              <Text class="font-medium text-foreground">{t("devices-batch-section-maintenance")}</Text>
+                  <If when={hasSettingsSection()}>
+                    <View class={`gap-2${remote().womTimeout || remote().testMode || remote().tdma ? " border-t border-border pt-2" : ""}`}>
+                      <View class="gap-0.5">
+                        <Text class="font-medium text-foreground">{t("devices-batch-section-settings")}</Text>
+                        <CardDescription>{t("devices-cal-write-only-note")}</CardDescription>
+                      </View>
 
-              <If when={remote().resetScopes}>
-                <View class="gap-2">
-                  <Text class="font-medium text-card-foreground" style={typeSmStyle()}>
-                    {t("devices-cal-reset")}
-                  </Text>
-                  <View class={rowWrap}>
-                    <Each of={RESET_SCOPES}>
-                      {(scope) => (
-                        <Checkbox
-                          class={touch}
-                          testID={`batch-reset-${scope()}`}
-                          label={t(SCOPE_LABELS[scope()])}
-                          checked={selectedScopes().includes(scope())}
-                          disabled={busy()}
-                          onChange={(event) => selectedScopes.set(
-                            event.checked
-                              ? [...selectedScopes(), scope()]
-                              : selectedScopes().filter((item) => item !== scope()),
+                      <If when={remote().magToggle}>
+                        <View class="gap-1">
+                          <View class={rowWrap}>
+                            <Text class="min-w-40 flex-1 font-medium text-card-foreground" style={typeSmStyle()}>
+                              {t("devices-cal-mag-toggle")}
+                            </Text>
+                            <View class="flex-row gap-1">
+                              <Button
+                                class={`min-w-24 ${touch}`}
+                                size="sm"
+                                testID="batch-mag-toggle-on"
+                                label={t("devices-cal-send-on")}
+                                accessibilityLabel={`${t("devices-cal-mag-toggle")} · ${t("devices-cal-send-on")}`}
+                                busy={pending() === "magToggle-on"}
+                                disabled={busy() || !magToggleEligible().length}
+                                onPress={() => void runBatchCommand({
+                                  id: "magToggle-on",
+                                  command: "magToggle",
+                                  action: { setMagnetometer: { enabled: true } },
+                                  actionLabel: `${t("devices-cal-mag-toggle")} · ${t("devices-cal-send-on")}`,
+                                })}
+                              />
+                              <Button
+                                class={`min-w-24 ${touch}`}
+                                size="sm"
+                                testID="batch-mag-toggle-off"
+                                label={t("devices-cal-send-off")}
+                                accessibilityLabel={`${t("devices-cal-mag-toggle")} · ${t("devices-cal-send-off")}`}
+                                busy={pending() === "magToggle-off"}
+                                disabled={busy() || !magToggleEligible().length}
+                                onPress={() => void runBatchCommand({
+                                  id: "magToggle-off",
+                                  command: "magToggle",
+                                  action: { setMagnetometer: { enabled: false } },
+                                  actionLabel: `${t("devices-cal-mag-toggle")} · ${t("devices-cal-send-off")}`,
+                                })}
+                              />
+                            </View>
+                          </View>
+                          <If when={selectedEntries().length > 0 && magToggleEligible().length < selectedEntries().length}>
+                            <CardDescription testID="batch-mag-toggle-eligible">
+                              {t("devices-batch-mag-eligible", { count: magToggleEligible().length })}
+                            </CardDescription>
+                          </If>
+                        </View>
+                      </If>
+
+                      <If when={remote().magAuto}>
+                        <View class="gap-1">
+                          <View class={rowWrap}>
+                            <Text class="min-w-40 flex-1 font-medium text-card-foreground" style={typeSmStyle()}>
+                              {t("devices-cal-mag-auto")}
+                            </Text>
+                            <View class="flex-row gap-1">
+                              <Button
+                                class={`min-w-24 ${touch}`}
+                                size="sm"
+                                testID="batch-mag-auto-on"
+                                label={t("devices-cal-send-on")}
+                                accessibilityLabel={`${t("devices-cal-mag-auto")} · ${t("devices-cal-send-on")}`}
+                                busy={pending() === "magAuto-on"}
+                                disabled={busy() || !magAutoEligible().length}
+                                onPress={() => void runBatchCommand({
+                                  id: "magAuto-on",
+                                  command: "magAuto",
+                                  action: { setMagnetometerAuto: { enabled: true } },
+                                  actionLabel: `${t("devices-cal-mag-auto")} · ${t("devices-cal-send-on")}`,
+                                })}
+                              />
+                              <Button
+                                class={`min-w-24 ${touch}`}
+                                size="sm"
+                                testID="batch-mag-auto-off"
+                                label={t("devices-cal-send-off")}
+                                accessibilityLabel={`${t("devices-cal-mag-auto")} · ${t("devices-cal-send-off")}`}
+                                busy={pending() === "magAuto-off"}
+                                disabled={busy() || !magAutoEligible().length}
+                                onPress={() => void runBatchCommand({
+                                  id: "magAuto-off",
+                                  command: "magAuto",
+                                  action: { setMagnetometerAuto: { enabled: false } },
+                                  actionLabel: `${t("devices-cal-mag-auto")} · ${t("devices-cal-send-off")}`,
+                                })}
+                              />
+                            </View>
+                          </View>
+                          <If when={selectedEntries().length > 0 && magAutoEligible().length < selectedEntries().length}>
+                            <CardDescription testID="batch-mag-auto-eligible">
+                              {t("devices-batch-mag-eligible", { count: magAutoEligible().length })}
+                            </CardDescription>
+                          </If>
+                        </View>
+                      </If>
+
+                      <If when={remote().tcalSettings}>
+                        <Each of={TCAL_SETTINGS} key={(item) => item.setting}>
+                          {(item) => (
+                            <View class={rowWrap}>
+                              <Text class="min-w-40 flex-1 font-medium text-card-foreground" style={typeSmStyle()}>
+                                {t(item().labelKey)}
+                              </Text>
+                              <View class="flex-row gap-1">
+                                <Button
+                                  class={`min-w-24 ${touch}`}
+                                  size="sm"
+                                  testID={`batch-tcal-${item().setting}-on`}
+                                  label={t("devices-cal-send-on")}
+                                  accessibilityLabel={`${t(item().labelKey)} · ${t("devices-cal-send-on")}`}
+                                  busy={pending() === `tcal-${item().setting}-on`}
+                                  disabled={busy() || !eligibleEntries("tcalSettings").length}
+                                  onPress={() => void runBatchCommand({
+                                    id: `tcal-${item().setting}-on`,
+                                    command: "tcalSettings",
+                                    action: { setTcal: { setting: item().setting, enabled: true } },
+                                    actionLabel: `${t(item().labelKey)} · ${t("devices-cal-send-on")}`,
+                                  })}
+                                />
+                                <Button
+                                  class={`min-w-24 ${touch}`}
+                                  size="sm"
+                                  testID={`batch-tcal-${item().setting}-off`}
+                                  label={t("devices-cal-send-off")}
+                                  accessibilityLabel={`${t(item().labelKey)} · ${t("devices-cal-send-off")}`}
+                                  busy={pending() === `tcal-${item().setting}-off`}
+                                  disabled={busy() || !eligibleEntries("tcalSettings").length}
+                                  onPress={() => void runBatchCommand({
+                                    id: `tcal-${item().setting}-off`,
+                                    command: "tcalSettings",
+                                    action: { setTcal: { setting: item().setting, enabled: false } },
+                                    actionLabel: `${t(item().labelKey)} · ${t("devices-cal-send-off")}`,
+                                  })}
+                                />
+                              </View>
+                            </View>
                           )}
-                        />
-                      )}
-                    </Each>
-                  </View>
-                  <If
-                    when={
-                      selectedScopes().includes("mag")
-                      && selectedEntries().length > 0
-                      && resetEligibleEntries().length < selectedEntries().length
-                    }
-                  >
-                    <CardDescription testID="batch-reset-mag-eligible">
-                      {t("devices-batch-mag-eligible", { count: resetEligibleEntries().length })}
-                    </CardDescription>
+                        </Each>
+                      </If>
+                    </View>
                   </If>
-                  <Button
-                    class={`self-start ${touch}`}
-                    size="sm"
-                    variant="destructive"
-                    testID="batch-reset-cal"
-                    label={t("devices-cal-reset-confirm")}
-                    busy={pending() === "resetCal"}
-                    disabled={busy() || !resetEligibleEntries().length}
-                    onPress={() => {
-                      const scopes = [...selectedScopes()];
-                      if (!scopes.length) return;
-                      const scopesText = scopes.map((scope) => t(SCOPE_LABELS[scope])).join(", ");
-                      void runBatchCommand({
-                        id: "resetCal",
-                        command: "resetScopes",
-                        filter: (entry) => scopes.every((scope) => entry.tracker.capabilities.resets[scope]),
-                        action: { resetCalibration: { scopes } },
-                        actionLabel: t("devices-cal-reset-confirm"),
-                        confirm: (entries) => confirmDialog(
-                          t("devices-cal-reset-confirm"),
-                          entries.length === 1
-                            ? t("devices-cal-reset-warning", { scopes: scopesText })
-                            : t("devices-batch-reset-cal-warning", { scopes: scopesText, count: entries.length }),
-                          true,
-                        ),
-                      });
-                    }}
-                  />
-                </View>
-              </If>
 
-              <If when={remote().enterDfuUf2 || remote().enterDfuBle}>
-                <View class={`${rowWrap}${remote().resetScopes ? " border-t border-border pt-2" : ""}`}>
-                  <If when={remote().enterDfuUf2}>
-                    <Button
-                      class={touch}
-                      size="sm"
-                      variant="destructive"
-                      icon="usb"
-                      testID="batch-dfu-uf2"
-                      label={`${t("settings-serial-dfu")} UF2`}
-                      busy={pending() === "dfu-uf2"}
-                      disabled={busy() || !eligibleEntries("enterDfuUf2").length}
-                      onPress={() => void runBatchCommand({
-                        id: "dfu-uf2",
-                        command: "enterDfuUf2",
-                        action: { enterDfu: { mode: "uf2" } },
-                        actionLabel: `${t("settings-serial-dfu")} UF2`,
-                        confirm: (entries) => confirmDialog(
-                          `${t("settings-serial-dfu")} UF2`,
-                          entries.length === 1
-                            ? t("devices-tracker-dfu-warning", { name: entries[0].name })
-                            : t("devices-batch-dfu-warning", { count: entries.length }),
-                          true,
-                        ),
-                      })}
-                    />
-                  </If>
-                  <If when={remote().enterDfuBle}>
-                    <Button
-                      class={touch}
-                      size="sm"
-                      variant="destructive"
-                      icon="radio"
-                      testID="batch-dfu-ble"
-                      label={`${t("settings-serial-dfu")} BLE`}
-                      busy={pending() === "dfu-ble"}
-                      disabled={busy() || !eligibleEntries("enterDfuBle").length}
-                      onPress={() => void runBatchCommand({
-                        id: "dfu-ble",
-                        command: "enterDfuBle",
-                        action: { enterDfu: { mode: "ble" } },
-                        actionLabel: `${t("settings-serial-dfu")} BLE`,
-                        confirm: (entries) => confirmDialog(
-                          `${t("settings-serial-dfu")} BLE`,
-                          entries.length === 1
-                            ? t("devices-tracker-dfu-warning", { name: entries[0].name })
-                            : t("devices-batch-dfu-warning", { count: entries.length }),
-                          true,
-                        ),
-                      })}
-                    />
+                  <If when={remote().enterDfuUf2 || remote().enterDfuBle}>
+                    <View class={`${rowWrap}${remote().womTimeout || remote().testMode || remote().tdma || hasSettingsSection() ? " border-t border-border pt-2" : ""}`}>
+                      <If when={remote().enterDfuUf2}>
+                        <Button
+                          class={touch}
+                          size="sm"
+                          variant="destructive"
+                          icon="usb"
+                          testID="batch-dfu-uf2"
+                          label={`${t("settings-serial-dfu")} UF2`}
+                          busy={pending() === "dfu-uf2"}
+                          disabled={busy() || !eligibleEntries("enterDfuUf2").length}
+                          onPress={() => void runBatchCommand({
+                            id: "dfu-uf2",
+                            command: "enterDfuUf2",
+                            action: { enterDfu: { mode: "uf2" } },
+                            actionLabel: `${t("settings-serial-dfu")} UF2`,
+                            confirm: (entries) => confirmDialog(
+                              `${t("settings-serial-dfu")} UF2`,
+                              entries.length === 1
+                                ? t("devices-tracker-dfu-warning", { name: entries[0].name })
+                                : t("devices-batch-dfu-warning", { count: entries.length }),
+                              true,
+                            ),
+                          })}
+                        />
+                      </If>
+                      <If when={remote().enterDfuBle}>
+                        <Button
+                          class={touch}
+                          size="sm"
+                          variant="destructive"
+                          icon="radio"
+                          testID="batch-dfu-ble"
+                          label={`${t("settings-serial-dfu")} BLE`}
+                          busy={pending() === "dfu-ble"}
+                          disabled={busy() || !eligibleEntries("enterDfuBle").length}
+                          onPress={() => void runBatchCommand({
+                            id: "dfu-ble",
+                            command: "enterDfuBle",
+                            action: { enterDfu: { mode: "ble" } },
+                            actionLabel: `${t("settings-serial-dfu")} BLE`,
+                            confirm: (entries) => confirmDialog(
+                              `${t("settings-serial-dfu")} BLE`,
+                              entries.length === 1
+                                ? t("devices-tracker-dfu-warning", { name: entries[0].name })
+                                : t("devices-batch-dfu-warning", { count: entries.length }),
+                              true,
+                            ),
+                          })}
+                        />
+                      </If>
+                    </View>
                   </If>
                 </View>
-              </If>
+              </Collapsible>
             </View>
           </If>
         </View>

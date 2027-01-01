@@ -1,4 +1,4 @@
-import { cleanup, computed, ErrorBoundary, linkedSignal, Scroll, signal, Text, View, type JSX } from "nsh";
+import { cleanup, computed, ErrorBoundary, linkedSignal, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
 import { getPlatformCapabilities } from "../../lib/platformCapabilities";
 import type {
   CalibrationResetScope, DeviceManagementController, FrozenTrackerTarget, RemoteTrackerCommands, TcalSetting, TrackerAction, TrackerCapabilities,
@@ -237,6 +237,7 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
   });
   const radioWindowSec = linkedSignal(savedRadioWindow);
   const showModelPreview = signal(true);
+  const advancedOpen = signal(false);
   const telemetry = observeDetail(target, ({ source, key }, publish: (frame: T) => void) =>
     source?.onTelemetry?.(key, windowSec, publish));
   const draft = signal<OffsetDraft | null>(null);
@@ -546,6 +547,15 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
       }
     });
   });
+  const createLiveTrackerPluginContext = (): PluginTrackerContext => ({
+    get key() { return pluginContext()?.key ?? null; },
+    get persistentId() { return pluginContext()?.persistentId; },
+    get connected() { return pluginContext()?.connected ?? false; },
+    get manufacturer() { return pluginContext()?.manufacturer; },
+    get model() { return pluginContext()?.model; },
+    get capabilities() { return pluginContext()?.capabilities; },
+    get magnetometer() { return pluginContext()?.magnetometer; },
+  });
   const matchedPluginTrackerActions = computed(() => {
     const ctx = pluginContext();
     if (!ctx) return [];
@@ -703,7 +713,12 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                                 </View>
                               )}
                             >
-                              {() => panel().render(pluginContext()!)}
+                              {() => {
+                                const item = panel();
+                                return item.id === `${SLIMENRF_EXTENSION_ID}.tracker-controls`
+                                  ? untracked(() => item.render(createLiveTrackerPluginContext()))
+                                  : item.render(pluginContext()!);
+                              }}
                             </ErrorBoundary>
                           </Card>
                         )}
@@ -724,7 +739,12 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                             </Card>
                           )}
                         >
-                          {() => panel().render(pluginContext()!)}
+                          {() => {
+                            const item = panel();
+                            return item.id === `${SLIMENRF_EXTENSION_ID}.tracker-controls`
+                              ? untracked(() => item.render(createLiveTrackerPluginContext()))
+                              : item.render(pluginContext()!);
+                          }}
                         </ErrorBoundary>
                       </If>
                     )}
@@ -732,185 +752,9 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                 </View>
               </If>
               <View class="flex-col gap-4 lg:flex-row lg:items-start">
-                <View class="w-full shrink-0 gap-3 lg:w-80">
-                  <Card class="min-w-0 gap-2" testID="device-hardware">
-                    <If when={props.source?.refreshFirmware && details.value()?.firmwareQueryState}>
-                      <HardwareHeader t={t} state={details.value()?.firmwareQueryState} onRefresh={() => props.source?.refreshFirmware?.(props.trackerKey)} />
-                    </If>
-                    <View class="gap-1">
-                      <DetailMetric label={t("tracker-infos-manufacturer")} value={details.value()?.manufacturer} />
-                      <DetailMetric label={t("tracker-infos-display_name")} value={details.value()?.displayName} />
-                      <DetailMetric label={t("tracker-infos-custom_name")} value={details.value()?.customName ?? "--"} />
-                      <DetailMetric label={t("tracker-infos-url")} value={details.value()?.address ?? "--"} />
-                      <DetailMetric label={t("tracker-infos-mac_address")} value={details.value()?.macAddress ?? "--"} />
-                      <DetailMetric label={t("tracker-infos-hardware_identifier")} value={hardwareIdentifier(entry())} />
-                      <DetailMetric label={t("tracker-infos-imu")} value={details.value()?.imu} />
-                      <DetailMetric label={t("tracker-infos-board_type")} value={details.value()?.board} />
-                      <DetailMetric label={t("tracker-detail-mcu")} value={details.value()?.mcu} />
-                      <DetailMetric label={t("tracker-infos-magnetometer")} value={magnetometerStatus()} />
-                      <FirmwareDetails device={details.value()} kind="tracker" store={props.store} dateFormat={props.dateFormat} />
-                      <DetailMetric
-                        label={t("tracker-infos-pairing_id")}
-                        value={details.value()?.pairingId != null ? `#${details.value()!.pairingId}` : undefined}
-                      />
-                      <DetailMetric label={t("tracker-table-column-battery")} value={percentage(entry().batteryPct)} />
-                      <DetailMetric label={t("tracker-detail-voltage")} value={measurement(entry().batteryVolts, " V", 2)} />
-                      <DetailMetric label={t("tracker-table-column-temperature")} value={measurement(entry().tempC, " °C", 1)} />
-                      <If when={warmupBadgeInfo(entry().warmupState, t)}>
-                        {(info) => (
-                          <View testID="tracker-detail-warmup" class="gap-1 pt-0.5">
-                            <View class="flex-row flex-wrap items-center justify-between gap-2">
-                              <Text class="text-(length:--type-xs) text-muted-foreground">{t("tracker-warmup-label")}</Text>
-                              <Badge label={info().short} status={info().tone === "destructive" ? "error" : info().tone === "warning" ? "warning" : info().tone === "success" ? "ok" : undefined} />
-                            </View>
-                            <Text class={`text-(length:--type-xs) ${info().tone === "destructive" ? "text-destructive" : "text-muted-foreground"}`}>
-                              {info().detail}
-                            </Text>
-                          </View>
-                        )}
-                      </If>
-                      <DetailMetric label={t("tracker-detail-rssi")} value={measurement(entry().rssiDbm, " dBm")} />
-                      <DetailMetric label={t("tracker-table-column-tps")} value={entry().tps} />
-                      <DetailMetric label={t("tracker-table-column-ping")} value={measurement(entry().pingMs, " ms")} />
-                      <DetailMetric label={t("tracker-infos-packet_loss")} value={percentage(details.value()?.packetLoss ?? entry().packetLossPct, 1)} />
-                      <DetailMetric label={t("tracker-infos-packets_lost")} value={details.value()?.packetsLost ?? entry().packetsLost} />
-                      <DetailMetric label={t("tracker-infos-packets_received")} value={details.value()?.packetsReceived ?? entry().packetsReceived} />
-                    </View>
-                    <If when={details.failed()}><CardDescription>{t("tracker-detail-info_error")}</CardDescription></If>
-                  </Card>
-                  <Card class="gap-2">
-                    <CardTitle class="text-(length:--type-sm) font-semibold">{t("tracker-table-column-rotation")}</CardTitle>
-                    <View class="gap-1">
-                      <DetailMetric
-                        label={`${t("tracker-rotation-raw")} (°)`}
-                        value={formatTrackerVector(entry().rawRotationDeg, 2)}
-                      />
-                      <DetailMetric
-                        label={`${t("tracker-rotation-output")} (°)`}
-                        value={formatTrackerVector(entry().rotationDeg, 2)}
-                      />
-                      <DetailMetric
-                        label={`${t("tracker-table-column-position")} (m)`}
-                        value={formatTrackerVector(entry().positionM, 3)}
-                      />
-                      <DetailMetric
-                        label={t("tracker-table-column-linear-acceleration")}
-                        value={formatTrackerVector(entry().accelMps2, 1) ?? "--"}
-                      />
-                      <DetailMetric label={t("tracker-mounting-angle")} value={angle(entry().mountingYawDeg)} />
-                      <DetailMetric
-                        label={t("tracker-heading-correction")}
-                        icon={props.store.continuousCalibrationBypassed?.() ? (
-                          <View
-                            class="size-2 shrink-0 rounded-full bg-warning"
-                            accessibilityLabel={t("tracker-continuous_calibration-bypassed")}
-                          />
-                        ) : entry().continuousCalibrationLocked ? (
-                          <Icon name="lock" size={13} tone="lock" accessibilityLabel={t("tracker-continuous_calibration-locked")} />
-                        ) : undefined}
-                        value={entry().continuousCalibrationSigmaDeg != null
-                          ? `${angle(entry().continuousCalibrationYawDeg)} (±${angle(entry().continuousCalibrationSigmaDeg)})`
-                          : angle(entry().continuousCalibrationYawDeg)}
-                      />
-                      <DetailMetric
-                        label={t("tracker-detail-drift_rate")}
-                        value={formatDriftRate(entry().driftRateDegPerMin, entry().driftStabilityDegPerMin)}
-                      />
-                      <DetailMetric
-                        label={t("tracker-detail-mounting_axis_offset")}
-                        value={angle(entry().mountingMismatchDeg)}
-                      />
-                    </View>
-                    <If
-                      when={
-                        typeof entry().accelCalibrationAnomalyMps2 === "number"
-                          && Number.isFinite(entry().accelCalibrationAnomalyMps2)
-                          ? entry().accelCalibrationAnomalyMps2
-                          : null
-                      }
-                    >
-                      {(anomaly) => (
-                        <View
-                          testID="tracker-detail-accel-anomaly"
-                          class="gap-1 rounded-md border border-warning/40 bg-warning/10 p-2.5"
-                        >
-                          <View class="flex-row flex-wrap items-center justify-between gap-2">
-                            <Text class="text-(length:--type-xs) font-medium text-foreground">
-                              {t("tracker-detail-accel_calibration_anomaly")}
-                            </Text>
-                            <Badge
-                              label={measurement(anomaly(), " m/s²", 2) ?? ""}
-                              status="warning"
-                            />
-                          </View>
-                          <Text class="text-(length:--type-xs) text-muted-foreground">
-                            {t("tracker-detail-accel_calibration_anomaly_hint")}
-                          </Text>
-                        </View>
-                      )}
-                    </If>
-                    <If when={props.imuViewportSlot}>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        class="w-full"
-                        label={t(showModelPreview() ? "tracker-settings-model_preview-hide" : "tracker-settings-model_preview-show")}
-                        onPress={() => showModelPreview.set(!showModelPreview())}
-                      />
-                      <If when={showModelPreview()}>
-                        <View class="h-52 w-full overflow-hidden rounded-lg bg-muted/60">
-                          {typeof props.imuViewportSlot === "function" ? props.imuViewportSlot() : props.imuViewportSlot}
-                        </View>
-                      </If>
-                    </If>
-                  </Card>
-                  <If when={props.developerMode?.() ? entry().firmwareState : undefined}>
-                    {(fw) => (
-                      <Card testID="tracker-detail-firmware" class="gap-2">
-                        <CardTitle class="text-(length:--type-sm) font-semibold">
-                          {t("tracker-firmware-section-title")}
-                        </CardTitle>
-                        <View class="gap-1">
-                          <If when={fw().trackerRest}>
-                            {(rest) => (
-                              <DetailMetric
-                                label={t("tracker-firmware-tracker_rest")}
-                                value={formatFirmwareTrackerRest(rest(), t)}
-                              />
-                            )}
-                          </If>
-                          <If when={fw().fusionRest}>
-                            {(fusion) => (
-                              <DetailMetric
-                                label={t("tracker-firmware-fusion_rest")}
-                                value={formatFirmwareFusionRest(fusion(), t)}
-                              />
-                            )}
-                          </If>
-                          <If when={fw().calibration}>
-                            {(cal) => (
-                              <DetailMetric
-                                label={t("tracker-firmware-calibration")}
-                                value={formatFirmwareCalibration(cal(), t)}
-                              />
-                            )}
-                          </If>
-                          <If when={fw().powerPhase}>
-                            {(phase) => (
-                              <DetailMetric
-                                label={t("tracker-firmware-power")}
-                                value={t(`tracker-firmware-power-${phase()}`)}
-                              />
-                            )}
-                          </If>
-                        </View>
-                      </Card>
-                    )}
-                  </If>
-                </View>
-
                 <View class="min-w-0 flex-1 gap-4">
-                  <Card class="gap-3">
+                  <Card testID="tracker-core-config" class="gap-3">
+                    <CardTitle>{t("tracker-detail-core-config")}</CardTitle>
                     <View class="gap-1.5">
                       <Text class="text-(length:--type-sm) font-medium text-card-foreground">{t("tracker-settings-assignment_section")}</Text>
                       <Select
@@ -1067,20 +911,248 @@ function TrackerDetails<T>(props: TrackerDetailPageProps<T>) {
                       {(message) => <Text class="text-destructive">{message()}</Text>}
                     </If>
                   </Card>
-                  <If when={telemetry.failed()}><Text class="text-destructive">{t("tracker-detail-telemetry_error")}</Text></If>
-                  <Scopes
-                    frame={telemetry.value()} windowSec={windowSec()} onWindowChange={windowSec.set}
-                    radioWindowSec={radioWindowSec()}
-                    onRadioWindowChange={(next) => radioWindowSec.set(clampRadioWindowSec(next))}
-                    onRadioWindowCommit={(next) => {
-                      const clamped = clampRadioWindowSec(next);
-                      radioWindowSec.set(clamped);
-                      props.onRadioWindowChange?.(clamped);
-                    }}
-                    available={props.source?.onTelemetry !== undefined && !telemetry.failed()} t={t}
-                  />
+                </View>
+
+                <View class="w-full shrink-0 gap-3 lg:w-80">
+                  <Card class="min-w-0 gap-2" testID="tracker-health-summary">
+                    <If when={props.source?.refreshFirmware && details.value()?.firmwareQueryState} else={(
+                      <CardTitle>{t("tracker-detail-health-summary")}</CardTitle>
+                    )}>
+                      <HardwareHeader
+                        t={t}
+                        title={t("tracker-detail-health-summary")}
+                        state={details.value()?.firmwareQueryState}
+                        onRefresh={() => props.source?.refreshFirmware?.(props.trackerKey)}
+                      />
+                    </If>
+                    <View class="gap-1">
+                      <DetailMetric label={t("tracker-table-column-battery")} value={percentage(entry().batteryPct)} />
+                      <DetailMetric label={t("tracker-detail-voltage")} value={measurement(entry().batteryVolts, " V", 2)} />
+                      <DetailMetric label={t("tracker-table-column-temperature")} value={measurement(entry().tempC, " °C", 1)} />
+                      <If when={warmupBadgeInfo(entry().warmupState, t)}>
+                        {(info) => (
+                          <View testID="tracker-detail-warmup" class="gap-1 pt-0.5">
+                            <View class="flex-row flex-wrap items-center justify-between gap-2">
+                              <Text class="text-(length:--type-xs) text-muted-foreground">{t("tracker-warmup-label")}</Text>
+                              <Badge label={info().short} status={info().tone === "destructive" ? "error" : info().tone === "warning" ? "warning" : info().tone === "success" ? "ok" : undefined} />
+                            </View>
+                            <Text class={`text-(length:--type-xs) ${info().tone === "destructive" ? "text-destructive" : "text-muted-foreground"}`}>
+                              {info().detail}
+                            </Text>
+                          </View>
+                        )}
+                      </If>
+                      <DetailMetric label={t("tracker-detail-rssi")} value={measurement(entry().rssiDbm, " dBm")} />
+                      <DetailMetric label={t("tracker-table-column-tps")} value={entry().tps} />
+                      <DetailMetric label={t("tracker-table-column-ping")} value={measurement(entry().pingMs, " ms")} />
+                      <DetailMetric label={t("tracker-infos-packet_loss")} value={percentage(details.value()?.packetLoss ?? entry().packetLossPct, 1)} />
+                      <DetailMetric label={t("tracker-settings-update-title")} value={details.value()?.firmwareVersion} />
+                      <DetailMetric label={t("tracker-infos-board_type")} value={details.value()?.board} />
+                      <DetailMetric label={t("tracker-infos-imu")} value={details.value()?.imu} />
+                      <DetailMetric label={t("tracker-infos-magnetometer")} value={magnetometerStatus()} />
+                    </View>
+                    <If
+                      when={
+                        typeof entry().accelCalibrationAnomalyMps2 === "number"
+                          && Number.isFinite(entry().accelCalibrationAnomalyMps2)
+                          ? entry().accelCalibrationAnomalyMps2
+                          : null
+                      }
+                    >
+                      {(anomaly) => (
+                        <View
+                          testID="tracker-detail-accel-anomaly"
+                          class="gap-2 rounded-md border border-warning/40 bg-warning/10 p-2.5"
+                        >
+                          <View class="flex-row flex-wrap items-center justify-between gap-2">
+                            <Text class="text-(length:--type-xs) font-medium text-foreground">
+                              {t("tracker-detail-accel_calibration_anomaly")}
+                            </Text>
+                            <Badge
+                              label={measurement(anomaly(), " m/s²", 2) ?? ""}
+                              status="warning"
+                            />
+                          </View>
+                          <Text class="text-(length:--type-xs) text-muted-foreground">
+                            {t("tracker-detail-accel_calibration_anomaly_hint")}
+                          </Text>
+                          <If when={
+                            props.onOpenCalibration
+                            && managedTracker()?.online
+                            && managedTracker()?.capabilities.calibrations.accel18pose === "available"
+                              ? persistentId()
+                              : null
+                          }>
+                            {(pid) => (
+                              <Button
+                                testID="tracker-anomaly-calibrate"
+                                size="sm"
+                                variant="secondary"
+                                icon="sliders"
+                                class={`self-start ${touch}`}
+                                label={t("tracker-detail-calibrate-accel-cta")}
+                                onPress={() => props.onOpenCalibration?.(pid())}
+                              />
+                            )}
+                          </If>
+                        </View>
+                      )}
+                    </If>
+                    <If when={details.failed()}><CardDescription>{t("tracker-detail-info_error")}</CardDescription></If>
+                  </Card>
                 </View>
               </View>
+
+              <Collapsible
+                testID="tracker-advanced-diagnostics"
+                open={advancedOpen()}
+                onOpenChange={(event) => advancedOpen.set(event.open)}
+                label={t("tracker-detail-advanced-diagnostics")}
+                class="rounded-xl border border-border bg-card/60 px-4 py-1"
+              >
+                <If when={advancedOpen()}>
+                  <View testID="tracker-advanced-diagnostics-content" class="gap-4 pb-3">
+                    <View class="flex-col gap-4 lg:flex-row lg:items-start">
+                      <View class="w-full shrink-0 gap-3 lg:w-80">
+                        <Card class="min-w-0 gap-2" testID="device-hardware">
+                          <CardTitle class="text-(length:--type-sm) font-semibold">{t("tracker-detail-hardware_radio")}</CardTitle>
+                          <View class="gap-1">
+                            <DetailMetric label={t("tracker-infos-manufacturer")} value={details.value()?.manufacturer} />
+                            <DetailMetric label={t("tracker-infos-display_name")} value={details.value()?.displayName} />
+                            <DetailMetric label={t("tracker-infos-custom_name")} value={details.value()?.customName ?? "--"} />
+                            <DetailMetric label={t("tracker-infos-url")} value={details.value()?.address ?? "--"} />
+                            <DetailMetric label={t("tracker-infos-mac_address")} value={details.value()?.macAddress ?? "--"} />
+                            <DetailMetric label={t("tracker-infos-hardware_identifier")} value={hardwareIdentifier(entry())} />
+                            <DetailMetric label={t("tracker-detail-mcu")} value={details.value()?.mcu} />
+                            <FirmwareDetails device={details.value()} kind="tracker" store={props.store} dateFormat={props.dateFormat} />
+                            <DetailMetric
+                              label={t("tracker-infos-pairing_id")}
+                              value={details.value()?.pairingId != null ? `#${details.value()!.pairingId}` : undefined}
+                            />
+                            <DetailMetric label={t("tracker-infos-packets_lost")} value={details.value()?.packetsLost ?? entry().packetsLost} />
+                            <DetailMetric label={t("tracker-infos-packets_received")} value={details.value()?.packetsReceived ?? entry().packetsReceived} />
+                          </View>
+                        </Card>
+                        <Card class="gap-2">
+                          <CardTitle class="text-(length:--type-sm) font-semibold">{t("tracker-table-column-rotation")}</CardTitle>
+                          <View class="gap-1">
+                            <DetailMetric
+                              label={`${t("tracker-rotation-raw")} (°)`}
+                              value={formatTrackerVector(entry().rawRotationDeg, 2)}
+                            />
+                            <DetailMetric
+                              label={`${t("tracker-rotation-output")} (°)`}
+                              value={formatTrackerVector(entry().rotationDeg, 2)}
+                            />
+                            <DetailMetric
+                              label={`${t("tracker-table-column-position")} (m)`}
+                              value={formatTrackerVector(entry().positionM, 3)}
+                            />
+                            <DetailMetric
+                              label={t("tracker-table-column-linear-acceleration")}
+                              value={formatTrackerVector(entry().accelMps2, 1) ?? "--"}
+                            />
+                            <DetailMetric label={t("tracker-mounting-angle")} value={angle(entry().mountingYawDeg)} />
+                            <DetailMetric
+                              label={t("tracker-heading-correction")}
+                              icon={props.store.continuousCalibrationBypassed?.() ? (
+                                <View
+                                  class="size-2 shrink-0 rounded-full bg-warning"
+                                  accessibilityLabel={t("tracker-continuous_calibration-bypassed")}
+                                />
+                              ) : entry().continuousCalibrationLocked ? (
+                                <Icon name="lock" size={13} tone="lock" accessibilityLabel={t("tracker-continuous_calibration-locked")} />
+                              ) : undefined}
+                              value={entry().continuousCalibrationSigmaDeg != null
+                                ? `${angle(entry().continuousCalibrationYawDeg)} (±${angle(entry().continuousCalibrationSigmaDeg)})`
+                                : angle(entry().continuousCalibrationYawDeg)}
+                            />
+                            <DetailMetric
+                              label={t("tracker-detail-drift_rate")}
+                              value={formatDriftRate(entry().driftRateDegPerMin, entry().driftStabilityDegPerMin)}
+                            />
+                            <DetailMetric
+                              label={t("tracker-detail-mounting_axis_offset")}
+                              value={angle(entry().mountingMismatchDeg)}
+                            />
+                          </View>
+                          <If when={props.imuViewportSlot}>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              class="w-full"
+                              label={t(showModelPreview() ? "tracker-settings-model_preview-hide" : "tracker-settings-model_preview-show")}
+                              onPress={() => showModelPreview.set(!showModelPreview())}
+                            />
+                            <If when={showModelPreview()}>
+                              <View class="h-52 w-full overflow-hidden rounded-lg bg-muted/60">
+                                {typeof props.imuViewportSlot === "function" ? props.imuViewportSlot() : props.imuViewportSlot}
+                              </View>
+                            </If>
+                          </If>
+                        </Card>
+                        <If when={props.developerMode?.() ? entry().firmwareState : undefined}>
+                          {(fw) => (
+                            <Card testID="tracker-detail-firmware" class="gap-2">
+                              <CardTitle class="text-(length:--type-sm) font-semibold">
+                                {t("tracker-firmware-section-title")}
+                              </CardTitle>
+                              <View class="gap-1">
+                                <If when={fw().trackerRest}>
+                                  {(rest) => (
+                                    <DetailMetric
+                                      label={t("tracker-firmware-tracker_rest")}
+                                      value={formatFirmwareTrackerRest(rest(), t)}
+                                    />
+                                  )}
+                                </If>
+                                <If when={fw().fusionRest}>
+                                  {(fusion) => (
+                                    <DetailMetric
+                                      label={t("tracker-firmware-fusion_rest")}
+                                      value={formatFirmwareFusionRest(fusion(), t)}
+                                    />
+                                  )}
+                                </If>
+                                <If when={fw().calibration}>
+                                  {(cal) => (
+                                    <DetailMetric
+                                      label={t("tracker-firmware-calibration")}
+                                      value={formatFirmwareCalibration(cal(), t)}
+                                    />
+                                  )}
+                                </If>
+                                <If when={fw().powerPhase}>
+                                  {(phase) => (
+                                    <DetailMetric
+                                      label={t("tracker-firmware-power")}
+                                      value={t(`tracker-firmware-power-${phase()}`)}
+                                    />
+                                  )}
+                                </If>
+                              </View>
+                            </Card>
+                          )}
+                        </If>
+                      </View>
+                      <View class="min-w-0 flex-1 gap-3">
+                        <If when={telemetry.failed()}><Text class="text-destructive">{t("tracker-detail-telemetry_error")}</Text></If>
+                        <Scopes
+                          frame={telemetry.value()} windowSec={windowSec()} onWindowChange={windowSec.set}
+                          radioWindowSec={radioWindowSec()}
+                          onRadioWindowChange={(next) => radioWindowSec.set(clampRadioWindowSec(next))}
+                          onRadioWindowCommit={(next) => {
+                            const clamped = clampRadioWindowSec(next);
+                            radioWindowSec.set(clamped);
+                            props.onRadioWindowChange?.(clamped);
+                          }}
+                          available={props.source?.onTelemetry !== undefined && !telemetry.failed()} t={t}
+                        />
+                      </View>
+                    </View>
+                  </View>
+                </If>
+              </Collapsible>
             </>
           )}
         </If>
@@ -1147,13 +1219,14 @@ function TrackerControls(props: TrackerControlsProps) {
   const canIdentify = () => !isSlimeNrf() && caps().identify && props.canSend("identify");
   const canSleep = () => !isSlimeNrf() && caps().power.womSleep && props.canSend("womSleep");
   const canShutdown = () => !isSlimeNrf() && caps().power.shutdown && props.canSend("shutdown");
-  const quick = computed(() => canCalibrate() || canUpdate() || canIdentify() || canSleep() || canShutdown());
+  const quick = computed(() => canCalibrate() || canUpdate() || canIdentify());
   const magAuto = () => !isSlimeNrf() && cal().magOnline === "available" && props.canSend("magAuto");
   const tcalSettings = () => !isSlimeNrf() && cal().tcalSettings === "available" && props.canSend("tcalSettings");
   const canTestMode = () => !isSlimeNrf() && caps().debug.testMode && props.canSend("testMode");
   const canTdma = () => !isSlimeNrf() && caps().debug.tdma && props.canSend("tdma");
+  const hasTimeout = computed(() => !isSlimeNrf() && caps().power.womTimeout && props.canSend("womTimeout"));
   const hasWriteOnly = computed(() => magAuto() || tcalSettings());
-  const hasSettings = computed(() => hasWriteOnly() || canTestMode() || canTdma());
+  const hasSettings = computed(() => hasTimeout() || hasWriteOnly() || canTestMode() || canTdma());
   const trackerId = computed(() => props.persistentId);
   const settingsOpen = linkedSignal(() => {
     trackerId();
@@ -1173,7 +1246,6 @@ function TrackerControls(props: TrackerControlsProps) {
     trackerId();
     return null;
   });
-  const hasTimeout = computed(() => !isSlimeNrf() && caps().power.womTimeout && props.canSend("womTimeout"));
   const more = signal(false);
   const choosingScopes = signal(false);
   const selected = signal<readonly CalibrationResetScope[]>([]);
@@ -1240,6 +1312,8 @@ function TrackerControls(props: TrackerControlsProps) {
   }
 
   const maintenance = [
+    { id: "sleep", icon: "moon", tone: "warning-text", label: "devices-sleep", warning: "devices-sleep-warning", available: () => canSleep() },
+    { id: "shutdown", icon: "power", tone: "destructive", label: "devices-shutdown", warning: "devices-shutdown-warning", available: () => canShutdown() },
     { id: "reboot", icon: "rotate-ccw", tone: "warning-text", label: "devices-reboot", warning: "devices-tracker-reboot-warning", available: () => !isSlimeNrf() && caps().power.reboot && props.canSend("reboot") },
     { id: "scanImu", icon: "search", tone: "foreground", label: "devices-scan-imu", available: () => !isSlimeNrf() && caps().scanImu && props.canSend("scanImu") },
     { id: "meow", icon: "bell", tone: "foreground", label: "devices-meow", available: () => !isSlimeNrf() && caps().debug.meow && props.canSend("meow") },
@@ -1284,10 +1358,13 @@ function TrackerControls(props: TrackerControlsProps) {
       return;
     }
     const command: TrackerAction = item.id === "dfu-uf2" || item.id === "dfu-ble"
-      ? { enterDfu: { mode: item.id === "dfu-uf2" ? "uf2" : "ble" } } : item.id;
+      ? { enterDfu: { mode: item.id === "dfu-uf2" ? "uf2" : "ble" } }
+      : item.id === "sleep"
+        ? "enterWomSleep"
+        : item.id;
     void send(command, {
       label: item.id === "clearMagnetometerCalibration" ? t("devices-cal-clear-confirm") : label(item),
-      warning: item.id === "forget" ? props.forgetWarning() : t(item.warning, { name: props.name }), available: item.available,
+      warning: item.id === "forget" ? props.forgetWarning() : item.id === "shutdown" ? t(item.warning) : t(item.warning, { name: props.name }), available: item.available,
     });
   }
   function closeScopes() {
@@ -1472,16 +1549,6 @@ function TrackerControls(props: TrackerControlsProps) {
               <Button class={touch} icon="download" testID="tracker-firmware" label={t("firmware-update-title")} disabled={disabled()}
                 onPress={() => props.onOpenFirmware?.(props.persistentId)} />
             </If>
-            <If when={canSleep()}>
-              <Button class={touch} variant="warning" icon="moon" testID="tracker-sleep" label={t("devices-sleep")} disabled={disabled()}
-                onPress={() => void send("enterWomSleep", {
-                  label: t("devices-sleep"), warning: t("devices-sleep-warning", { name: props.name }), available: canSleep,
-                })} />
-            </If>
-            <If when={canShutdown()}>
-              <Button class={touch} variant="destructive" icon="power" testID="tracker-shutdown" label={t("devices-shutdown")} disabled={disabled()}
-                onPress={() => void send("shutdown", { label: t("devices-shutdown"), warning: t("devices-shutdown-warning"), available: canShutdown })} />
-            </If>
           </View>
         </If>
         <If when={choosingScopes() && scopes().length > 0}>
@@ -1503,18 +1570,6 @@ function TrackerControls(props: TrackerControlsProps) {
             </View>
           </View>
         </If>
-        <If when={hasTimeout()}>
-          <View class={`${controlRow} border-t border-border pt-3`}>
-            <Text class="text-(length:--type-sm) font-medium text-card-foreground">{t("devices-wom-minutes")}</Text>
-            <NumberInput testID="tracker-wom-minutes" class="w-40 pointer-coarse:min-h-12" accessibilityLabel={t("devices-wom-minutes")}
-              value={minutes()} min={1} max={35791} step={1} disabled={disabled()} onChange={(event) => minutes.set(event.value)} />
-            <Button class={touch} testID="tracker-wom-query" label={t("devices-wom-query")} disabled={disabled()} onPress={() => void send("queryWomTimeout")} />
-            <Button class={touch} testID="tracker-wom-set" label={t("devices-wom-set")} disabled={disabled() || !validMinutes()}
-              onPress={() => void send({ setWomTimeout: { minutes: minutes()! } })} />
-            <Button class={touch} testID="tracker-wom-reset" variant="ghost" label={t("devices-wom-reset")} disabled={disabled()}
-              onPress={() => void send("resetWomTimeout", { label: t("devices-wom-reset"), warning: t("devices-wom-reset-warning"), available: hasTimeout })} />
-          </View>
-        </If>
         <If when={hasSettings()}>
           <View class="border-t border-border pt-2" testID="tracker-write-only-settings">
             <Collapsible
@@ -1522,17 +1577,32 @@ function TrackerControls(props: TrackerControlsProps) {
               onOpenChange={(event) => settingsOpen.set(event.open)}
               label={t("devices-tracker-write-only-settings")}
             >
-              <If when={hasWriteOnly()}>
-                <CardDescription>{t("devices-cal-write-only-note")}</CardDescription>
-                <If when={magAuto()}><Setting id="mag" /></If>
-                <If when={tcalSettings()}>
-                  <Setting id="compensation" />
-                  <Setting id="autoSampling" />
-                  <Setting id="onBoot" />
+              <View class="gap-3">
+                <If when={hasTimeout()}>
+                  <View class={controlRow}>
+                    <Text class="text-(length:--type-sm) font-medium text-card-foreground">{t("devices-wom-minutes")}</Text>
+                    <NumberInput testID="tracker-wom-minutes" class="w-40 pointer-coarse:min-h-12" accessibilityLabel={t("devices-wom-minutes")}
+                      value={minutes()} min={1} max={35791} step={1} disabled={disabled()} onChange={(event) => minutes.set(event.value)} />
+                    <Button class={touch} testID="tracker-wom-query" label={t("devices-wom-query")} disabled={disabled()} onPress={() => void send("queryWomTimeout")} />
+                    <Button class={touch} testID="tracker-wom-set" label={t("devices-wom-set")} disabled={disabled() || !validMinutes()}
+                      onPress={() => void send({ setWomTimeout: { minutes: minutes()! } })} />
+                    <Button class={touch} testID="tracker-wom-reset" variant="ghost" label={t("devices-wom-reset")} disabled={disabled()}
+                      onPress={() => void send("resetWomTimeout", { label: t("devices-wom-reset"), warning: t("devices-wom-reset-warning"), available: hasTimeout })} />
+                  </View>
                 </If>
-              </If>
-              <If when={canTestMode()}>
-                <View class={`gap-2${hasWriteOnly() ? " border-t border-border pt-2" : ""}`}>
+                <If when={hasWriteOnly()}>
+                  <View class={hasTimeout() ? "gap-2 border-t border-border pt-2" : "gap-2"}>
+                    <CardDescription>{t("devices-cal-write-only-note")}</CardDescription>
+                    <If when={magAuto()}><Setting id="mag" /></If>
+                    <If when={tcalSettings()}>
+                      <Setting id="compensation" />
+                      <Setting id="autoSampling" />
+                      <Setting id="onBoot" />
+                    </If>
+                  </View>
+                </If>
+                <If when={canTestMode()}>
+                  <View class={`gap-2${hasTimeout() || hasWriteOnly() ? " border-t border-border pt-2" : ""}`}>
                   <View class="gap-0.5">
                     <Text class="text-(length:--type-sm) font-medium text-card-foreground">{t("devices-test-mode")}</Text>
                     <If when={isWirelessTarget()}>
@@ -1600,7 +1670,7 @@ function TrackerControls(props: TrackerControlsProps) {
                 </View>
               </If>
               <If when={canTdma()}>
-                <View class={`${controlRow}${hasWriteOnly() || canTestMode() ? " border-t border-border pt-2" : ""}`}>
+                <View class={`${controlRow}${hasTimeout() || hasWriteOnly() || canTestMode() ? " border-t border-border pt-2" : ""}`}>
                   <Text class="min-w-40 flex-1 text-(length:--type-sm) font-medium text-card-foreground">{t("devices-tdma")}</Text>
                   <View class="flex-row gap-1">
                     <Button
@@ -1640,6 +1710,7 @@ function TrackerControls(props: TrackerControlsProps) {
                   </View>
                 </View>
               </If>
+              </View>
             </Collapsible>
           </View>
         </If>

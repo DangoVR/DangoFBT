@@ -124,12 +124,6 @@ export function DevicesOverviewTab(props: DevicesOverviewTabProps) {
   return (
     <Scroll class="min-h-0 flex-1" testID="devices-overview">
       <View class="w-full max-w-6xl self-center gap-4 p-4">
-        <View testID="devices-beta-notice" class="flex-row items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2">
-          <Icon name="alert-triangle" size={16} tone="warning-text" class="mt-0.5 shrink-0" />
-          <Text class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-foreground">
-            {props.t("devices-beta-notice")}
-          </Text>
-        </View>
         <If when={snapshot()} else={(
           <If when={!props.controller.error()}>
             <CardDescription testID="devices-loading">{props.t("devices-loading")}</CardDescription>
@@ -871,6 +865,7 @@ function ReceiverCard(props: ReceiverCardProps) {
       if (
         mounted
         && executed
+        && !action.id.endsWith(".rx-batch-commands")
         && receiverMenuPluginActions().includes(action)
       ) {
         const label = typeof action.label === "function" ? action.label() : action.label;
@@ -939,12 +934,50 @@ function ReceiverCard(props: ReceiverCardProps) {
       );
     }
 
+    const inlinePluginIdentify = computed(() =>
+      isSlimeNrfRow()
+        ? matchedPluginTrackerActions().find((action) => action.id.endsWith(".tracker-identify")) ?? null
+        : null,
+    );
+    const menuPluginTrackerActions = computed(() => {
+      const promoted = inlinePluginIdentify();
+      return promoted
+        ? matchedPluginTrackerActions().filter((action) => action.id !== promoted.id)
+        : matchedPluginTrackerActions();
+    });
+
     const hasBuiltInMore = () => calibrate() || update() || sleep() || canShutdown();
 
     return (
       <>
         <If when={!isSlimeNrfRow() && supports(row.tracker, "identify")}>{command("identify")}</If>
-        <If when={hasBuiltInMore() || matchedPluginTrackerActions().length > 0}>
+        <If when={inlinePluginIdentify()}>
+          {(entry) => {
+            const label = computed(() => {
+              const item = entry();
+              return typeof item.label === "function" ? item.label() : item.label;
+            });
+            const isDisabled = computed(() => {
+              const ctx = trackerPluginContext();
+              return !!pending() || !ctx || Boolean(entry().disabled?.(ctx));
+            });
+            return (
+              <Button
+                class={touch}
+                size="sm"
+                variant="secondary"
+                icon="zap"
+                testID={`devices-paired-identify-${id()}`}
+                label={label()}
+                accessibilityLabel={`${label()}: ${row.name}`}
+                disabled={isDisabled()}
+                busy={pending() === `plugin:${entry().id}:${id()}`}
+                onPress={() => runPluginTrackerAction(entry())}
+              />
+            );
+          }}
+        </If>
+        <If when={hasBuiltInMore() || menuPluginTrackerActions().length > 0}>
           <Popover open={open()} align="end" onOpenChange={(event) => open.set(event.open)} popupClass="w-60 gap-0 p-1"
             trigger={<IconButton class={touchIcon} testID={`devices-paired-more-${id()}`} icon="more" hasPopup expanded={open()}
               accessibilityLabel={menuLabel()} tooltip={<Tooltip label={menuLabel()} />} disabled={!!pending()} />}>
@@ -964,9 +997,9 @@ function ReceiverCard(props: ReceiverCardProps) {
                 {command("shutdown")}
               </View>
             </If>
-            <If when={matchedPluginTrackerActions().length > 0}>
+            <If when={menuPluginTrackerActions().length > 0}>
               <View class={hasBuiltInMore() ? "border-t border-border mt-1 pt-1" : undefined}>
-                <Each of={matchedPluginTrackerActions()} key={(action) => action.id}>
+                <Each of={menuPluginTrackerActions()} key={(action) => action.id}>
                   {(action) => (
                     <View>
                       <ErrorBoundary

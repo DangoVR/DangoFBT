@@ -9,6 +9,7 @@ import { ProportionsWorkspaceBar } from "./ProportionsWorkspaceBar";
 
 export interface BodyProportionsGameOffsetsPageProps {
   alonePage?: boolean;
+  showGameOffsets?: boolean;
   gameOffsetsActive?: boolean;
   store: EngineStore;
   router: AppRouter;
@@ -44,16 +45,16 @@ export function BodyProportionsGameOffsetsPage(props: BodyProportionsGameOffsets
 
   return (
     <View testID="body-proportions-game-offsets" class="min-h-0 flex-1 flex-col bg-background">
-      <If when={props.alonePage !== false}>
-        <ProportionsWorkspaceBar
-          active="game-offsets"
-          gameOffsetsActive={props.gameOffsetsActive}
-          router={props.router}
-          t={props.store.t}
-          bodyCheck={props.bodyCheckController}
-          onBeforeLayoutChange={animatePane}
-        />
-      </If>
+      <ProportionsWorkspaceBar
+        active="game-offsets"
+        wizard={props.alonePage === false}
+        includeGameOffsets={props.showGameOffsets ?? true}
+        gameOffsetsActive={props.gameOffsetsActive}
+        router={props.router}
+        t={props.store.t}
+        bodyCheck={props.bodyCheckController}
+        onBeforeLayoutChange={animatePane}
+      />
       <If when={!props.bodyCheckController?.globalHosted && showActiveBodyCheckBar() ? props.bodyCheckController ?? null : null}>
         {(ctrl) => (
           <View class="shrink-0 border-b border-border px-3 py-2 sm:px-4">

@@ -8,10 +8,11 @@ import {
   type PluginDevicesWorkspaceTab,
 } from "../../lib/plugins";
 import type { CalibrationSessionSnapshot } from "../../store/deviceManagement";
-import { Badge, Button, Card, Icon, Tabs, type TabOption } from "../../ui";
+import { Badge, Button, Card, Icon, IconButton, Popover, Tabs, Tooltip, type TabOption } from "../../ui";
 import { DevicesOverviewTab, type DevicesOverviewTabProps } from "./DevicesOverviewTab";
 import { formatActionError } from "./deviceHelpers";
 import { isCalibrationObserving } from "./calibrationHelpers";
+import type { DevicesReturnContext } from "./workspaceState";
 
 export type BuiltinDevicesWorkspaceTab = "overview" | "firmware";
 export type DevicesWorkspaceTab = BuiltinDevicesWorkspaceTab | (string & {});
@@ -30,6 +31,9 @@ export interface DevicesWorkspacePageProps extends DevicesOverviewTabProps {
   activeTab: DevicesWorkspaceTab;
   onTabChange: (tab: DevicesWorkspaceTab) => void;
   developerMode: boolean;
+  returnContext?: DevicesReturnContext | null;
+  onReturnToDetail?: (ctx: DevicesReturnContext) => void;
+  onDismissReturnContext?: () => void;
   onOpenConsole?: () => void;
   onCalibrationPoseSnapshot?: (session: CalibrationSessionSnapshot) => void;
   renderFirmware?: () => JSX.Element;
@@ -200,8 +204,12 @@ export function DevicesWorkspacePage(props: DevicesWorkspacePageProps) {
     const snapshot = props.controller.snapshot();
     return !(snapshot && !snapshot.receivers.length && !snapshot.trackers.length && !snapshot.untrackedDevices.length);
   };
+  const showRemoteAction = () =>
+    showOverviewActions() && isSettingsRouteSupported("/settings/remote-receivers", platform);
   const showConsoleAction = () =>
     platform.desktopSerialAndFlash && !!props.onOpenConsole && (activeTab() === "overview" || activeTab() === "dev-tools");
+  const showMoreTools = () => showRemoteAction() || showConsoleAction();
+  const moreToolsOpen = signal(false);
   const refreshing = signal(false);
   const refresh = () => {
     refreshing.set(true);
@@ -224,14 +232,55 @@ export function DevicesWorkspacePage(props: DevicesWorkspacePageProps) {
                   label={props.t("devices-refresh")} busy={refreshing()} onPress={refresh} />
                 <Button size="sm" class="pointer-coarse:min-h-12" icon="wifi" testID="devices-wifi-connect"
                   label={props.t("devices-wifi-connect")} onPress={() => props.onOpenWifiConnect()} />
-                <If when={isSettingsRouteSupported("/settings/remote-receivers", platform)}>
-                  <Button size="sm" class="pointer-coarse:min-h-12" icon="router" testID="devices-remote"
-                    label={props.t("devices-remote")} onPress={() => props.onOpenRemoteReceivers()} />
-                </If>
               </If>
-              <If when={showConsoleAction()}>
-                <Button class="pointer-coarse:min-h-12" variant="ghost" size="sm" icon="usb" testID="devices-console"
-                  label={props.t("devices-console")} onPress={() => props.onOpenConsole?.()} />
+              <If when={showMoreTools()}>
+                <Popover
+                  open={moreToolsOpen()}
+                  align="end"
+                  onOpenChange={(event) => moreToolsOpen.set(event.open)}
+                  popupClass="w-56 gap-0 p-1"
+                  trigger={
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      class="pointer-coarse:min-h-12"
+                      icon="more"
+                      hasPopup
+                      expanded={moreToolsOpen()}
+                      testID="devices-more-tools"
+                      label={props.t("devices-more-tools")}
+                    />
+                  }
+                >
+                  <If when={showRemoteAction()}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      class="w-full justify-start pointer-coarse:min-h-12"
+                      icon="router"
+                      testID="devices-remote"
+                      label={props.t("devices-remote")}
+                      onPress={() => {
+                        moreToolsOpen.set(false);
+                        props.onOpenRemoteReceivers();
+                      }}
+                    />
+                  </If>
+                  <If when={showConsoleAction()}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      class="w-full justify-start pointer-coarse:min-h-12"
+                      icon="usb"
+                      testID="devices-console"
+                      label={props.t("devices-console")}
+                      onPress={() => {
+                        moreToolsOpen.set(false);
+                        props.onOpenConsole?.();
+                      }}
+                    />
+                  </If>
+                </Popover>
               </If>
             </View>
           </View>
@@ -253,6 +302,34 @@ export function DevicesWorkspacePage(props: DevicesWorkspacePageProps) {
           </If>
         </View>
       </View>
+      <If when={props.returnContext}>
+        {(ctx) => (
+          <View testID="devices-return-bar" class="w-full shrink-0 border-b border-border bg-secondary/40">
+            <View class="w-full max-w-6xl self-center flex-row items-center justify-between gap-2 px-4 py-1.5">
+              <Button
+                testID="devices-return-detail"
+                size="sm"
+                variant="ghost"
+                icon="arrow-left"
+                class="min-w-0 shrink justify-start pointer-coarse:min-h-12"
+                label={props.t("devices-return-to-detail", { name: ctx().label })}
+                onPress={() => props.onReturnToDetail?.(ctx())}
+              />
+              <If when={props.onDismissReturnContext}>
+                <IconButton
+                  testID="devices-return-dismiss"
+                  size="sm"
+                  icon="close"
+                  class="pointer-coarse:min-h-12 pointer-coarse:min-w-12"
+                  accessibilityLabel={props.t("devices-dismiss")}
+                  tooltip={<Tooltip label={props.t("devices-dismiss")} />}
+                  onPress={() => props.onDismissReturnContext?.()}
+                />
+              </If>
+            </View>
+          </View>
+        )}
+      </If>
       <If when={activeTab() === "overview"}>
         <DevicesOverviewTab {...props} />
       </If>

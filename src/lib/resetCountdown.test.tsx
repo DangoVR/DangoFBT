@@ -1,23 +1,32 @@
 import { expect, open, test } from "nsh/test";
 
-test("HomePage full reset and mounting buttons display countdown and cancel on second press", async () => {
+test("HomePage full reset and mounting buttons display countdown, live pose cue, and mode badge", async () => {
   const app = await open("./resetCountdown.harness.tsx", { width: 1280, height: 800, platform: "linux" });
   await app.waitFor("id:reset-full");
+  expect(app.shows("id:reset-mounting-mode-badge")).toBe(true);
+  expect(app.shows("text:toolbar-mounting-mode-pose")).toBe(true);
+  expect(app.shows("id:home-reset-pose-cue")).toBe(false);
 
   await app.press("id:reset-full");
   await app.waitFor("3s");
+  expect(app.shows("id:home-reset-pose-cue")).toBe(true);
+  expect(app.shows("text:home-reset-cue-full")).toBe(true);
   expect(app.shows("text:resets:0")).toBe(true);
 
   // Pressing the same button again cancels the countdown without dispatching a reset.
   await app.press("id:reset-full");
   await app.waitFor("reset-full");
+  expect(app.shows("id:home-reset-pose-cue")).toBe(false);
   expect(app.shows("text:resets:0")).toBe(true);
 
-  // Mounting pose button also switches to show its countdown.
+  // Mounting pose button also switches to show its countdown and pose cue.
   await app.press("id:reset-mounting");
   await app.waitFor("2s");
+  expect(app.shows("id:home-reset-pose-cue")).toBe(true);
+  expect(app.shows("text:home-reset-cue-mounting-pose")).toBe(true);
   await app.press("id:reset-mounting");
   await app.waitFor("toolbar-mounting_calibration-default");
+  expect(app.shows("id:home-reset-pose-cue")).toBe(false);
   expect(app.shows("text:resets:0")).toBe(true);
 });
 

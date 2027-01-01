@@ -9,6 +9,10 @@ test("a headless preview keeps its size when the software renderer takes over", 
   await app.press("id:checklist-toggle");
   const target = "id:viewport-skeleton-sidebar";
   await app.waitFor(target);
+  await app.press("id:sidebar-toggle-preview");
+  await app.waitFor("id:sidebar-preview-reenable");
+  await app.press("id:sidebar-preview-reenable");
+  await app.waitFor(target);
   const frame = app.layout(target)!;
   expect(frame.height).toBeGreaterThan(0);
   await app.wait(500);

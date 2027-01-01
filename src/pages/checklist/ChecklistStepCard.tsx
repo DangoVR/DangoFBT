@@ -20,6 +20,7 @@ export function ChecklistFixButton(props: {
   onEnableSteamVrDriver?: () => Promise<void>;
   onDisableSteamVrHands?: () => Promise<void>;
   onRequestAndroidNotificationPermission?: () => Promise<void>;
+  onTriggerMountingCalibration?: () => void;
   primary?: boolean;
 }) {
   const busy = signal(false);
@@ -34,12 +35,22 @@ export function ChecklistFixButton(props: {
       countdown.start("MountingPose", MOUNTING_COUNTDOWN_MS, () => { void execute(action); });
       return;
     }
+    if (action.kind === "mounting-calibration" && !props.onTriggerMountingCalibration) {
+      countdown.start("MountingPose", MOUNTING_COUNTDOWN_MS, () => {
+        void execute({ kind: "reset", label: action.label, reset: { kind: "MountingPose" } });
+      });
+      return;
+    }
     void execute(action);
   }
 
   async function execute(action: ChecklistFix) {
     if (action.kind === "route") {
       props.router.navigate(action.route, { alonePage: action.alonePage });
+      return;
+    }
+    if (action.kind === "mounting-calibration") {
+      props.onTriggerMountingCalibration?.();
       return;
     }
     busy.set(true);
@@ -90,7 +101,7 @@ export function ChecklistFixButton(props: {
             size="sm"
             variant={props.primary ? "primary" : "secondary"}
             label={countdown.counting() ? `${countdown.counting()!.secondsLeft}s` : props.store.t(fixAction().label)}
-            icon={fixAction().kind === "reset" ? "reset" : fixAction().kind === "system" ? "external-link" : (fixAction().kind === "enable-steamvr-driver" || fixAction().kind === "disable-steamvr-hands" || fixAction().kind === "request-android-notifications") ? "wrench" : "arrow-right"}
+            icon={(fixAction().kind === "reset" || fixAction().kind === "mounting-calibration") ? "reset" : fixAction().kind === "system" ? "external-link" : (fixAction().kind === "enable-steamvr-driver" || fixAction().kind === "disable-steamvr-hands" || fixAction().kind === "request-android-notifications") ? "wrench" : "arrow-right"}
             busy={busy()}
             onPress={fix}
           />
@@ -164,6 +175,7 @@ export function ChecklistStepCard(props: ChecklistStepCardProps) {
               onEnableSteamVrDriver={props.onEnableSteamVrDriver}
               onDisableSteamVrHands={props.onDisableSteamVrHands}
               onRequestAndroidNotificationPermission={props.onRequestAndroidNotificationPermission}
+              onTriggerMountingCalibration={props.onTriggerMountingCalibration}
               primary={props.row.status === "required"}
             />
           </If>

@@ -36,6 +36,8 @@ export interface ChecklistProps {
   androidNotificationPermission?: () => AndroidNotificationPermission;
   /** Requests Android notification permission or opens App Settings when denied. */
   onRequestAndroidNotificationPermission?: () => Promise<void>;
+  /** Triggers the active mounting calibration workflow on Home. */
+  onTriggerMountingCalibration?: () => void;
   /** Optional platform capabilities override for deterministic unit tests. */
   capabilities?: PlatformCapabilities;
 }
@@ -50,6 +52,7 @@ export type ChecklistEntryId = ChecklistStepId | typeof ANDROID_NOTIFICATION_CHE
 export type ChecklistFix = { label: string } & (
   | { kind: "route"; route: RouteId; alonePage?: true }
   | { kind: "reset"; reset: ResetKind }
+  | { kind: "mounting-calibration" }
   | { kind: "system"; url: string }
   | { kind: "enable-steamvr-driver" }
   | { kind: "disable-steamvr-hands" }
@@ -165,7 +168,7 @@ const orderedSteps = [
     bit: 1 << 6,
     visibility: "always",
     description: "tracking_checklist-MOUNTING_CALIBRATION-settings_desc",
-    fix: { kind: "route", label: "reset-mounting", route: "/" },
+    fix: { kind: "mounting-calibration", label: "reset-mounting" },
   }],
   ["FEET_MOUNTING_CALIBRATION", {
     bit: 1 << 7,

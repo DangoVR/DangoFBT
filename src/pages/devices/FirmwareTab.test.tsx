@@ -212,7 +212,7 @@ function Fixture() {
         result[index] = { ...wifi, target: { tracker: { wifiUdp: { host: wifiStatus.host, deviceId: "ESP1" } } } };
       }
     }
-    return result.map(item => ({ ...(item === volume ? volumeDevice : item) }));
+    return result.map(item => ({ ...(item === volume ? volumeDevice : item === batch ? { ...volumeDevice, method: "uf2Batch" as const } : item) }));
   }
   const jobs: UnifiedFirmwareJob[] = host.params.jobs ? [
     { id: 1, candidate: receiver, state: "activationUnconfirmed" },
@@ -302,7 +302,7 @@ function Fixture() {
           } as ReceiverManagementSnapshot);
         }
         listener({ trackers: devices, receivers, untrackedDevices: [
-          ...(usb.uf2 ? [{ uf2Volume: { volumeIdentity: "USB1", boardId: volume.boardId } }] : []),
+          ...(usb.uf2 ? [{ uf2Volume: { volumeIdentity: "USB1", boardId: volumeDevice.boardId } }] : []),
           ...(usb.openDfu ? [{ openDfuBootloader: { identity: "DFU1", portId: "COM5" } }] : []),
           ...(direct && host.params.untracked ? [{ wiredUsbTracker: { ...direct, capabilities } }] : []),
         ] });
@@ -621,19 +621,35 @@ if (host.params.fixture) {
   const rightSummary = ["v0.0.0", "2026-12-23 13:57", "UF2 0.11.0", "421 KB", board];
   const receiverSummary = ["v1.5", "2026-10-08 20:12", "UF2 0.9.0", "95 KB", "dongle"];
 
-  test("wide desktop places source and queue beside grouped devices and recovery", async () => {
+  async function openMoreSources(app: Test.App) {
+    if (!app.shows("id:fw-wireless-more-sources-content")) await app.press("devices-fw-more-sources");
+  }
+  async function openWired(app: Test.App) {
+    if (!app.shows("id:fw-wired")) await app.press("id:fw-mode-wired");
+    await app.waitFor("id:fw-wired");
+  }
+  async function openWiredAdvanced(app: Test.App) {
+    await openWired(app);
+    if (!app.shows("id:fw-wired-channel")) await app.press("devices-fw-advanced-options");
+  }
+  async function startUf2BatchPick(app: Test.App, volumeId = "USB1") {
+    await openWired(app);
+    await app.press("id:fw-wired-mode-batch");
+    await app.press(`id:fw-batch-pick-${volumeId}`);
+  }
+
+  test("wide desktop places source beside grouped devices and separates wired mode cleanly", async () => {
     const app = await launch({ wide: true, light: true, finished: true });
     await app.waitFor("id:fw-target-left");
     const devices = app.layout("id:fw-target-left")!;
     const source = app.layout("id:fw-source")!;
-    const wired = app.layout("id:fw-wired")!;
-    const queue = app.layout("id:fw-queue")!;
     expect(devices.x + devices.width).toBeLessThanOrEqual(source.x);
-    expect(wired.x + wired.width).toBeLessThanOrEqual(queue.x);
-    expect(source.y + source.height).toBeLessThanOrEqual(queue.y);
-    expect(app.texts("id:fw-queue")[0]).toContain("firmware-update-queue_title");
+    expect(app.shows("id:fw-wired")).toBe(false);
+    expect(app.shows("id:fw-mode-tabs")).toBe(true);
     expect(app.shows("id:fw-show-queue")).toBe(true);
-    expect(source.x + source.width - wired.x).toBeGreaterThan(900);
+    expect(app.shows("id:fw-queue")).toBe(false);
+    await app.press("id:fw-show-queue");
+    expect(app.texts("id:fw-queue")[0]).toContain("firmware-update-queue_title");
     expect(app.shows("id:fw-sleeping")).toBe(false);
     for (const [serial, count] of [["RX1", 2], ["RX2", 1]]) {
       const group = `id:fw-group-${serial}`;
@@ -652,10 +668,6 @@ if (host.params.fixture) {
     expect(app.texts("id:fw-group-RX2")[0]).toContain("v1.3 (1)");
     expect(app.texts("id:fw-target-hip")[0]).not.toContain("v1.3");
     expect(app.shows("id:fw-target-ESP1")).toBe(true);
-    expect(app.shows("id:fw-single-pick-USB1")).toBe(true);
-    expect(app.texts("id:fw-wired")[0]).toContain("COM5");
-    expect(app.shows("id:fw-opendfu-pick-DFU1-Holyiot")).toBe(true);
-    expect(app.shows("id:fw-serial-pick-ESP2")).toBe(true);
     await app.press("id:fw-target-right");
     const selection = app.texts("id:fw-wireless")[0];
     expect(selection).not.toContain("devices-fw-via");
@@ -663,6 +675,7 @@ if (host.params.fixture) {
     expect(app.texts("id:fw-target-left")[0]).not.toContain("devices-fw-missing");
     expect(selection).not.toContain("devices-fw-matched");
     expect(app.texts("id:fw-ready")[0]).toContain("devices-fw-ready 0 1");
+    await openMoreSources(app);
     await app.press("id:fw-local-single");
     expect(app.texts("id:fw-target-right")[0]).toContain("devices-fw-matched update.uf2");
     expect(app.texts("id:fw-target-right")[0]).not.toContain("devices-fw-missing");
@@ -671,6 +684,16 @@ if (host.params.fixture) {
     await app.press("id:fw-wireless-review");
     await app.waitFor("id:fw-review-confirm");
     expectSummary(app.texts("id:fw-review-items")[0], [...rightSummary, "update.uf2"]);
+    await app.press("id:fw-review-cancel");
+
+    await openWired(app);
+    expect(app.shows("id:fw-wireless")).toBe(false);
+    expect(app.shows("id:fw-single-pick-USB1")).toBe(true);
+    expect(app.texts("id:fw-wired")[0]).toContain("COM5");
+    await app.press("id:fw-wired-ready-opendfu:DFU1");
+    expect(app.shows("id:fw-opendfu-pick-DFU1-Holyiot")).toBe(true);
+    await app.press("id:fw-wired-ready-serial:ESP2");
+    expect(app.shows("id:fw-serial-pick-ESP2")).toBe(true);
   });
 
   test("receiver sections group trackers by version and date, newest build first", async () => {
@@ -723,6 +746,7 @@ if (host.params.fixture) {
     await app.press("id:fw-refresh");
     expect(sent(app, "probe")).toEqual([{ serial: "RX1" }, { serial: null }]);
     expect(sent(app, "discover").length).toBe(1);
+    await openMoreSources(app);
     await app.press("id:fw-kind-bootloader");
     expect(app.shows("id:fw-select-all-RX1")).toBe(false);
   });
@@ -733,6 +757,7 @@ if (host.params.fixture) {
     const knee = `id:fw-target-${paired.persistentId}`;
     await app.waitFor("id:fw-target-left");
     await app.press("id:fw-target-left");
+    await openMoreSources(app);
     await app.press("id:fw-local-single");
     expectSummary(group(), ["Right knee", "devices-fw-offline (1)"]);
     await app.host.send("awake", true);
@@ -850,6 +875,7 @@ if (host.params.fixture) {
   for (const untracked of [false, true]) {
     test(`${untracked ? "untracked" : "tracked"} serial USB changes rediscover the exact port and retire stale review`, async () => {
       const app = await launch({ noUsb: true, untracked });
+      await openWired(app);
       await app.waitFor("id:fw-usb-empty");
       const port = { identity: "ESP3", portId: "COM6", portGen: 1 };
       await app.host.send("serial", port);
@@ -874,6 +900,7 @@ if (host.params.fixture) {
 
   test("a late wired image is discarded when its port disappears during staging", async () => {
     const app = await launch({ noUsb: true, holdStage: true });
+    await openWired(app);
     await app.host.send("serial", { identity: "ESP3", portId: "COM6", portGen: 1 });
     await app.clock!.runFor(610);
     await app.press("id:fw-serial-pick-ESP3");
@@ -886,6 +913,7 @@ if (host.params.fixture) {
 
   test("attaching only a UF2 drive discovers its flash target without OpenDFU", async () => {
     const app = await launch({ noUsb: true, force: true });
+    await openWired(app);
     await app.waitFor("id:fw-usb-empty");
     await app.host.send("attach", "uf2");
     await app.clock!.runFor(610);
@@ -897,12 +925,13 @@ if (host.params.fixture) {
 
   test("an OpenDFU-only receiver keeps wireless trackers and discovers USB recovery on attach", async () => {
     const app = await launch({ openDfuOnly: true, noUsb: true, force: true });
-    await app.waitFor("id:fw-usb-empty");
+    await app.waitFor("id:fw-group-RX1");
     expectSummary(app.texts("id:fw-group-RX1")[0], ["devices-fw-wired-only", "Left foot"]);
     expect(app.shows("id:fw-target-RX1")).toBe(false);
-    await app.press("id:fw-show-opendfu");
     await app.press("id:fw-select-all-RX1");
     expect(app.texts("id:fw-ready")[0]).toContain("devices-fw-ready 0 2");
+    await app.press("id:fw-show-opendfu");
+    await app.waitFor("id:fw-usb-empty");
     await app.host.send("attach", "openDfu");
     await app.clock!.runFor(610);
     expect(sent(app, "discover").length).toBe(2);
@@ -957,17 +986,20 @@ if (host.params.fixture) {
 
   test("failed forced refresh disables stale USB and wireless staging until discovery succeeds", async () => {
     const app = await launch({ force: true, failProbe: true, preselect: true });
-    await app.waitFor("id:fw-single-pick-USB1");
+    await app.waitFor("id:fw-target-left");
+    await openMoreSources(app);
     await app.press("id:fw-local-single");
     await app.press("id:fw-refresh");
     await app.waitFor("text:devices-fw-refresh-error");
     expect(app.shows("id:fw-target-left")).toBe(false);
+    expect(sent(app, "discard")).toEqual([`image:${board}`]);
+    await openWired(app);
     expect(app.shows("id:fw-single-pick-USB1")).toBe(false);
     expect(app.shows("id:fw-serial-pick-ESP2")).toBe(false);
-    expect(sent(app, "discard")).toEqual([`image:${board}`]);
     await app.press("id:fw-refresh");
+    await app.waitFor("id:fw-single-pick-USB1");
+    await app.press("id:fw-mode-wireless");
     await app.waitFor("id:fw-target-left");
-    expect(app.shows("id:fw-single-pick-USB1")).toBe(true);
     expect(app.enabled("id:fw-wireless-review")).toBe(false);
   });
 
@@ -991,7 +1023,9 @@ if (host.params.fixture) {
   test("mobile keeps wireless updates without exposing desktop recovery or file dialogs", async () => {
     const app = await launch({ mobile: true });
     await app.waitFor("id:fw-desktop-note");
+    expect(app.shows("id:fw-mode-tabs")).toBe(false);
     expect(app.shows("id:fw-queue")).toBe(false);
+    await openMoreSources(app);
     expect(app.shows("id:fw-versions-check")).toBe(true);
     const target = app.layout("id:fw-target-left")!;
     expect(app.layout("id:fw-source")!.y).toBeGreaterThanOrEqual(target.y + target.height);
@@ -1000,15 +1034,15 @@ if (host.params.fixture) {
     expect(sent(app, "status")).toEqual([]);
   });
 
-  test("remote lookup is opt-in and only the matching board is downloaded for review", async () => {
+  test("remote release auto-checks on mount and only the matching board is downloaded for review", async () => {
     const app = await launch({ preselect: true });
     await app.waitFor("id:fw-target-left");
-    expect(sent(app, "versions")).toEqual([]);
-    expect(sent(app, "artifacts")).toEqual([]);
-    await app.press("id:fw-versions-check");
+    await app.waitFor("id:fw-auto-download");
     expect(sent(app, "versions")).toEqual(["release"]);
     expect(sent(app, "artifacts")).toEqual([10]);
     expect(sent(app, "download")).toEqual([]);
+    expect(app.texts("id:fw-source")[0]).toContain("devices-fw-latest-release 2.0");
+    await openMoreSources(app);
     expect(app.texts("id:fw-source")[0]).toContain(board);
     expect(app.texts("id:fw-version")[0]).toContain("2.0 · 2026-01-01 · firmware_tool-select_source-latest");
     expectSummary(app.texts("id:fw-artifact")[0], [image, `${board} · 512 B`]);
@@ -1037,11 +1071,12 @@ if (host.params.fixture) {
   test("the workspace consumes the initial target once and restores the user's selection, catalog and staged image", async () => {
     const app = await launch({ workspace: true, preselect: true, wide: true, finished: true });
     await app.waitFor("id:fw-target-left");
+    await app.press("id:fw-show-queue");
     await app.press("id:fw-queue-clear");
     expect(app.shows("id:fw-queue")).toBe(false);
     expect(app.accessibility("id:fw-target-left")?.checked).toBe("true");
     await app.press("id:fw-target-left");
-    await app.press("id:fw-versions-check");
+    await openMoreSources(app);
     expect(app.texts("id:fw-source")[0]).toContain("devices-fw-select-first");
     expect(app.enabled("id:fw-download")).toBe(false);
     await app.press("id:fw-target-right");
@@ -1058,6 +1093,7 @@ if (host.params.fixture) {
     expect(app.accessibility("id:fw-target-left")?.checked).toBe("false");
     expect(app.accessibility("id:fw-target-right")?.checked).toBe("true");
     expect(app.texts("id:fw-ready")[0]).toContain("devices-fw-ready 1 1");
+    await openMoreSources(app);
     expect(app.texts("id:fw-version")[0]).toContain("2.0 · 2026-01-01");
     expect(app.texts("id:fw-artifact")[0]).toContain(otherImage);
     expect(app.texts("id:fw-artifact")[0]).not.toContain(image);
@@ -1074,7 +1110,7 @@ if (host.params.fixture) {
     const app = await launch({ preselect: true });
     await app.press("id:fw-target-right");
     await app.press("id:fw-target-RX1");
-    await app.press("id:fw-versions-check");
+    await app.waitFor("id:fw-auto-download");
     expect(sent(app, "download")).toEqual([]);
     await app.press("id:fw-auto-download");
     expect(sent(app, "download").sort()).toEqual([image, "dongle.uf2"].sort());
@@ -1106,6 +1142,7 @@ if (host.params.fixture) {
   test("equivalent routes keep both images; a new radio, version or board invalidates only its own image", async () => {
     const app = await launch({ uniqueRefs: true, force: true });
     await app.press("id:fw-select-all-RX1");
+    await openMoreSources(app);
     await app.press("id:fw-local-single");
     await refreshRight(app, right);
     expect(app.texts("id:fw-ready")[0]).toContain("devices-fw-ready 2 2");
@@ -1129,6 +1166,7 @@ if (host.params.fixture) {
   test("each same-version build or bootloader change retires the staged wireless image", async () => {
     const app = await launch({ uniqueRefs: true });
     await app.press("id:fw-target-right");
+    await openMoreSources(app);
     let device = right;
     const discarded: string[] = [];
     for (const change of [
@@ -1148,6 +1186,7 @@ if (host.params.fixture) {
 
   test("a new build on the same UF2 volume closes review and releases the old image", async () => {
     const app = await launch();
+    await openWired(app);
     await app.host.send("volume", { ...volume, currentVersion: "1.2", buildTime: "10:11" });
     await app.press("id:fw-refresh");
     await app.press("id:fw-single-pick-USB1");
@@ -1162,6 +1201,7 @@ if (host.params.fixture) {
 
   test("failed rediscovery clears stale staged firmware and retry does not reselect it", async () => {
     const app = await launch({ preselect: true, failRediscovery: true });
+    await openMoreSources(app);
     await app.press("id:fw-local-single");
     await app.press("id:fw-refresh");
     expect(app.shows("id:fw-target-left")).toBe(false);
@@ -1174,6 +1214,7 @@ if (host.params.fixture) {
   test("a local batch retains an unmatched board and a failed replacement until each succeeds", async () => {
     const app = await launch({ uniqueRefs: true, failStage: true });
     await app.press("id:fw-target-hip");
+    await openMoreSources(app);
     await app.press("id:fw-local-single");
     await app.press("id:fw-target-left");
     await app.press("id:fw-local-batch");
@@ -1191,8 +1232,8 @@ if (host.params.fixture) {
 
   test("failed replacement keeps the original image through download and staging retries", async () => {
     const app = await launch({ preselect: true, uniqueRefs: true, failDownload: true, failStage: true });
+    await openMoreSources(app);
     await app.press("id:fw-local-single");
-    await app.press("id:fw-versions-check");
     await app.press("id:fw-download");
     expect(app.texts("id:fw-wireless-error")[0]).toContain("devices-fw-network-error");
     expect(app.enabled("id:fw-wireless-review")).toBe(true);
@@ -1211,8 +1252,8 @@ if (host.params.fixture) {
   test("auto-match stages successful downloads without erasing the failed board's image", async () => {
     const app = await launch({ preselect: true, uniqueRefs: true, failDownload: true });
     await app.press("id:fw-target-RX1");
+    await openMoreSources(app);
     await app.press("id:fw-local-batch");
-    await app.press("id:fw-versions-check");
     await app.press("id:fw-auto-download");
     expect(app.texts("id:fw-wireless-warnings")[0]).toContain("dongle.uf2");
     expect(sent(app, "discard")).toEqual(["ref:1"]);
@@ -1225,7 +1266,6 @@ if (host.params.fixture) {
 
   test("catalog requests survive selection changes and an initial target arriving during artifact lookup", async () => {
     const app = await launch({ holdVersions: true, holdArtifacts: true, workspace: true });
-    await app.press("id:fw-versions-check");
     await app.press("id:fw-target-hip");
     await app.host.send("versionsReady");
     expect(sent(app, "artifacts")).toEqual([10]);
@@ -1240,7 +1280,7 @@ if (host.params.fixture) {
   test("a tracker reconnecting during download stays unchecked while its peers finish staging", async () => {
     const app = await launch({ holdDownload: true, force: true });
     await app.press("id:fw-select-all-RX1");
-    await app.press("id:fw-versions-check");
+    await app.waitFor("id:fw-auto-download");
     await app.press("id:fw-auto-download");
     await refreshRight(app, null);
     await refreshRight(app, right);
@@ -1254,6 +1294,7 @@ if (host.params.fixture) {
     const app = await launch({ holdStage: true, uniqueRefs: true, force: true });
     await app.press("id:fw-target-right");
     await app.press("id:fw-target-RX1");
+    await openMoreSources(app);
     await app.press("id:fw-local-batch");
     await refreshRight(app, null);
     await refreshRight(app, right);
@@ -1268,6 +1309,7 @@ if (host.params.fixture) {
   test("a late stage cannot overwrite a retry on the same reconnected route", async () => {
     const app = await launch({ holdStage: true, uniqueRefs: true, force: true });
     await app.press("id:fw-target-right");
+    await openMoreSources(app);
     await app.press("id:fw-local-single");
     await refreshRight(app, null);
     await refreshRight(app, right);
@@ -1283,6 +1325,7 @@ if (host.params.fixture) {
   test("deselection, group clearing, initial targets and exclusive modes release exactly their old refs", async () => {
     const app = await launch({ uniqueRefs: true, workspace: true });
     await app.press("id:fw-select-all-RX1");
+    await openMoreSources(app);
     await app.press("id:fw-local-single");
     await app.press("id:fw-target-left");
     expect(sent(app, "discard")).toEqual(["ref:1"]);
@@ -1303,6 +1346,7 @@ if (host.params.fixture) {
 
   test("leaving and changing targets during submission never discards a queued ref", async () => {
     const app = await launch({ preselect: true, workspace: true, hold: true });
+    await openMoreSources(app);
     await app.press("id:fw-local-single");
     await app.press("id:fw-wireless-review");
     await app.press("id:fw-review-confirm");
@@ -1310,6 +1354,7 @@ if (host.params.fixture) {
     await app.host.send("initial", "right");
     await app.host.send("return");
     await app.waitFor("id:fw-target-right");
+    await openMoreSources(app);
     expect(app.enabled("id:fw-local-single")).toBe(false);
     await app.host.send("continue");
     expect(sent(app, "discard")).toEqual([]);
@@ -1321,6 +1366,7 @@ if (host.params.fixture) {
   test("a failed submission releases removed refs but keeps the surviving target ready", async () => {
     const app = await launch({ hold: true, rejectQueue: true, uniqueRefs: true, workspace: true });
     await app.press("id:fw-select-all-RX1");
+    await openMoreSources(app);
     await app.press("id:fw-local-single");
     await app.press("id:fw-wireless-review");
     await app.press("id:fw-review-confirm");
@@ -1335,7 +1381,7 @@ if (host.params.fixture) {
   test("a custom board without a catalog entry can match by its filename stem", async () => {
     const app = await launch();
     await app.press("id:fw-target-hip");
-    await app.press("id:fw-versions-check");
+    await openMoreSources(app);
     await app.press("id:fw-download");
     expect(sent(app, "download")).toEqual(["Custom-Tracker.uf2"]);
     expect(sent(app, "stage")).toEqual([{ candidate: custom, path: "/cache/Custom-Tracker.uf2" }]);
@@ -1343,13 +1389,14 @@ if (host.params.fixture) {
 
   test("bootloader CI requires a manual image choice and locks review during submission", async () => {
     const app = await launch({ hold: true, workspace: true });
+    await openMoreSources(app);
     await app.press("id:fw-kind-bootloader");
     await app.press("id:fw-target-left");
     await app.press("id:fw-channel");
     await app.press("text:devices-fw-channel-bootloaderCi");
-    expect(sent(app, "versions")).toEqual([]);
+    expect(sent(app, "versions")).toEqual(["release"]);
     await app.press("id:fw-versions-check");
-    expect(sent(app, "versions")).toEqual(["bootloaderCi"]);
+    expect(sent(app, "versions")).toEqual(["release", "bootloaderCi"]);
     expect(app.shows("id:fw-auto-download")).toBe(false);
     await app.type("id:fw-search", "dongle");
     expect(app.shows("id:fw-download")).toBe(false);
@@ -1360,6 +1407,7 @@ if (host.params.fixture) {
     await app.host.send("leave");
     await app.host.send("return");
     await app.waitFor("id:fw-target-left");
+    await openMoreSources(app);
     expect(app.texts("id:fw-channel")[0]).toContain("devices-fw-channel-bootloaderCi");
     expect(app.shows("id:fw-select-all-RX1")).toBe(false);
     await app.press("id:fw-wireless-review");
@@ -1378,6 +1426,7 @@ if (host.params.fixture) {
     const app = await launch();
     await app.press("id:fw-target-RX1");
     await app.press("id:fw-target-left");
+    await openMoreSources(app);
     await app.press("id:fw-local-batch");
     expect(app.texts("id:fw-wireless-warnings")[0]).toContain("other.uf2");
     const trackerCard = app.layout("id:fw-target-left")!;
@@ -1414,6 +1463,7 @@ if (host.params.fixture) {
     await app.press("id:fw-wifi-review");
     expect(app.texts("id:fw-review-warning")).toEqual(["devices-fw-esp-warning"]);
     await app.press("id:fw-review-cancel");
+    await openMoreSources(app);
     await app.press("id:fw-kind-bootloader");
     expect(app.enabled("id:fw-wireless-review")).toBe(false);
     await app.press("id:fw-target-RX1");
@@ -1490,6 +1540,7 @@ if (host.params.fixture) {
   test("one enqueue across two receivers shows Cancel batch until only one ESB job remains", async () => {
     const app = await launch({ workspace: true });
     await app.press("id:fw-target-hip");
+    await openMoreSources(app);
     await app.press("id:fw-local-single");
     await app.press("id:fw-target-left");
     await app.press("id:fw-local-batch");
@@ -1509,6 +1560,7 @@ if (host.params.fixture) {
 
   test("separate single-tracker enqueues on the same receiver keep individual Cancel actions", async () => {
     const app = await launch({ workspace: true });
+    await openMoreSources(app);
     for (const target of ["left", "right"]) {
       await app.press(`id:fw-target-${target}`);
       await app.press("id:fw-local-single");
@@ -1540,6 +1592,9 @@ if (host.params.fixture) {
 
   test("USB warnings are finished and cannot be cancelled or reconciled as radio jobs", async () => {
     const app = await launch({ usbWarnings: true, wide: true });
+    await app.waitFor("id:fw-show-queue");
+    expect(app.shows("id:fw-queue")).toBe(false);
+    await app.press("id:fw-show-queue");
     await app.waitFor("id:fw-job-11");
     expect(app.texts("id:fw-queue")[0]).toContain("firmware-update-queue_title");
     expect(app.texts("id:fw-job-11")[0]).toContain("devices-fw-uf2-unverified");
@@ -1588,14 +1643,13 @@ if (host.params.fixture) {
     expect(sent(app, "refresh").length).toBe(count);
   });
 
-  test("wireless DFU stays collapsed alongside empty USB guidance and requires confirmation", async () => {
+  test("wireless DFU is promoted to Wired Step 1 alongside empty USB guidance and requires confirmation", async () => {
     const app = await launch({ noUsb: true });
+    await openWired(app);
     await app.waitFor("id:fw-usb-empty");
     expect(app.texts("id:fw-usb-empty")[0]).toContain("devices-fw-usb-empty");
-    expect(app.shows("id:fw-dfu-enter-RX1")).toBe(false);
-    expect(app.shows("id:fw-dfu-enter-left")).toBe(false);
-    await app.press("label:devices-fw-usb-dfu-section");
     await app.waitFor("id:fw-dfu-enter-left");
+    expect(app.shows("id:fw-dfu-enter-RX1")).toBe(true);
     expect(app.texts("id:fw-wired")[0]).toContain("Left foot");
     app.onDialog(() => "devices-fw-cancel");
     await app.press("id:fw-dfu-enter-left");
@@ -1607,10 +1661,12 @@ if (host.params.fixture) {
     expect(sent(app, "enter")).toEqual([{ receiver: { serial: "RX1" } }]);
     await app.press("id:fw-dfu-enter-left");
     expect(sent(app, "enter")).toEqual([{ receiver: { serial: "RX1" } }, { tracker: left }]);
+    expect(app.shows("id:fw-wired-waiting")).toBe(true);
   });
 
   test("wired selections cannot flash before review", async () => {
     const app = await launch({ wired: true });
+    await openWiredAdvanced(app);
     await app.waitFor("id:fw-dfu-exit-USB1");
     expect(app.shows("id:fw-usb-empty")).toBe(false);
     app.onDialog(() => "devices-fw-cancel");
@@ -1620,11 +1676,16 @@ if (host.params.fixture) {
     app.onDialog(() => "devices-fw-usb-reboot");
     await app.press("id:fw-dfu-exit-USB1");
     expect(sent(app, "exit")).toEqual(["USB1"]);
-    for (const id of ["fw-opendfu-pick-DFU1-Holyiot", "fw-serial-pick-ESP2", "fw-single-pick-USB1"]) {
-      await app.press(`id:${id}`);
+    for (const [deviceKey, pickId] of [
+      ["opendfu:DFU1", "fw-opendfu-pick-DFU1-Holyiot"],
+      ["serial:ESP2", "fw-serial-pick-ESP2"],
+      ["uf2:USB1", "fw-single-pick-USB1"],
+    ] as const) {
+      await app.press(`id:fw-wired-ready-${deviceKey}`);
+      await app.press(`id:${pickId}`);
       await app.waitFor("id:fw-review-dialog");
       expect(sent(app, "enqueue")).toEqual([]);
-      await app.press(id === "fw-single-pick-USB1" ? "id:fw-review-confirm" : "id:fw-review-cancel");
+      await app.press(pickId === "fw-single-pick-USB1" ? "id:fw-review-confirm" : "id:fw-review-cancel");
     }
     expect(sent(app, "enqueue")).toEqual([[{ candidate: volume, imageRef: "image:Pro-v2" }]]);
     expect(sent(app, "discard")).toEqual(["image:Holyiot", "image:esp32"]);
@@ -1632,6 +1693,7 @@ if (host.params.fixture) {
 
   test("refresh retries only the stale queue while an accepted update is missing", async () => {
     const app = await launch({ preselect: true, failQueue: true, force: true });
+    await openMoreSources(app);
     await app.press("id:fw-local-single");
     await app.press("id:fw-wireless-review");
     await app.press("id:fw-review-confirm");
@@ -1649,10 +1711,11 @@ if (host.params.fixture) {
     test(`accepted ${command} recovers a stale queue automatically without resubmission`, async () => {
       const app = await launch({ preselect: true, failQueue: true });
       if (command === "enqueue") {
+        await openMoreSources(app);
         await app.press("id:fw-local-single");
         await app.press("id:fw-wireless-review");
       } else {
-        await app.press("id:fw-batch-pick-USB1");
+        await startUf2BatchPick(app);
       }
       await app.press("id:fw-review-confirm");
       await app.waitFor("text:devices-fw-refresh-error");
@@ -1673,7 +1736,7 @@ if (host.params.fixture) {
 
   test("continuous UF2 starts after confirmation, polls live status and stops explicitly or on leaving", async () => {
     const app = await launch({ jobs: true });
-    await app.press("id:fw-batch-pick-USB1");
+    await startUf2BatchPick(app);
     expect(sent(app, "start")).toEqual([]);
     expect(app.texts("id:fw-review-warning")).toEqual(["devices-fw-batch-warning"]);
     await app.press("id:fw-review-confirm");
@@ -1732,7 +1795,6 @@ if (host.params.fixture) {
 
   test("without SlimeNRF extension active, FirmwareTab hides ESB OTA and sleeping banner while keeping USB and Wi-Fi OTA working", async () => {
     const app = await launch({ noSlimeNrf: true, sleeping: true, wifi: true, wide: true });
-    await app.waitFor("id:fw-wired");
     await app.waitFor("id:fw-target-ESP1");
     for (const id of [
       "id:fw-wireless",
@@ -1748,9 +1810,6 @@ if (host.params.fixture) {
     ]) {
       expect(app.shows(id)).toBe(false);
     }
-    expect(app.shows("id:fw-single-pick-USB1")).toBe(true);
-    expect(app.shows("id:fw-opendfu-pick-DFU1-Holyiot")).toBe(true);
-    expect(app.shows("id:fw-serial-pick-ESP2")).toBe(true);
     expect(app.shows("id:fw-wifi")).toBe(true);
 
     await app.press("id:fw-target-ESP1");
@@ -1762,9 +1821,16 @@ if (host.params.fixture) {
     await app.press("id:fw-review-confirm");
     expect(sent(app, "enqueue")).toEqual([[{ candidate: wifi, imageRef: "image:esp32" }]]);
     expect(app.shows("id:fw-job-10")).toBe(true);
+
+    await openWired(app);
+    expect(app.shows("id:fw-single-pick-USB1")).toBe(true);
+    await app.press("id:fw-wired-ready-opendfu:DFU1");
+    expect(app.shows("id:fw-opendfu-pick-DFU1-Holyiot")).toBe(true);
+    await app.press("id:fw-wired-ready-serial:ESP2");
+    expect(app.shows("id:fw-serial-pick-ESP2")).toBe(true);
   });
 
-  test("without SlimeNRF extension and without Wi-Fi candidates, FirmwareTab shows only USB flashing without empty wireless cards", async () => {
+  test("without SlimeNRF extension and without Wi-Fi candidates, FirmwareTab opens USB flashing directly without empty wireless cards", async () => {
     const app = await launch({ noSlimeNrf: true, sleeping: true, wifi: true, liveBattery: true });
     await app.waitFor("id:fw-wired");
     expect(app.shows("id:fw-single-pick-USB1")).toBe(true);
@@ -1789,7 +1855,6 @@ if (host.params.fixture) {
     expect(app.shows("id:fw-wireless")).toBe(false);
     expect(app.shows("id:fw-group-RX1")).toBe(false);
     expect(app.shows("id:fw-source")).toBe(false);
-    expect(app.shows("id:fw-wired")).toBe(true);
     expect(app.shows("id:fw-queue")).toBe(true);
     expect(app.shows("id:fw-reconcile-1")).toBe(true);
     expect(app.shows("id:fw-cancel-5")).toBe(true);
@@ -1802,6 +1867,7 @@ if (host.params.fixture) {
     await app.waitFor("id:fw-target-left");
     await app.press("id:fw-target-RX1");
     await app.press("id:fw-target-left");
+    await openMoreSources(app);
     await app.press("id:fw-local-batch");
     await app.press("id:fw-wireless-review");
     await app.waitFor("id:fw-review-dialog");
@@ -1824,6 +1890,7 @@ if (host.params.fixture) {
     const app = await launch({ uniqueRefs: true });
     await app.waitFor("id:fw-select-all-RX1");
     await app.press("id:fw-select-all-RX1");
+    await openMoreSources(app);
     await app.press("id:fw-local-single");
     expect(app.texts("id:fw-ready")[0]).toContain("devices-fw-ready 2 2");
     await app.host.send("slimeNrf", false);
@@ -1837,6 +1904,7 @@ if (host.params.fixture) {
 
   test("disabling SlimeNRF during an in-flight successful ESB enqueue does not discard the submitting reference", async () => {
     const app = await launch({ preselect: true, hold: true, uniqueRefs: true });
+    await openMoreSources(app);
     await app.waitFor("id:fw-local-single");
     await app.press("id:fw-local-single");
     await app.press("id:fw-wireless-review");
@@ -1854,6 +1922,7 @@ if (host.params.fixture) {
     const app = await launch({ hold: true, rejectQueue: true, uniqueRefs: true });
     await app.waitFor("id:fw-select-all-RX1");
     await app.press("id:fw-select-all-RX1");
+    await openMoreSources(app);
     await app.press("id:fw-local-single");
     await app.press("id:fw-wireless-review");
     await app.press("id:fw-review-confirm");
@@ -1870,6 +1939,7 @@ if (host.params.fixture) {
     const app = await launch({ holdStage: true, uniqueRefs: true });
     await app.waitFor("id:fw-target-left");
     await app.press("id:fw-target-left");
+    await openMoreSources(app);
     await app.press("id:fw-local-single");
     await app.host.send("slimeNrf", false);
     expect(app.shows("id:fw-wireless")).toBe(false);
@@ -1901,8 +1971,7 @@ if (host.params.fixture) {
 
   test("disabling SlimeNRF during an active continuous UF2 batch keeps WiredFlashPanel mounted with zero stopUf2Batch calls", async () => {
     const app = await launch({ wide: true });
-    await app.waitFor("id:fw-batch-pick-USB1");
-    await app.press("id:fw-batch-pick-USB1");
+    await startUf2BatchPick(app);
     await app.press("id:fw-review-confirm");
     await app.waitFor("id:fw-batch-stop");
     expect(sent(app, "start").length).toBe(1);
@@ -1913,7 +1982,6 @@ if (host.params.fixture) {
     expect(app.shows("id:fw-batch-stop")).toBe(true);
     expect(sent(app, "stop")).toEqual([]);
     await app.host.send("slimeNrf", true);
-    await app.waitFor("id:fw-target-left");
     expect(app.shows("id:fw-batch-stop")).toBe(true);
     expect(sent(app, "stop")).toEqual([]);
     await app.press("id:fw-batch-stop");
@@ -1926,12 +1994,15 @@ if (host.params.fixture) {
     await app.waitFor("id:fw-target-left");
     expect(app.count("id:fw-third-party")).toBe(1);
     expect(app.count("id:fw-wireless")).toBe(1);
+    expect(app.count("id:fw-queue")).toBe(1);
+    await openWired(app);
     expect(app.count("id:fw-wired")).toBe(1);
     expect(app.count("id:fw-queue")).toBe(1);
   });
 
   test("focusing an esbApp-only target from bootloader mode switches to application mode, selects it, and consumes focus once", async () => {
     const app = await launch({ workspace: true, sleeping: true });
+    await openMoreSources(app);
     await app.waitFor("id:fw-kind-bootloader");
     await app.press("id:fw-kind-bootloader");
     expect(app.shows("id:fw-select-all-RX1")).toBe(false);
@@ -1982,7 +2053,7 @@ if (host.params.fixture) {
     expect(sent(app, "consumed").length).toBe(1);
   });
 
-  test("opening FirmwareTab with a wiredOnly OpenDFU receiver serial reveals WiredFlashPanel and consumes focus even when Manager is disabled", async () => {
+  test("opening FirmwareTab with a wiredOnly OpenDFU receiver serial switches to Wired mode and consumes focus even when Manager is disabled", async () => {
     const app = await launch({
       noSlimeNrf: true,
       wifi: true,
@@ -1991,17 +2062,13 @@ if (host.params.fixture) {
       wiredOnlyReceiver: true,
       height: 360,
     });
-    await app.waitFor("id:fw-wired");
-    const beforeWired = app.layout("id:fw-wired")!;
-    expect(beforeWired.y + beforeWired.height).toBeGreaterThan(360);
+    await app.waitFor("id:fw-target-ESP1");
+    expect(app.shows("id:fw-wired")).toBe(false);
     expect(sent(app, "consumed")).toEqual([]);
 
     await app.host.send("initial", "RX-OPEN-DFU");
+    await app.waitFor("id:fw-wired");
     expect(sent(app, "consumed").length).toBe(1);
-    const afterWired = app.layout("id:fw-wired")!;
-    expect(afterWired.y).toBeLessThan(beforeWired.y);
-    expect(afterWired.y).toBeGreaterThanOrEqual(0);
-    expect(afterWired.y).toBeLessThan(360);
 
     // Also verify passing initialTargetId="RX-OPEN-DFU" immediately on initial mount.
     const initialApp = await launch({
@@ -2015,9 +2082,6 @@ if (host.params.fixture) {
     });
     await initialApp.waitFor("id:fw-wired");
     expect(sent(initialApp, "consumed").length).toBe(1);
-    const mountedWired = initialApp.layout("id:fw-wired")!;
-    expect(mountedWired.y).toBeGreaterThanOrEqual(0);
-    expect(mountedWired.y).toBeLessThan(360);
   });
 
   test("throwing third-party plugin and same-ID SlimeNRF hot-reload during continuous UF2 keep WiredFlashPanel and JobRow state stable across queue transitions", async () => {
@@ -2028,11 +2092,10 @@ if (host.params.fixture) {
       wide: true,
     });
     await app.waitFor("id:fw-plugin-error-com.example.broken.ota");
-    await app.waitFor("id:fw-batch-pick-USB1");
     await app.waitFor("id:fw-cancel-5");
 
-    // Start continuous UF2 batch and create row-local JobRow error state on job 5 while queue is at top.
-    await app.press("id:fw-batch-pick-USB1");
+    // Start continuous UF2 batch on Wired tab and create row-local JobRow error state on job 5 while queue is at top.
+    await startUf2BatchPick(app);
     await app.press("id:fw-review-confirm");
     await app.waitFor("id:fw-batch-stop");
     await app.press("id:fw-cancel-5");
@@ -2041,25 +2104,19 @@ if (host.params.fixture) {
 
     // Hot-replace SlimeNRF Manager with the same ID: continuous UF2 and JobRow error state must survive untouched.
     await app.host.send("hotReloadSlimeNrf");
-    await app.waitFor("id:fw-target-left");
-    expect(app.count("id:fw-wireless")).toBe(1);
     expect(app.count("id:fw-wired")).toBe(1);
     expect(app.count("id:fw-queue")).toBe(1);
-    expect(app.shows("id:fw-plugin-error-com.example.broken.ota")).toBe(true);
     expect(app.shows("id:fw-batch-stop")).toBe(true);
     expect(sent(app, "stop")).toEqual([]);
     expect(app.texts("id:fw-job-5")[0]).toContain("devices-fw-direct");
 
-    // Transition queue from active (top) to finished (bottom beside WiredFlashPanel):
+    // Transition queue from active (top) to finished (bottom):
     // single stable fw-queue mount must preserve JobRow 5's row-local error state and keep UF2 running.
     await app.host.send("finishJobs");
     await app.waitFor("id:fw-show-queue");
     expect(app.count("id:fw-queue")).toBe(1);
     expect(app.texts("id:fw-queue")[0]).toContain("firmware-update-queue_title");
     expect(app.texts("id:fw-job-5")[0]).toContain("devices-fw-direct");
-    const wired = app.layout("id:fw-wired")!;
-    const queue = app.layout("id:fw-queue")!;
-    expect(wired.x + wired.width).toBeLessThanOrEqual(queue.x);
     expect(app.shows("id:fw-batch-stop")).toBe(true);
     expect(sent(app, "stop")).toEqual([]);
   });
@@ -2143,6 +2200,7 @@ if (host.params.fixture) {
     expect(activeState.trackerMenuActions).toBeGreaterThanOrEqual(6);
 
     await app.press("id:fw-target-left");
+    await openMoreSources(app);
     await app.press("id:fw-local-single");
     await app.press("id:fw-wireless-review");
     await app.waitFor("id:fw-review-confirm");
@@ -2156,7 +2214,6 @@ if (host.params.fixture) {
     await app.press("id:fw-local-single");
     await app.host.send("slimeNrf", false);
     expect(app.shows("id:fw-wireless")).toBe(false);
-    expect(app.shows("id:fw-wired")).toBe(true);
     expect(app.shows("id:fw-queue")).toBe(true);
     expect(app.dialogs()).toEqual([]);
     expect(sent(app, "discard")).toEqual(["ref:2"]);
@@ -2185,5 +2242,54 @@ if (host.params.fixture) {
     expect(restoredState.devicesTabs).toBe(1);
     expect(app.accessibility("id:fw-target-right")?.checked).toBe("false");
     expect(app.texts("id:fw-ready")[0]).toContain("devices-fw-ready 0 0");
+  });
+
+  test("wired Step 2 remembers pre-DFU tracker target for ProMicro UF2 and requires explicit variant choice without memory", async () => {
+    const proMicroVolume: FirmwareCandidateSnapshot = {
+      ...volume,
+      boardId: "nRF52840-SlimeNRFTracker-ProMicro",
+    };
+
+    // Case 1: Directly plugged ProMicro UF2 without pre-DFU memory requires explicit variant selection.
+    const direct = await launch({ noUsb: true });
+    await openWired(direct);
+    await direct.host.send("volume", proMicroVolume);
+    await direct.host.send("attach", "uf2");
+    await direct.clock!.runFor(610);
+    await direct.waitFor("id:fw-wired-variant-list");
+    expect(direct.enabled("id:fw-wired-online-match")).toBe(false);
+    await direct.press("Tracker · StackedSmol SPI");
+    expect(direct.enabled("id:fw-wired-online-match")).toBe(true);
+
+    // Case 2: Entering DFU from Step 1 records exact board target and auto-matches ProMicro UF2 after reboot.
+    const remembered = await launch({ noUsb: true });
+    await openWired(remembered);
+    remembered.onDialog(() => "devices-fw-usb-reboot");
+    await remembered.press("id:fw-dfu-enter-left");
+    await remembered.waitFor("id:fw-wired-waiting");
+    await remembered.host.send("volume", proMicroVolume);
+    await remembered.host.send("attach", "uf2");
+    await remembered.clock!.runFor(610);
+    await remembered.waitFor("id:fw-wired-online-match");
+    expect(remembered.shows("id:fw-wired-variant-list")).toBe(false);
+    expect(remembered.enabled("id:fw-wired-online-match")).toBe(true);
+    expect(remembered.texts("id:fw-wired-step2")[0]).toContain("devices-fw-wired-pre-dfu-matched Left foot");
+
+    // Confirming the flash clears preDfuMemory so a second ProMicro drive requires explicit selection.
+    await remembered.press("id:fw-wired-online-match");
+    await remembered.waitFor("id:fw-review-confirm");
+    await remembered.press("id:fw-review-confirm");
+    await remembered.waitFor("id:fw-wired-variant-list");
+    expect(remembered.enabled("id:fw-wired-online-match")).toBe(false);
+  });
+
+  test("Wi-Fi udp:<id>:0 initialTargetId switches back from Wired to Wireless and selects the Wi-Fi tracker", async () => {
+    const app = await launch({ wifi: true, workspace: true });
+    await app.waitFor("id:fw-target-ESP1");
+    await openWired(app);
+    expect(app.shows("id:fw-wired")).toBe(true);
+    await app.host.send("initial", "udp:ESP1:0");
+    await app.waitFor("id:fw-target-ESP1");
+    expect(app.accessibility("id:fw-target-ESP1")?.checked).toBe("true");
   });
 }

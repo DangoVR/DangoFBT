@@ -6,13 +6,14 @@ import { DetailMetric } from "./detailState";
 
 export function HardwareHeader(props: {
   t: Translate;
+  title?: string;
   state: DeviceFirmware["firmwareQueryState"];
   onRefresh: () => void;
 }) {
   return (
     <View class="gap-1">
       <View class="flex-row items-center justify-between gap-2">
-        <CardTitle class="min-w-0 shrink">{props.t("tracker-detail-hardware_radio")}</CardTitle>
+        <CardTitle class="min-w-0 shrink">{props.title ?? props.t("tracker-detail-hardware_radio")}</CardTitle>
         <If when={props.state}>
           <IconButton
             testID="firmware-refresh" icon="rotate-ccw" size="sm" class="pointer-coarse:min-h-12 pointer-coarse:min-w-12"

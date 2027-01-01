@@ -80,8 +80,17 @@ export function ProportionsGuideSheetOrDialog(props: DiagnosisProps) {
   );
   return (
     <>
-      <IconButton testID="proportions-guide" icon="circle-help" variant="ghost" class="pointer-coarse:size-12"
-        accessibilityLabel={title()} tooltip={<Tooltip label={title()} />} onPress={() => open.set(true)} />
+      <Button
+        testID="proportions-guide"
+        size="sm"
+        icon="circle-help"
+        variant="ghost"
+        class="pointer-coarse:min-h-12"
+        label={props.t("calibration-proportions-symptoms-btn")}
+        tooltip={<Tooltip label={title()} />}
+        disabled={props.disabled}
+        onPress={() => open.set(true)}
+      />
       <If when={windowSize().width < 800} else={(
         <Dialog open={open()} onOpenChange={(event) => open.set(event.open)} accessibilityLabel={title()} class="max-h-[90%] max-w-lg">
           {content()}

@@ -1,4 +1,4 @@
-import { cleanup, computed, LayoutAnimation, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
+import { cleanup, computed, effect, LayoutAnimation, linkedSignal, reduceMotion, Scroll, signal, Text, View, type JSX } from "nsh";
 import type { ResetSoundType } from "../../desktop/audio";
 import type { AppRouter, EngineStore, TrackerKeyId, TrackerSummary } from "../../store";
 import { hasMountingGroup, mountingParts, type MountingGroup } from "../../lib/trackerDisplay";
@@ -87,7 +87,11 @@ export interface HomePageProps {
   mountingMethod?: MaybeAccessor<"unknown" | "step" | "pose" | "manual" | undefined>;
   /** Persists the user's chosen mounting method from the Home modal. */
   onSelectMountingMethod?: (method: MountingMethodChoice, algorithm?: StepAlgorithmChoice) => Promise<unknown> | void;
-  /** Renders the Home Settings modal body when clicking the top-right layout icon. */
+  /** External trigger flag (e.g. from the tracking checklist) to launch mounting calibration directly on Home. */
+  mountingTriggerPending?: MaybeAccessor<boolean | undefined>;
+  /** Clears the external mounting trigger flag once handled by Home. */
+  onConsumeMountingTrigger?: () => void;
+  /** Renders the Home Settings modal body when clicking the top-right display settings icon. */
   homeSettingsSlot?: () => JSX.Element;
   /** Whether the desktop right sidebar is visible (defaults to true). */
   sidebarVisible?: MaybeAccessor<boolean | undefined>;
@@ -206,7 +210,19 @@ function resetSoundOf(kind: HomeReset): ResetSoundType | null {
   }
 }
 
-function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMountingFeet" | "mountingMethod" | "onSelectMountingMethod" | "audio" | "resetDelaysMs">) {
+function resetCueKeyOf(kind: HomeReset): string | null {
+  switch (kind) {
+    case "Full": return "home-reset-cue-full";
+    case "Yaw": return "home-reset-cue-yaw";
+    case "MountingPose": return "home-reset-cue-mounting-pose";
+    case "feet": return "home-reset-cue-feet";
+    case "fingers": return "home-reset-cue-fingers";
+    case "toes": return "home-reset-cue-toes";
+    case "MountingStep": return null;
+  }
+}
+
+function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMountingFeet" | "mountingMethod" | "onSelectMountingMethod" | "mountingTriggerPending" | "onConsumeMountingTrigger" | "audio" | "resetDelaysMs">) {
   const pending = signal<HomeReset | null>(null);
   const finished = signal<HomeReset | null>(null);
   const error = signal<string | null>(null);
@@ -234,6 +250,18 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
     return true;
   });
   const counting = countdown.counting;
+  const activeCue = computed(() => {
+    const current = counting();
+    if (!current) return null;
+    const key = resetCueKeyOf(current.kind);
+    return key ? { key, secondsLeft: current.secondsLeft } : null;
+  });
+
+  function animateCue() {
+    if (!reduceMotion()) {
+      LayoutAnimation.configureNext(LayoutAnimation.create(160, "easeOut", "opacity"));
+    }
+  }
 
   function markFinished(kind: HomeReset) {
     if (finishTimer !== null) clearTimeout(finishTimer);
@@ -286,19 +314,26 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
   function reset(kind: HomeReset) {
     if (pending() !== null) return;
     if (counting()?.kind === kind) {
+      animateCue();
       countdown.cancel();
       return;
     }
+    if (counting() !== null) animateCue();
     countdown.cancel();
     if (!hasAssignedTrackers()) {
       error.set(props.store.t("reset-error-no_trackers"));
       return;
     }
     error.set(null);
+    const delayMs = delayMsFor(kind);
+    if (delayMs > 0) animateCue();
     countdown.start(
       kind,
-      delayMsFor(kind),
-      () => { void executeReset(kind); },
+      delayMs,
+      () => {
+        if (delayMs > 0) animateCue();
+        void executeReset(kind);
+      },
       { audio: props.audio, soundType: resetSoundOf(kind) },
     );
   }
@@ -321,6 +356,15 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
     }
     runMounting(method);
   }
+
+  effect(() => {
+    if (!readProp(props.mountingTriggerPending)) return;
+    queueMicrotask(() => {
+      if (disposed || !readProp(props.mountingTriggerPending)) return;
+      props.onConsumeMountingTrigger?.();
+      onPrimaryMountingPress();
+    });
+  });
 
   function showMethods() {
     selection.error.set(null);
@@ -459,20 +503,47 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
                 : undefined}
               onPress={onPrimaryMountingPress}
             >
-              <Text
-                class={counting()?.kind === primaryMountingKind()
-                  ? "text-center text-(length:--type-base) font-bold tabular-nums text-foreground"
-                  : "min-w-0 shrink text-center text-(length:--type-sm) font-semibold"}
-              >
-                {counting()?.kind === primaryMountingKind()
-                  ? `${counting()!.secondsLeft}s`
-                  : primaryMountingLabel()}
-              </Text>
+              <If when={counting()?.kind === primaryMountingKind()} else={(
+                <View class="min-w-0 shrink flex-row flex-wrap items-center justify-center gap-1">
+                  <Text class="min-w-0 shrink text-center text-(length:--type-sm) font-semibold">
+                    {primaryMountingLabel()}
+                  </Text>
+                  <If when={activeMethod() !== "unknown"}>
+                    <Text
+                      testID="reset-mounting-mode-badge"
+                      class="shrink-0 rounded bg-secondary/80 px-1.5 py-0.5 text-(length:--type-xs) font-medium text-muted-foreground"
+                    >
+                      {props.store.t(`toolbar-mounting-mode-${activeMethod()}`)}
+                    </Text>
+                  </If>
+                </View>
+              )}>
+                <Text class="text-center text-(length:--type-base) font-bold tabular-nums text-foreground">
+                  {`${counting()!.secondsLeft}s`}
+                </Text>
+              </If>
             </Button>
             <If when={showFeetButton()}>{groupButton("feet", "bone")}</If>
           </View>
         </View>
       </View>
+      <If when={activeCue()}>
+        {(cue) => (
+          <View
+            testID="home-reset-pose-cue"
+            accessibilityLiveRegion="polite"
+            class="flex-row items-center gap-2 rounded-lg border border-ring/40 bg-secondary/60 px-3 py-1.5"
+          >
+            <Icon name="info" size={14} tone="primary" class="shrink-0" />
+            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 truncate text-(length:--type-xs) font-medium text-foreground">
+              {props.store.t(cue().key)}
+            </Text>
+            <Text class="shrink-0 text-(length:--type-xs) font-bold tabular-nums text-primary">
+              {`${cue().secondsLeft}s`}
+            </Text>
+          </View>
+        )}
+      </If>
       <If when={fingers() || toes()}>
         <View class="flex-row flex-wrap gap-2">
           <If when={fingers()}>{groupButton("fingers", "body-fingers-left")}</If>
@@ -566,7 +637,7 @@ function ResetStrip(props: Pick<HomePageProps, "store" | "router" | "resetMounti
 }
 
 export function HomePage(props: HomePageProps) {
-  const layoutOverride = signal<TrackerLayout | null>(null);
+  const layout = linkedSignal<TrackerLayout>(() => readProp(props.defaultLayout) ?? "table");
   const localSort = signal<SortState>(null);
   const activeSort = () => (props.sort !== undefined ? (readProp(props.sort) ?? null) : localSort());
   const setSort = (next: SortState) => {
@@ -587,7 +658,6 @@ export function HomePage(props: HomePageProps) {
     { value: "temperature", title: props.store.t("tracker-table-column-temperature") },
   ]);
   const velocityTracker = createTrackerVelocityTracker(props.store, props.motionActive);
-  const layout = () => layoutOverride() ?? readProp(props.defaultLayout) ?? "table";
   const nextLayoutLabel = () => props.store.t(layout() === "table" ? "settings-home-list-layout-grid" : "settings-home-list-layout-table");
   const assignedOnly = () => readProp(props.trackerDisplay) === "assigned";
   const placements = computed((previous: readonly TrackerPlacement[] | undefined): readonly TrackerPlacement[] => {
@@ -702,6 +772,8 @@ export function HomePage(props: HomePageProps) {
           resetMountingFeet={props.resetMountingFeet}
           mountingMethod={props.mountingMethod}
           onSelectMountingMethod={props.onSelectMountingMethod}
+          mountingTriggerPending={props.mountingTriggerPending}
+          onConsumeMountingTrigger={props.onConsumeMountingTrigger}
           audio={props.audio}
           resetDelaysMs={props.resetDelaysMs}
         />
@@ -761,22 +833,27 @@ export function HomePage(props: HomePageProps) {
             </If>
             <IconButton
               testID="home-layout-toggle"
-              size="sm" icon={props.homeSettingsSlot ? "layout-grid" : (layout() === "table" ? "layout-grid" : "table")}
-              hasPopup={Boolean(props.homeSettingsSlot)}
-              expanded={props.homeSettingsSlot ? settingsOpen() : undefined}
-              accessibilityLabel={props.homeSettingsSlot ? props.store.t("home-settings") : nextLayoutLabel()}
-              tooltip={<Tooltip label={props.homeSettingsSlot ? props.store.t("home-settings") : nextLayoutLabel()} />}
+              size="sm" icon={layout() === "table" ? "layout-grid" : "table"}
+              accessibilityLabel={nextLayoutLabel()}
+              tooltip={<Tooltip label={nextLayoutLabel()} />}
               onPress={() => {
-                if (props.homeSettingsSlot) {
-                  settingsOpen.set(true);
-                  return;
-                }
                 if (!reduceMotion()) LayoutAnimation.configureNext(LayoutAnimation.create(120, "easeOut", "opacity"));
                 const next: TrackerLayout = layout() === "table" ? "cards" : "table";
-                layoutOverride.set(next);
+                layout.set(next);
                 props.onLayoutChange?.(next);
               }}
             />
+            <If when={props.homeSettingsSlot}>
+              <IconButton
+                testID="home-display-settings"
+                size="sm" icon="sliders"
+                hasPopup
+                expanded={settingsOpen()}
+                accessibilityLabel={props.store.t("home-display-settings")}
+                tooltip={<Tooltip label={props.store.t("home-display-settings")} />}
+                onPress={() => settingsOpen.set(true)}
+              />
+            </If>
             <If when={!compactShell() && props.onToggleSidebar}>
               <IconButton
                 testID="home-sidebar-toggle"

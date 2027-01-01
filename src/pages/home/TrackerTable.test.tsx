@@ -799,8 +799,9 @@ test("Home shows readable receiver model with ID and keeps Receivers section vis
   await app.press("label:home-settings-close");
   await app.waitUntil(() => !app.shows("label:home-settings-close"));
 
-  // Pressing the receiver row navigates to the receiver detail route.
-  await app.press(`${receiverRow} >> label:tracker-connection-dongle_settings`);
+  // Pressing the receiver pill navigates to the receiver detail route; duplicate wrench icon is removed.
+  expect(app.shows("label:tracker-connection-dongle_settings")).toBe(false);
+  await app.press(`${receiverRow} >> id:home-receiver-pill-2EEA292D0E56F7D4`);
   await app.waitFor("text:route:/dongle/2EEA292D0E56F7D4");
 
   // Clearing sort hides the bodyPart Receivers section and restores grouped view.
@@ -1078,11 +1079,23 @@ test("Home hides SlimeNRF sleep/shutdown quick buttons when dev.dangovr.dangofbt
   expect(app.shows(`id:home-receiver-shutdown-${RX_CAPABLE_ID}`)).toBe(false);
   expect(app.shows(`id:home-receiver-sleep-${RX_SLEEP_ONLY_ID}`)).toBe(false);
 
-  // Receiver navigation, grouping, metrics, and dongle settings controls remain intact.
+  // Receiver navigation pill, grouping, and metrics remain intact without duplicate wrench icon.
+  expect(app.shows(`id:home-receiver-pill-${RX_CAPABLE_ID}`)).toBe(true);
   expect(app.shows(`text:${RX_CAPABLE_LABEL}`)).toBe(true);
   expect(app.shows("text:Left ankle")).toBe(true);
   expect(app.shows("label:tracker-connection-metrics")).toBe(true);
-  expect(app.shows("label:tracker-connection-dongle_settings")).toBe(true);
+  expect(app.shows("label:tracker-connection-dongle_settings")).toBe(false);
+
+  // Unassigned trackers surface an inline Assign parts CTA right on the unassigned divider.
+  await app.host.send("overview", [
+    POWER_SUMMARY_1,
+    { ...POWER_SUMMARY_2, rowRevision: 3, assignedBone: null },
+    EXT_SUMMARY,
+  ]);
+  await app.waitFor("id:home-assign-unassigned");
+  expect(app.shows("text:home-assign-unassigned-cta")).toBe(true);
+  await app.host.send("overview", [POWER_SUMMARY_1, POWER_SUMMARY_2, EXT_SUMMARY]);
+  await app.waitUntil(() => !app.shows("id:home-assign-unassigned"));
 
   // Non-SlimeNRF receivers retain host sleep/shutdown quick buttons.
   const extSleepBtn = `id:home-receiver-sleep-${RX_NON_SLIMENRF_ID}`;

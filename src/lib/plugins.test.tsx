@@ -4096,12 +4096,15 @@ if (host.params.pluginSlotsFixture) {
     await app.press("id:plugin-channel-toggle-rx-test-1");
     await app.waitFor("text:plugin-channel:rx-test-1");
 
-    // Detail page shows detail-only + both panels (including plugin channel) and excludes overview-only panel.
+    // Detail page shows detail-only + both panels (including collapsed channel toggle) and excludes overview-only panel.
     await app.host.send("setPlacementView", "detail");
     await app.waitFor("id:r2-panel-detail-body");
     expect(app.shows("text:detail:rx-test-1")).toBe(true);
     expect(app.shows("id:r2-panel-both-body")).toBe(true);
-    expect(app.shows("text:plugin-channel:rx-test-1")).toBe(true);
+    expect(app.shows("id:dongle-detail-channel-toggle")).toBe(true);
+    expect(app.shows("text:plugin-channel:rx-test-1")).toBe(false);
+    await app.press("id:dongle-detail-channel-toggle");
+    await app.waitFor("text:plugin-channel:rx-test-1");
     expect(app.shows("id:r2-panel-overview-body")).toBe(false);
     expect(app.shows("id:devices-channel-panel")).toBe(false);
 
@@ -5163,6 +5166,8 @@ if (host.params.pluginSlotsFixture) {
       host: { params: { round2Fixture: true, round2Mode: "dongle-channel-self-titled" } },
     });
 
+    await app.waitFor("id:dongle-detail-channel-toggle");
+    await app.press("id:dongle-detail-channel-toggle");
     await app.waitFor("id:devices-channel-panel");
     await app.waitFor("id:r2-reactive-panel-body");
 

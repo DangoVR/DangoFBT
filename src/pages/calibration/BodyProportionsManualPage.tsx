@@ -9,6 +9,7 @@ import {
   IconButton,
   Input,
   PaneResizeHandle,
+  Popover,
   PROPORTIONS_PREVIEW_CONTROLS_RESERVE_PX,
   PROPORTIONS_PREVIEW_DEFAULT_WIDTH,
   PROPORTIONS_PREVIEW_MAX_WIDTH,
@@ -126,6 +127,7 @@ export interface ProportionsFileOptions {
 }
 
 export interface BodyProportionsManualPageProps extends CalibrationPageProps {
+  showGameOffsets?: boolean;
   gameOffsetsActive?: boolean;
   bodyCheck?: (action: string, options: unknown) => unknown;
   /** Optional shared BodyCheck controller preserved across workspace tabs. */
@@ -548,6 +550,7 @@ function MeasuredHeightsPanel(props: {
 export function BodyProportionsManualPage(props: BodyProportionsManualPageProps) {
   const grouped = signal(true);
   const precise = signal(false);
+  const transferToolsOpen = signal(false);
   const fullResetPending = signal(false);
   const exportFormat = signal<ProportionsFormat>("current");
   const transferring = signal<"import" | "export" | null>(null);
@@ -560,6 +563,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
   const t: Translate = (key, args) => props.store.t(key, args);
   const epoch = () => props.store.profileEpoch();
   const isStandalone = () => props.alonePage ?? !props.onNext;
+  const showGameOffsets = () => props.showGameOffsets ?? isStandalone();
   const bodyCheck = props.bodyCheckController ?? createBodyCheckController({
     request: () => props.bodyCheck,
     epoch,
@@ -662,7 +666,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
     transferResult.set(null);
     transferring.set(direction);
     try {
-      await action.run(async () => {
+      const ok = await action.run(async () => {
         const result = await save({
           suggestedName: "body-proportions.json",
           mimeType: "application/json",
@@ -672,17 +676,20 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
         if (currentEpoch !== epoch()) return;
         if (direction === "export" && typeof result === "string") {
           transferResult.set({ epoch: currentEpoch, kind: "export", path: result });
+          transferToolsOpen.set(false);
         } else if (direction === "import" && result && typeof result === "object") {
           transferResult.set({ epoch: currentEpoch, kind: "import", legacy: result.legacy });
+          transferToolsOpen.set(false);
         }
       }, t(direction === "import" ? "calibration-proportions-import_error" : "calibration-proportions-export_error"));
+      if (!ok) transferToolsOpen.set(false);
     } finally {
       transferring.set(null);
     }
   }
 
   const fullResetCountdown = createResetCountdown<"Full">();
-  const armsCountdown = createResetCountdown<"Arms">();
+  const armsCountdown = createResetCountdown<"Arms">(() => props.armFromControllersAvailable !== false);
   const locked = () => action.busy() || !!transferring() || fullResetPending() || !!fullResetCountdown.counting() || !!armsCountdown.counting();
   props.bindNextEnabled?.(() => !locked());
 
@@ -705,7 +712,11 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
   }
 
   function runFullReset() {
-    if (fullResetPending()) return;
+    if (fullResetPending() || action.busy() || !!transferring() || !!armsCountdown.counting()) return;
+    if (fullResetCountdown.counting()) {
+      fullResetCountdown.cancel();
+      return;
+    }
     action.error.set(null);
     fullResetCountdown.start(
       "Full",
@@ -716,12 +727,21 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
   }
 
   function runArmsFromControllers() {
-    if (editingDisabled() || props.armFromControllersAvailable === false) return;
+    if (armsCountdown.counting()) {
+      armsCountdown.cancel();
+      return;
+    }
+    if (editingDisabled() || fullResetPending() || !!fullResetCountdown.counting() || props.armFromControllersAvailable === false) return;
+    const startEpoch = epoch();
     action.error.set(null);
     armsCountdown.start(
       "Arms",
       resolveCountdownDelayMs(),
-      () => { void change({ kind: "armFromControllers" }); },
+      () => {
+        if (startEpoch !== epoch() || props.armFromControllersAvailable === false) return;
+        transferToolsOpen.set(false);
+        void change({ kind: "armFromControllers" });
+      },
       { audio: props.audio, soundType: "mounting" },
     );
   }
@@ -732,7 +752,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
         <ProportionsWorkspaceBar
           active="manual"
           wizard={!isStandalone()}
-          includeGameOffsets={isStandalone()}
+          includeGameOffsets={showGameOffsets()}
           gameOffsetsActive={props.gameOffsetsActive}
           disabled={locked()}
           router={props.router}
@@ -779,7 +799,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
               <Button
                 size="sm" variant="ghost" icon="reset"
                 label={t("reset-reset_all")}
-                disabled={!props.onResetDefaults || action.busy()}
+                disabled={!props.onResetDefaults || locked()}
                 onPress={() => { void resetDefaults(); }}
               />
               <If when={!isStandalone() && !props.bindNextEnabled}>
@@ -789,74 +809,109 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
                   onPress={() => props.router.navigate("/onboarding/body-proportions/auto")}
                 />
               </If>
-              <Button
-                testID="manual-arms-from-controllers"
-                size="sm"
-                variant={armsCountdown.counting() ? "secondary" : "ghost"}
-                icon={armsCountdown.counting() ? undefined : "controller"}
-                class={armsCountdown.counting() ? "border border-ring" : undefined}
-                accessibilityLabel={t("onboarding-manual_proportions-arms_from_controllers")}
-                label={
-                  armsCountdown.counting()
-                    ? `${armsCountdown.counting()!.secondsLeft}s`
-                    : t("onboarding-manual_proportions-arms_from_controllers")
-                }
-                tooltip={(
-                  <Tooltip
-                    label={t(
-                      props.armFromControllersAvailable === false
-                        ? "onboarding-manual_proportions-arms_from_controllers-disabled_tip"
-                        : "onboarding-manual_proportions-arms_from_controllers-tip",
-                    )}
-                  />
-                )}
-                disabled={editingDisabled() || props.armFromControllersAvailable === false}
-                onPress={runArmsFromControllers}
-              />
             </View>
             <View class="min-w-0 max-w-full flex-row flex-wrap items-center gap-1.5">
-              <Button
-                testID="proportions-import"
-                size="sm" variant="ghost" icon="upload"
-                label={t("onboarding-manual_proportions-import")}
-                disabled={!props.onImport || action.busy()}
-                busy={transferring() === "import"}
-                onPress={() => { void transfer("import"); }}
-              />
-              <If when={props.onExport}>
-                <View class="min-w-0 max-w-full flex-row flex-wrap items-center gap-1.5">
-                  <Text class="min-w-0 shrink text-(length:--type-xs) text-muted-foreground">{t("calibration-proportions-export_format")}</Text>
-                  <Select
-                    testID="proportions-export-format"
+              <Popover
+                open={transferToolsOpen()}
+                align="end"
+                onOpenChange={(event) => transferToolsOpen.set(event.open)}
+                popupClass="w-72 gap-2.5 p-3"
+                trigger={
+                  <Button
+                    testID="proportions-transfer-tools"
                     size="sm"
-                    class="w-44 min-w-0"
-                    accessibilityLabel={t("calibration-proportions-export_format")}
-                    value={exportFormat()}
-                    disabled={action.busy()}
-                    items={[
-                      { value: "current", title: t("calibration-proportions-export_format_current") },
-                      { value: "v21", title: t("calibration-proportions-export_format_v21") },
-                    ]}
-                    onChange={({ value }) => { if (value === "current" || value === "v21") exportFormat.set(value); }}
+                    variant={armsCountdown.counting() ? "primary" : "secondary"}
+                    icon="more"
+                    hasPopup
+                    expanded={transferToolsOpen()}
+                    class="pointer-coarse:min-h-12"
+                    label={
+                      armsCountdown.counting()
+                        ? `${t("calibration-proportions-transfer-tools")} (${armsCountdown.counting()!.secondsLeft}s)`
+                        : t("calibration-proportions-transfer-tools")
+                    }
                   />
+                }
+              >
+                <View class="gap-1.5">
+                  <Button
+                    testID="proportions-import"
+                    size="sm" variant="ghost" icon="upload"
+                    class="w-full justify-start pointer-coarse:min-h-12"
+                    label={t("onboarding-manual_proportions-import")}
+                    disabled={!props.onImport || locked()}
+                    busy={transferring() === "import"}
+                    onPress={() => { void transfer("import"); }}
+                  />
+                  <Button
+                    testID="proportions-export"
+                    size="sm" variant="ghost" icon="download"
+                    class="w-full justify-start pointer-coarse:min-h-12"
+                    label={t("onboarding-manual_proportions-export")}
+                    disabled={!props.onExport || locked()}
+                    busy={transferring() === "export"}
+                    onPress={() => { void transfer("export"); }}
+                  />
+                  <If when={props.onExport}>
+                    <View class="gap-1 px-1 pt-1">
+                      <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-proportions-export_format")}</Text>
+                      <Select
+                        testID="proportions-export-format"
+                        size="sm"
+                        class="w-full min-w-0"
+                        accessibilityLabel={t("calibration-proportions-export_format")}
+                        value={exportFormat()}
+                        disabled={locked()}
+                        items={[
+                          { value: "current", title: t("calibration-proportions-export_format_current") },
+                          { value: "v21", title: t("calibration-proportions-export_format_v21") },
+                        ]}
+                        onChange={({ value }) => { if (value === "current" || value === "v21") exportFormat.set(value); }}
+                      />
+                      <If when={exportFormat() === "v21"}>
+                        <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-proportions-export_v21_note")}</Text>
+                      </If>
+                    </View>
+                  </If>
                 </View>
-              </If>
-              <Button
-                testID="proportions-export"
-                size="sm" variant="ghost" icon="download"
-                label={t("onboarding-manual_proportions-export")}
-                disabled={!props.onExport || action.busy()}
-                busy={transferring() === "export"}
-                onPress={() => { void transfer("export"); }}
-              />
+                <View class="h-px bg-border" />
+                <Button
+                  testID="manual-arms-from-controllers"
+                  size="sm"
+                  variant={armsCountdown.counting() ? "primary" : "ghost"}
+                  icon={armsCountdown.counting() ? undefined : "controller"}
+                  class={`w-full justify-start pointer-coarse:min-h-12 ${armsCountdown.counting() ? "border border-ring" : ""}`.trim()}
+                  accessibilityLabel={t("onboarding-manual_proportions-arms_from_controllers")}
+                  label={
+                    armsCountdown.counting()
+                      ? `${armsCountdown.counting()!.secondsLeft}s`
+                      : t("onboarding-manual_proportions-arms_from_controllers")
+                  }
+                  tooltip={(
+                    <Tooltip
+                      label={t(
+                        props.armFromControllersAvailable === false
+                          ? "onboarding-manual_proportions-arms_from_controllers-disabled_tip"
+                          : "onboarding-manual_proportions-arms_from_controllers-tip",
+                      )}
+                    />
+                  )}
+                  disabled={
+                    !props.onChangeProportions
+                    || action.busy()
+                    || !!transferring()
+                    || fullResetPending()
+                    || !!fullResetCountdown.counting()
+                    || (!armsCountdown.counting() && props.armFromControllersAvailable === false)
+                  }
+                  onPress={runArmsFromControllers}
+                />
+              </Popover>
               <If when={props.onNext && !props.bindNextEnabled}>
                 <Button size="sm" variant="primary" label={t("onboarding-continue")} onPress={() => goNext(props, "/onboarding/quiz/usage")} />
               </If>
             </View>
           </View>
-          <If when={props.onExport && exportFormat() === "v21"}>
-            <Text class="min-w-0 max-w-full text-(length:--type-sm) text-muted-foreground">{t("calibration-proportions-export_v21_note")}</Text>
-          </If>
           <CalibrationError message={action.error()} />
           <If when={transferMessage()}>
             {(message) => (
@@ -948,7 +1003,7 @@ export function BodyProportionsManualPage(props: BodyProportionsManualPageProps)
               accessibilityLabel={t("reset-full")}
               label={fullResetCountdown.counting() ? `${fullResetCountdown.counting()!.secondsLeft}s` : t("reset-full")}
               busy={fullResetPending()}
-              disabled={fullResetPending()}
+              disabled={fullResetPending() || action.busy() || !!transferring() || !!armsCountdown.counting()}
               onPress={runFullReset}
             />
             <View class="min-h-12 items-center justify-center rounded-lg bg-secondary/80 px-4 py-2">

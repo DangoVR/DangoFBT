@@ -1,6 +1,6 @@
 import { RemoteHidLink } from "../../components/RemoteHidLink";
 import { remoteReceiver } from "../../store/hidForward";
-import { cleanup, computed, effect, ErrorBoundary, linkedSignal, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, ErrorBoundary, linkedSignal, Scroll, signal, Text, untracked, View } from "nsh";
 import { TrackerStatusBadge } from "../../components";
 import type { DateFormatPreference } from "../../lib/dateFormat";
 import { getPlatformCapabilities } from "../../lib/platformCapabilities";
@@ -9,6 +9,7 @@ import {
   donglePluginPanels,
   executePluginMenuAction,
   receiverMenuPluginActions,
+  SLIMENRF_EXTENSION_ID,
   summarizeReceiverCapabilities,
   summarizeTrackerCapabilities,
   trackerMenuPluginActions,
@@ -27,7 +28,7 @@ import {
   sameTarget, supportsWirelessCommand, wirelessCommandTarget,
 } from "../devices";
 import { FirmwareDetails, HardwareHeader } from "./FirmwareDetails";
-import { AlertDialog, Badge, Button, Card, CardDescription, CardTitle, Icon, IconButton, Input, isIconName, Popover, Tooltip } from "../../ui";
+import { AlertDialog, Badge, Button, Card, CardDescription, CardTitle, Collapsible, Icon, IconButton, Input, isIconName, Popover, Tooltip } from "../../ui";
 import { trackerGlowMotion } from "../../ui/styles";
 import { detailAction, DetailMetric, measurement, observeDetail, percentage, trackerDisplayName, type DetailWindow, type DiagnosticSlot, type DiagnosticSlotProps } from "./detailState";
 
@@ -286,6 +287,12 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
     }
   }
   const more = signal(false);
+  const receiverOnlineKey = computed(() => `${engineId()}:${Boolean(managedReceiver()?.online)}`);
+  const channelOpen = linkedSignal(() => {
+    receiverOnlineKey();
+    return false;
+  });
+  const advancedOpen = signal(false);
   const pending = signal<string | null>(null);
   const feedback = signal<{ kind: "error" | "ok"; text: string } | null>(null);
   const supported = computed(() => {
@@ -453,6 +460,25 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
       }
     });
   });
+  const receiverControlsPanel = computed(() =>
+    matchedPluginPanels().find((panel) => panel.id === `${SLIMENRF_EXTENSION_ID}.receiver-controls`) ?? null,
+  );
+  const channelPluginPanel = computed(() =>
+    matchedPluginPanels().find((panel) => panel.id === `${SLIMENRF_EXTENSION_ID}.channel`) ?? null,
+  );
+  const otherPluginPanels = computed(() =>
+    matchedPluginPanels().filter(
+      (panel) => panel.id !== `${SLIMENRF_EXTENSION_ID}.receiver-controls` && panel.id !== `${SLIMENRF_EXTENSION_ID}.channel`,
+    ),
+  );
+  const createLiveDonglePluginContext = (): PluginDongleContext => ({
+    get id() { return pluginContext()?.id ?? engineId(); },
+    get connected() { return pluginContext()?.connected ?? Boolean(dongle()?.connected); },
+    get manufacturer() { return pluginContext()?.manufacturer; },
+    get model() { return pluginContext()?.model; },
+    get board() { return pluginContext()?.board; },
+    get capabilities() { return pluginContext()?.capabilities; },
+  });
   const matchedPluginReceiverActions = computed(() => {
     const ctx = pluginContext();
     if (!ctx) return [];
@@ -477,6 +503,7 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
       if (
         mounted
         && executed
+        && !pluginAction.id.endsWith(".rx-batch-commands")
         && receiverMenuPluginActions().includes(pluginAction)
       ) {
         const label = typeof pluginAction.label === "function" ? pluginAction.label() : pluginAction.label;
@@ -523,24 +550,10 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                 <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">
                   {details.value()?.customName || details.value()?.displayName || t("dongle-settings-title")}
                 </Text>
-                <View class="flex-row flex-wrap items-center gap-2">
-                  <If when={matchedSerialPort()}>
-                    {(port) => (
-                      <Button
-                        testID="dongle-open-serial"
-                        size="sm"
-                        variant="secondary"
-                        icon="usb"
-                        label={t("dongle-detail-open_serial_console", { port: port().id })}
-                        onPress={() => props.onOpenSerialConsole?.(port().id)}
-                      />
-                    )}
-                  </If>
-                  <Badge
-                    status={entry().connected ? "ok" : "disconnected"}
-                    label={t(entry().connected ? "dongle-status-connected" : "dongle-status-disconnected")}
-                  />
-                </View>
+                <Badge
+                  status={entry().connected ? "ok" : "disconnected"}
+                  label={t(entry().connected ? "dongle-status-connected" : "dongle-status-disconnected")}
+                />
               </View>
               <If when={remoteReceiver(props.store.hidForward?.status(), engineId())}>
                 {(device) => <RemoteHidLink device={device()} t={t} detailed />}
@@ -569,22 +582,20 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                     {(message) => <Text class="text-destructive">{message()}</Text>}
                   </If>
                 </Card>
-                <Card class="min-w-0" testID="device-hardware">
+                <Card class="min-w-0" testID="dongle-health-summary">
                   <HardwareHeader
-                    t={t} state={props.source?.refreshFirmware ? details.value()?.firmwareQueryState : undefined}
+                    t={t}
+                    title={t("tracker-detail-health-summary")}
+                    state={props.source?.refreshFirmware ? details.value()?.firmwareQueryState : undefined}
                     onRefresh={() => props.source?.refreshFirmware?.(engineId())}
                   />
                   <View class="grid min-w-0 grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-2">
                     <DetailMetric label={t("tracker-infos-hardware_identifier")} value={entry().id} />
-                    <DetailMetric label={t("tracker-infos-manufacturer")} value={details.value()?.manufacturer} />
                     <DetailMetric label={t("dongle-infos-model")} value={details.value()?.model} />
                     <DetailMetric label={t("tracker-infos-board_type")} value={details.value()?.board} />
-                    <DetailMetric label={t("dongle-infos-hardware_revision")} value={details.value()?.hardwareRevision} />
-                    <FirmwareDetails device={details.value()} kind="dongle" store={props.store} dateFormat={props.dateFormat} />
+                    <DetailMetric label={t("dongle-settings-update-title")} value={details.value()?.firmwareVersion} />
                     <DetailMetric label={t("tracker-detail-rssi")} value={signalStrength(t, details.value()?.rssiDbm)} />
                     <DetailMetric label={t("tracker-infos-packet_loss")} value={percentage(details.value()?.packetLoss, 1)} />
-                    <DetailMetric label={t("tracker-infos-packets_lost")} value={details.value()?.packetsLost} />
-                    <DetailMetric label={t("tracker-infos-packets_received")} value={details.value()?.packetsReceived} />
                   </View>
                   <If when={details.failed()}><CardDescription>{t("dongle-detail-info_error")}</CardDescription></If>
                 </Card>
@@ -596,6 +607,20 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                     <Text class="text-(length:--type-sm) tabular-nums text-muted-foreground">{pairedCount()}</Text>
                   </View>
                   <View class="flex-row flex-wrap items-center gap-2">
+                    <If when={managedReceiver()}>
+                      {(rx) => (
+                        <>
+                          <If when={rx().online && canStartPairing(rx().capabilities)}>
+                            <Button class={touch} size="sm" variant="primary" icon="plus" testID="dongle-settings-pair"
+                              label={t("dongle-settings-pair")} disabled={!!pending()} onPress={() => pairing.set(true)} />
+                          </If>
+                          <If when={canOpenHostFirmware(rx())}>
+                            <Button class={touch} size="sm" icon="download" testID="dongle-firmware" label={t("firmware-update-title")}
+                              onPress={() => props.onOpenFirmware?.(rx().serial)} />
+                          </If>
+                        </>
+                      )}
+                    </If>
                     <If when={identify()}>
                       {(targets) => <Button class={touch} size="sm" variant="secondary" icon="zap" testID="dongle-identify-all"
                         label={t("devices-identify-all", { count: targets().length })}
@@ -611,24 +636,42 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                         label={t("devices-shutdown-all", { count: targets().length })}
                         busy={pending() === "shutdown"} disabled={!!pending() || !targets().length} onPress={() => batch("shutdown")} />}
                     </If>
-                    <If when={managedReceiver()}>
-                      {(rx) => (
-                        <>
-                          <If when={rx().online && canStartPairing(rx().capabilities)}>
-                            <Button class={touch} size="sm" variant="primary" icon="plus" testID="dongle-settings-pair"
-                              label={t("dongle-settings-pair")} disabled={!!pending()} onPress={() => pairing.set(true)} />
-                          </If>
-                          <If when={canOpenHostFirmware(rx())}>
-                            <Button class={touch} size="sm" icon="download" testID="dongle-firmware" label={t("firmware-update-title")}
-                              onPress={() => props.onOpenFirmware?.(rx().serial)} />
-                          </If>
-                        </>
-                      )}
+                    <If when={receiverControlsPanel() && pluginContext() !== null}>
+                      <ErrorBoundary
+                        fallback={(error, reset) => (
+                          <View class="flex-row items-center gap-2">
+                            <Text class="text-(length:--type-xs) text-destructive">
+                              {t("settings-plugins-panel_error", { error: String(error) })}
+                            </Text>
+                            <Button size="sm" variant="secondary" label={t("settings-plugins-panel_retry")} onPress={reset} />
+                          </View>
+                        )}
+                      >
+                        {() => {
+                          const panel = receiverControlsPanel();
+                          return panel ? untracked(() => panel.render(createLiveDonglePluginContext())) : null;
+                        }}
+                      </ErrorBoundary>
                     </If>
-                    <If when={supported().length > 0 || matchedPluginReceiverActions().length > 0}>
+                    <If when={matchedSerialPort() !== null || supported().length > 0 || matchedPluginReceiverActions().length > 0}>
                       <Popover open={more()} align="end" onOpenChange={(event) => more.set(event.open)} popupClass="w-60 gap-0 p-1"
                         trigger={<IconButton class={touchIcon} testID="dongle-maintenance-menu" icon="more" hasPopup expanded={more()}
                           accessibilityLabel={t("navbar-more")} tooltip={<Tooltip label={t("navbar-more")} />} disabled={!!pending()} />}>
+                        <If when={matchedSerialPort()}>
+                          {(port) => (
+                            <Button
+                              class={menuItem}
+                              variant="ghost"
+                              icon="usb"
+                              testID="dongle-open-serial"
+                              label={t("dongle-detail-open_serial_console", { port: port().id })}
+                              onPress={() => {
+                                more.set(false);
+                                props.onOpenSerialConsole?.(port().id);
+                              }}
+                            />
+                          )}
+                        </If>
                         <Each of={supported()} key={(item) => item.action}>
                           {(item, index) => (
                             <View class={index() > 0 && item().action === "clearAllPairings" ? "border-t border-border mt-1 pt-1" : undefined}>
@@ -640,7 +683,7 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                           )}
                         </Each>
                         <If when={matchedPluginReceiverActions().length > 0 && pluginContext() !== null}>
-                          <View class={supported().length > 0 ? "border-t border-border mt-1 pt-1" : undefined}>
+                          <View class={matchedSerialPort() !== null || supported().length > 0 ? "border-t border-border mt-1 pt-1" : undefined}>
                             <Each of={matchedPluginReceiverActions()} key={(item) => item.id}>
                               {(item) => (
                                 <View>
@@ -742,9 +785,62 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                   </If>
                 )}
               </If>
-              <If when={matchedPluginPanels().length > 0 && pluginContext() !== null}>
+              <If when={channelPluginPanel() && pluginContext() !== null}>
+                <Card testID="dongle-channel-summary" class="min-w-0 gap-3">
+                  <View class="flex-row flex-wrap items-center justify-between gap-2">
+                    <View class="flex-row flex-wrap items-center gap-2">
+                      <If when={!channelOpen()}>
+                        <CardTitle>{t("devices-channel-manage")}</CardTitle>
+                        <If when={managedReceiver()?.channel.currentChannel != null}>
+                          <Badge
+                            testID="dongle-channel-current-badge"
+                            label={t("devices-channel-current", { channel: managedReceiver()!.channel.currentChannel! })}
+                          />
+                        </If>
+                        <If when={managedReceiver()?.channel.autoChannel}>
+                          <Badge testID="dongle-channel-auto-badge" status="info" label={t("devices-channel-auto")} />
+                        </If>
+                      </If>
+                    </View>
+                    <Button
+                      testID="dongle-detail-channel-toggle"
+                      size="sm"
+                      variant={channelOpen() ? "secondary" : "card"}
+                      icon="radio"
+                      class={touch}
+                      expanded={channelOpen()}
+                      label={t("dongle-detail-channel-toggle")}
+                      onPress={() => channelOpen.update((v) => !v)}
+                    />
+                  </View>
+                  <If when={channelOpen()}>
+                    <ErrorBoundary
+                      fallback={(error, reset) => (
+                        <View class="gap-2">
+                          <Text class="text-(length:--type-xs) text-destructive">
+                            {t("settings-plugins-panel_error", { error: String(error) })}
+                          </Text>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            class="self-start"
+                            label={t("settings-plugins-panel_retry")}
+                            onPress={reset}
+                          />
+                        </View>
+                      )}
+                    >
+                      {() => {
+                        const panel = channelPluginPanel();
+                        return panel ? untracked(() => panel.render(createLiveDonglePluginContext())) : null;
+                      }}
+                    </ErrorBoundary>
+                  </If>
+                </Card>
+              </If>
+              <If when={otherPluginPanels().length > 0 && pluginContext() !== null}>
                 <View class="gap-3" testID="dongle-plugin-panels">
-                  <Each of={matchedPluginPanels()}>
+                  <Each of={otherPluginPanels()}>
                     {(panel) => (
                       <Card class="min-w-0 gap-2">
                         <If when={panel().selfTitled !== true}>
@@ -783,11 +879,38 @@ function DongleDetails<T>(props: DongleDetailPageProps<T>) {
                   </Each>
                 </View>
               </If>
-              <If when={telemetry.failed()}><Text class="text-destructive">{t("dongle-detail-telemetry_error")}</Text></If>
-              <Scopes
-                frame={telemetry.value()} windowSec={windowSec()} onWindowChange={windowSec.set}
-                available={props.source?.onTelemetry !== undefined && !telemetry.failed()} t={t}
-              />
+              <Collapsible
+                testID="dongle-advanced-diagnostics"
+                open={advancedOpen()}
+                onOpenChange={(event) => advancedOpen.set(event.open)}
+                label={t("dongle-detail-advanced-diagnostics")}
+                class="rounded-xl border border-border bg-card/60 px-4 py-1"
+              >
+                <If when={advancedOpen()}>
+                  <View testID="dongle-advanced-diagnostics-content" class="gap-4 pb-3">
+                    <Card class="min-w-0" testID="device-hardware">
+                      <CardTitle class="text-(length:--type-sm) font-semibold">{t("tracker-detail-hardware_radio")}</CardTitle>
+                      <View class="grid min-w-0 grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-2">
+                        <DetailMetric label={t("tracker-infos-hardware_identifier")} value={entry().id} />
+                        <DetailMetric label={t("tracker-infos-manufacturer")} value={details.value()?.manufacturer} />
+                        <DetailMetric label={t("dongle-infos-model")} value={details.value()?.model} />
+                        <DetailMetric label={t("tracker-infos-board_type")} value={details.value()?.board} />
+                        <DetailMetric label={t("dongle-infos-hardware_revision")} value={details.value()?.hardwareRevision} />
+                        <FirmwareDetails device={details.value()} kind="dongle" store={props.store} dateFormat={props.dateFormat} />
+                        <DetailMetric label={t("tracker-detail-rssi")} value={signalStrength(t, details.value()?.rssiDbm)} />
+                        <DetailMetric label={t("tracker-infos-packet_loss")} value={percentage(details.value()?.packetLoss, 1)} />
+                        <DetailMetric label={t("tracker-infos-packets_lost")} value={details.value()?.packetsLost} />
+                        <DetailMetric label={t("tracker-infos-packets_received")} value={details.value()?.packetsReceived} />
+                      </View>
+                    </Card>
+                    <If when={telemetry.failed()}><Text class="text-destructive">{t("dongle-detail-telemetry_error")}</Text></If>
+                    <Scopes
+                      frame={telemetry.value()} windowSec={windowSec()} onWindowChange={windowSec.set}
+                      available={props.source?.onTelemetry !== undefined && !telemetry.failed()} t={t}
+                    />
+                  </View>
+                </If>
+              </Collapsible>
             </>
           )}
         </If>
@@ -847,6 +970,18 @@ function PairedTrackerRow(props: {
     });
   });
 
+  const inlinePluginIdentify = computed(() =>
+    isSlimeNrf()
+      ? matchedPluginActions().find((item) => item.id.endsWith(".tracker-identify")) ?? null
+      : null,
+  );
+  const menuPluginActions = computed(() => {
+    const promoted = inlinePluginIdentify();
+    return promoted
+      ? matchedPluginActions().filter((item) => item.id !== promoted.id)
+      : matchedPluginActions();
+  });
+
   function command(op: Command) {
     const item = commands[op];
     return (
@@ -886,7 +1021,35 @@ function PairedTrackerRow(props: {
         </View>
         <View class="max-w-full flex-row flex-wrap items-center gap-2">
           <If when={supported("identify")}>{command("identify")}</If>
-          <If when={hasBuiltInMenu() || matchedPluginActions().length > 0}>
+          <If when={inlinePluginIdentify()}>
+            {(entry) => {
+              const label = computed(() => {
+                const item = entry();
+                return typeof item.label === "function" ? item.label() : item.label;
+              });
+              const isDisabled = computed(() => {
+                const ctx = trackerPluginContext();
+                return !!props.pending || !ctx || Boolean(entry().disabled?.(ctx));
+              });
+              return (
+                <Button
+                  class={touch}
+                  size="sm"
+                  variant="secondary"
+                  icon="zap"
+                  testID={`dongle-paired-identify-${props.row.id}`}
+                  label={label()}
+                  accessibilityLabel={`${label()}: ${name()}`}
+                  disabled={isDisabled()}
+                  onPress={() => {
+                    const ctx = trackerPluginContext();
+                    if (ctx) props.onRunPluginAction(entry(), ctx, props.row.id);
+                  }}
+                />
+              );
+            }}
+          </If>
+          <If when={hasBuiltInMenu() || menuPluginActions().length > 0}>
             <Popover open={open()} align="end" onOpenChange={(event) => open.set(event.open)} popupClass="w-60 gap-0 p-1"
               trigger={<IconButton class={touchIcon} testID={`dongle-row-more-${props.row.id}`} icon="more" hasPopup expanded={open()}
                 accessibilityLabel={menuLabel()} tooltip={<Tooltip label={menuLabel()} />} disabled={!!props.pending} />}>
@@ -896,9 +1059,9 @@ function PairedTrackerRow(props: {
                   {command("shutdown")}
                 </View>
               </If>
-              <If when={matchedPluginActions().length > 0}>
+              <If when={menuPluginActions().length > 0}>
                 <View class={hasBuiltInMenu() ? "border-t border-border mt-1 pt-1" : undefined}>
-                  <Each of={matchedPluginActions()} key={(item) => item.id}>
+                  <Each of={menuPluginActions()} key={(item) => item.id}>
                     {(item) => (
                       <View>
                         <ErrorBoundary

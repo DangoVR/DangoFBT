@@ -8,6 +8,7 @@ import {
   Collapsible,
   createResizablePaneWidth,
   Icon,
+  IconButton,
   PaneResizeHandle,
   Progress,
   PROPORTIONS_PREVIEW_CONTROLS_RESERVE_PX,
@@ -16,6 +17,7 @@ import {
   PROPORTIONS_PREVIEW_MIN_WIDTH,
   Switch,
   Tabs,
+  Tooltip,
   type Status,
 } from "../../ui";
 import type { ProfileEpoch } from "../../store";
@@ -31,12 +33,16 @@ import type {
 } from "./liveProportions";
 
 export interface BodyProportionsAutoPageProps extends CalibrationPageProps {
+  showGameOffsets?: boolean;
   gameOffsetsActive?: boolean;
   autobone?: AutoBoneState | null;
   heightMetres?: number | null;
   /** Resolved ankle-to-floor offset (FOOT_DISTANCE) added to leg estimates for floor-relative Hip/Knee heights. */
   footDistanceMetres?: number | null;
   skeletonSlot?: JSX.Element | (() => JSX.Element);
+  skeletonMesh?: boolean;
+  onResetCamera?: () => void;
+  onToggleSkeletonMesh?: () => void;
   onStartAutoBone?: (event: { preserveUserHeight: boolean; epoch: ProfileEpoch | null }) => void | Promise<void>;
   onFinishAutoBone?: (jobId: number) => void | Promise<void>;
   onCancelAutoBone?: (jobId: number) => void | Promise<void>;
@@ -117,9 +123,12 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
   const appliedFeedback = signal(false);
   const detailsOpen = signal(false);
   const fullResetPending = signal(false);
+  const previewCollapsedCompact = signal(false);
   const action = createCalibrationAction();
   const t = (key: string, args?: Readonly<Record<string, string | number>>) => props.store.t(key, args);
   const isStandalone = () => props.alonePage ?? !props.onNext;
+  const showGameOffsets = () => props.showGameOffsets ?? isStandalone();
+  const heightReadout = computed(() => (props.heightMetres == null ? "--" : `${fmtCm(props.heightMetres)} ${t("unit-cm")}`));
   const dockedLayout = computed(() => windowSize().width >= 1024);
   let previewOnLeft = false;
   const previewPane = createResizablePaneWidth({
@@ -410,18 +419,20 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
               label={t("calibration-autobone-start")}
               onPress={startRecording}
             />
-            <Button
-              testID="autobone-full-reset"
-              size="sm"
-              variant="secondary"
-              icon={fullResetCountdown.counting() ? undefined : "reset"}
-              class={fullResetCountdown.counting() ? "border-2 border-ring" : undefined}
-              accessibilityLabel={t("reset-full")}
-              label={fullResetCountdown.counting() ? `${fullResetCountdown.counting()!.secondsLeft}s` : t("reset-full")}
-              busy={fullResetPending()}
-              disabled={fullResetPending() || action.busy() || (!fullResetCountdown.counting() && !!ab()?.readiness.busyOtherCalibration)}
-              onPress={runFullReset}
-            />
+            <If when={!props.skeletonSlot}>
+              <Button
+                testID="autobone-full-reset"
+                size="sm"
+                variant="secondary"
+                icon={fullResetCountdown.counting() ? undefined : "reset"}
+                class={fullResetCountdown.counting() ? "border-2 border-ring" : undefined}
+                accessibilityLabel={t("reset-full")}
+                label={fullResetCountdown.counting() ? `${fullResetCountdown.counting()!.secondsLeft}s` : t("reset-full")}
+                busy={fullResetPending()}
+                disabled={fullResetPending() || action.busy() || (!fullResetCountdown.counting() && !!ab()?.readiness.busyOtherCalibration)}
+                onPress={runFullReset}
+              />
+            </If>
           </View>
         </Card>
       </If>
@@ -750,7 +761,7 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
         <ProportionsWorkspaceBar
           active="auto"
           wizard={!isStandalone()}
-          includeGameOffsets={isStandalone()}
+          includeGameOffsets={showGameOffsets()}
           gameOffsetsActive={props.gameOffsetsActive}
           router={props.router}
           t={t}
@@ -774,6 +785,16 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
             badge={<Badge testID="autobone-beta-badge" status="warning" label={t("calibration-autobone-beta_badge")} />}
             description={phase() === "idle" ? t("calibration-autobone-intro") : undefined}
           >
+            <Button
+              testID="autobone-back-scaled"
+              size="sm"
+              variant="ghost"
+              icon="arrow-left"
+              class="self-start px-1 pointer-coarse:min-h-12"
+              disabled={locked()}
+              label={t("calibration-proportions-back-scaled")}
+              onPress={() => props.router.navigate("/onboarding/body-proportions/scaled", { alonePage: isStandalone() })}
+            />
             <View testID="autobone-beta-notice" class="flex-row items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2">
               <Icon name="alert-triangle" size={16} tone="warning-text" class="mt-0.5 shrink-0" />
               <Text class="min-w-0 flex-1 text-(length:--type-xs) leading-relaxed text-foreground">
@@ -796,6 +817,16 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
           >
             <Scroll class="min-h-0 flex-1" contentClass="w-full max-w-3xl self-center gap-5 p-4">
               <View class="gap-2">
+                <Button
+                  testID="autobone-back-scaled"
+                  size="sm"
+                  variant="ghost"
+                  icon="arrow-left"
+                  class="self-start px-1 pointer-coarse:min-h-12"
+                  disabled={locked()}
+                  label={t("calibration-proportions-back-scaled")}
+                  onPress={() => props.router.navigate("/onboarding/body-proportions/scaled", { alonePage: isStandalone() })}
+                />
                 <View class="flex-row flex-wrap items-center gap-2">
                   <Text role="header" class="text-(length:--type-xl) font-semibold text-foreground">
                     {t("onboarding-automatic_proportions-title")}
@@ -833,12 +864,48 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
             testID="auto-preview-pane"
             style={dockedLayout() ? { width: previewPane.width() } : undefined}
             class={`relative shrink-0 flex-col border-border bg-background ${
-              dockedLayout() ? "h-auto border-t-0" : "h-64 w-full border-t"
+              dockedLayout()
+                ? "h-auto border-t-0"
+                : previewCollapsedCompact()
+                  ? "h-auto w-full border-t"
+                  : "h-64 w-full border-t"
             }`}
           >
+            <View class="shrink-0 flex-row items-center gap-2 p-3">
+              <Button
+                testID="autobone-full-reset"
+                variant="secondary"
+                icon={fullResetCountdown.counting() ? undefined : "reset"}
+                class={`min-h-12 flex-1 rounded-lg ${fullResetCountdown.counting() ? "border-2 border-ring" : ""}`.trim()}
+                accessibilityLabel={t("reset-full")}
+                label={fullResetCountdown.counting() ? `${fullResetCountdown.counting()!.secondsLeft}s` : t("reset-full")}
+                busy={fullResetPending()}
+                disabled={fullResetPending() || action.busy() || (!fullResetCountdown.counting() && (phase() !== "idle" || !!ab()?.readiness.busyOtherCalibration))}
+                onPress={runFullReset}
+              />
+              <View class="min-h-12 items-center justify-center rounded-lg bg-secondary/80 px-3 py-2">
+                <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-skeleton")}</Text>
+                <Text style={{ numberOfLines: 1 }} class="text-(length:--type-base) font-bold tabular-nums text-foreground">
+                  {heightReadout()}
+                </Text>
+              </View>
+              <If when={!dockedLayout()}>
+                <IconButton
+                  testID="auto-toggle-preview-pane"
+                  size="sm"
+                  variant="secondary"
+                  icon={previewCollapsedCompact() ? "eye" : "eye-off"}
+                  accessibilityLabel={t(previewCollapsedCompact() ? "preview-enable_render" : "preview-disable_render")}
+                  onPress={() => {
+                    animatePane();
+                    previewCollapsedCompact.update((v) => !v);
+                  }}
+                />
+              </If>
+            </View>
             <If when={showBodyCheckTabs() ? bodyCheck ?? null : null}>
               {(ctrl) => (
-                <View class="shrink-0 border-b border-border px-3 py-2">
+                <View class="shrink-0 border-t border-border px-3 py-2">
                   <Tabs
                     testID="body-check-pane-tabs"
                     size="sm"
@@ -857,15 +924,38 @@ export function BodyProportionsAutoPage(props: BodyProportionsAutoPageProps) {
               )}
             </If>
             <If when={showDockedBodyCheck() ? bodyCheck ?? null : null} else={(
-              <View class="min-h-0 flex-1 bg-viewport">
-                {typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}
-              </View>
+              <If when={dockedLayout() || !previewCollapsedCompact()}>
+                <View class="relative min-h-0 flex-1 border-t border-border bg-viewport">
+                  {typeof props.skeletonSlot === "function" ? props.skeletonSlot() : props.skeletonSlot}
+                  <View class="absolute bottom-3 end-3 flex-row items-center gap-1.5">
+                    <If when={props.onResetCamera}>
+                      <IconButton
+                        testID="auto-reset-camera"
+                        size="sm" variant="secondary" icon="camera" class="rounded-full bg-secondary/90"
+                        accessibilityLabel={t("preview-reset_camera")}
+                        tooltip={<Tooltip label={t("preview-reset_camera")} />}
+                        onPress={() => props.onResetCamera?.()}
+                      />
+                    </If>
+                    <If when={props.onToggleSkeletonMesh}>
+                      <IconButton
+                        size="sm" variant="secondary" icon={props.skeletonMesh === false ? "activity" : "cube"}
+                        class="rounded-full bg-secondary/90"
+                        accessibilityLabel={t("preview-render_mode")}
+                        tooltip={<Tooltip label={t("preview-render_mode")} />}
+                        onPress={() => props.onToggleSkeletonMesh?.()}
+                      />
+                    </If>
+                  </View>
+                </View>
+              </If>
             )}>
               {(ctrl) => (
                 <BodyCheckPanel
                   controller={ctrl()}
                   showHeader={!showBodyCheckTabs()}
                   showHide={false}
+                  topBorder
                   onBeforeLayoutChange={animatePane}
                 />
               )}

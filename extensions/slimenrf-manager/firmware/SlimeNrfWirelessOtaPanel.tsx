@@ -98,7 +98,7 @@ type ReceiverGroup = {
 type TrackerSection = { version: string; buildDate: string; devices: Candidate[] };
 type Download = DownloadedFirmwareFile & { artifactUrl: string };
 type FileChoice = { path: string; download?: Download; artifact?: RemoteFirmwareArtifact };
-type Action = "single" | "batch" | "versions" | "auto" | "file" | RemoteFirmwareArtifact;
+type Action = "single" | "batch" | "auto" | "file" | RemoteFirmwareArtifact;
 
 const warningXsStyle = (): TextStyle => ({
   fontSize: token("type-xs"),
@@ -261,16 +261,16 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
     CardFooter,
     CardTitle,
     Checkbox,
+    Collapsible,
     IconButton,
     Input,
     Select,
-    Tabs,
     Tooltip,
   } = props.host.ui;
 
   const t: PluginTranslate = (key, args) => props.host.i18n.t(key, args);
   const wide = computed(() => windowSize().width >= 1024);
-  const compact = signal(false);
+  const moreSourcesOpen = signal(false);
   const workspaceState = props.workspaceState ?? createSlimeNrfFirmwareWorkspaceState();
   const { kind, selection: selected, submitting, channel, versions, version, artifacts, query, matching } = workspaceState;
   const metadata = computed(() => props.ctx.metadata ?? props.host.devices.deviceMetadata?.());
@@ -298,9 +298,11 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
   const problem = signal("");
   const warnings = signal<readonly string[]>([]);
   const action = signal<Action | null>(null);
+  const loadingCatalog = signal(false);
   const busy = computed(() => (submitting() ? "submitting" : action()));
-  const selectionLocked = computed(() => !!busy() && busy() !== "versions");
+  const selectionLocked = computed(() => Boolean(busy()));
   const downloads = signal<readonly Download[]>([]);
+  let catalogToken = 0;
   let downloadTarget: Candidate | undefined;
   let pending: Set<Candidate> | null = null;
   let consumed: string | null = null;
@@ -330,7 +332,7 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
     replaceSelection(next);
     downloads.set([]);
     warnings.set([]);
-    if (action() !== "versions") problem.set("");
+    problem.set("");
   }
 
   function switchKind(next: FirmwareUpdateKind) {
@@ -357,7 +359,7 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
       const current = selected();
       if (!initial && !current.size) return;
       const online = new Map((initial ? [initial] : devices).map((device) => [firmwareTargetKey(device), device]));
-      if (pending && action() !== "versions") {
+      if (pending) {
         for (const device of pending) {
           const live = online.get(firmwareTargetKey(device));
           if (!live || !sameFirmwareRoute(live, device)) pending.delete(device);
@@ -421,6 +423,7 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
   let disposed = false;
   cleanup(() => {
     disposed = true;
+    catalogToken += 1;
   });
 
   function finishReview(accepted: boolean) {
@@ -461,6 +464,8 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
   }
 
   function changeChannel(next: RemoteFirmwareChannel) {
+    catalogToken += 1;
+    loadingCatalog.set(false);
     channel.set(next);
     versions.set(null);
     version.set(null);
@@ -474,17 +479,17 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
     return firmwareFailureMessage(error instanceof Error ? error.message : String(error), t) || t("devices-fw-prepare-error");
   }
 
-  async function run(request: Action, work: (active: () => boolean) => Promise<void>) {
+  async function run(request: Action, work: (active: () => boolean) => Promise<void>, silentError = false) {
     if (busy()) return;
-    const tokenSet = new Set(request === "versions" ? [] : targets());
+    const tokenSet = new Set(targets());
     pending = tokenSet;
     const active = () => !disposed && tokenSet === pending;
     action.set(request);
-    problem.set("");
+    if (!silentError) problem.set("");
     try {
       await work(active);
     } catch (error) {
-      if (active()) problem.set(failure(error));
+      if (active() && !silentError) problem.set(failure(error));
     } finally {
       if (active()) {
         pending = null;
@@ -584,15 +589,51 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
     if (active()) artifacts.set(list);
   }
 
-  function checkVersions() {
-    void run("versions", async (active) => {
-      changeChannel(channel());
-      const list = await firmware.listRemoteVersions(channel());
+  async function runCatalog(work: (active: () => boolean) => Promise<void>, silentError = false) {
+    const token = ++catalogToken;
+    const active = () => !disposed && token === catalogToken;
+    loadingCatalog.set(true);
+    if (!silentError) problem.set("");
+    try {
+      await work(active);
+    } catch (error) {
+      if (active() && !silentError) problem.set(failure(error));
+    } finally {
+      if (active()) loadingCatalog.set(false);
+    }
+  }
+
+  function checkVersions(silentError = false) {
+    const currentChannel = channel();
+    changeChannel(currentChannel);
+    void runCatalog(async (active) => {
+      const list = await firmware.listRemoteVersions(currentChannel);
       if (!active()) return;
       versions.set(list);
       if (list.length) await loadFiles(list[0], active);
-    });
+    }, silentError);
   }
+
+  const hasOtherWirelessCandidates = computed(() =>
+    (firmware.candidates() ?? []).some((device) => device.method === "espArduinoOta"),
+  );
+  const hideForOtherWireless = computed(() =>
+    !inventory().groups.length
+    && kind() === "application"
+    && !props.ctx.refreshing
+    && !problem()
+    && !review()
+    && hasOtherWirelessCandidates(),
+  );
+
+  let autoCheckedRelease = false;
+  effect(() => {
+    if (autoCheckedRelease || hideForOtherWireless() || versions() !== null || loadingCatalog() || channel() !== "release") return;
+    autoCheckedRelease = true;
+    queueMicrotask(() => {
+      if (!disposed) checkVersions(true);
+    });
+  });
 
   function download(file?: RemoteFirmwareArtifact) {
     const requested = file ? [file] : automatic();
@@ -809,7 +850,7 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
                 testID={inventory().groups.find((group) => group.wiredOnly)?.serial === serial ? "fw-show-opendfu" : `fw-show-opendfu-${serial}`}
                 size="sm"
                 class="pointer-coarse:min-h-12"
-                label={t("devices-fw-opendfu-open")}
+                label={t("devices-fw-switch-wired")}
                 onPress={() => props.ctx.onShowOpenDfu?.()}
               />
             </If>
@@ -833,21 +874,24 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
   }
 
   return (
-    <View class={`grid items-start gap-4 ${wide() ? "grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]" : "grid-cols-1"}`}>
-      <View testID="fw-wireless" class="min-w-0 gap-3" onLayout={({ bounds }) => compact.set(bounds.size.width < 440)}>
-        <CardTitle>{t("devices-fw-wireless")}</CardTitle>
-        <Tabs<FirmwareUpdateKind>
-          orientation={compact() ? "vertical" : "horizontal"}
-          value={kind()}
-          options={[
-            { value: "application", label: t("devices-fw-application"), disabled: !!busy(), testID: "fw-kind-application" },
-            { value: "bootloader", label: t("devices-fw-bootloader"), disabled: !!busy(), testID: "fw-kind-bootloader" },
-          ]}
-          onChange={({ value }) => switchKind(value)}
-        />
+    <If when={!hideForOtherWireless()}>
+      <View class={`grid items-start gap-4 ${wide() ? "grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]" : "grid-cols-1"}`}>
+      <View testID="fw-wireless" class="min-w-0 gap-3">
+        <CardTitle>{t("devices-fw-step-select-devices")}</CardTitle>
         <If when={kind() === "bootloader"}>
-          <View class="gap-1">
-            <Badge status="warning" label={t("devices-fw-caution")} />
+          <View class="gap-2 rounded-lg border border-border bg-secondary/40 p-3">
+            <View class="flex-row flex-wrap items-center justify-between gap-2">
+              <Badge status="warning" label={t("devices-fw-caution")} />
+              <Button
+                testID="fw-kind-application"
+                size="sm"
+                variant="secondary"
+                class="pointer-coarse:min-h-12"
+                disabled={!!busy()}
+                label={t("devices-fw-bootloader-back")}
+                onPress={() => switchKind("application")}
+              />
+            </View>
             <CardDescription>{t("devices-fw-boot-caution")}</CardDescription>
           </View>
         </If>
@@ -859,177 +903,210 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
         </Each>
       </View>
       <Card testID="fw-source" class="min-w-0 gap-3">
-          <CardTitle>{t("firmware_tool-select_source-firmware")}</CardTitle>
-          <If when={problem()}><Text testID="fw-wireless-error" class="text-destructive">{problem()}</Text></If>
-          <If when={warnings().length}>
-            <Text testID="fw-wireless-warnings" style={warningSmStyle()}>{warnings().join("\n")}</Text>
+        <View class="flex-row flex-wrap items-center justify-between gap-2">
+          <CardTitle>{t("devices-fw-step-choose-firmware")}</CardTitle>
+          <If when={version()}>
+            {(v) => <Badge status="info" label={t("devices-fw-latest-release", { version: v().name })} />}
           </If>
-          <If when={props.ctx.pickFirmwareFiles}>
-            <View class="flex-row flex-wrap gap-2 border-t border-border pt-3">
+        </View>
+        <If when={problem()}><Text testID="fw-wireless-error" role="alert" class="text-destructive">{problem()}</Text></If>
+        <If when={warnings().length}>
+          <Text testID="fw-wireless-warnings" style={warningSmStyle()}>{warnings().join("\n")}</Text>
+        </If>
+        <If when={!targets().length}>
+          <CardDescription>{t("devices-fw-select-first")}</CardDescription>
+        </If>
+        <If when={automatic().length > 0}>
+          <If when={manualImage()}><CardDescription>{automatic()[0]?.name}</CardDescription></If>
+          <Button
+            testID="fw-auto-download"
+            variant="primary"
+            class="pointer-coarse:min-h-12"
+            icon="download"
+            label={t("devices-fw-auto-download")}
+            accessibilityLabel={manualImage() ? `${t("devices-fw-auto-download")}: ${automatic()[0]?.name}` : t("devices-fw-auto-download")}
+            disabled={loadingCatalog() || !!busy()}
+            busy={busy() === "auto"}
+            onPress={() => download()}
+          />
+        </If>
+        <If when={versions() === null && loadingCatalog()}>
+          <CardDescription>{t("devices-fw-wired-release-loading")}</CardDescription>
+        </If>
+        <Each of={downloads()} key={(file) => file.path}>
+          {(file) => (
+            <View class="gap-1">
+              <Text class="font-medium" style={typeSmStyle()}>{file().name}</Text>
               <Button
-                testID="fw-local-single"
-                icon="folder"
-                class="pointer-coarse:min-h-12"
-                label={t("devices-fw-local-single")}
-                disabled={!!busy() || !targets().length || mixedBoards()}
-                busy={busy() === "single"}
-                onPress={() => local(false)}
-              />
-              <If when={kind() === "application"}>
-                <Button
-                  testID="fw-local-batch"
-                  class="pointer-coarse:min-h-12"
-                  label={t("devices-fw-local-batch")}
-                  disabled={!!busy() || !targets().length}
-                  busy={busy() === "batch"}
-                  onPress={() => local(true)}
-                />
-              </If>
-              <If when={mixedBoards()}><CardDescription>{t("devices-fw-mixed")}</CardDescription></If>
-            </View>
-          </If>
-          <View class="gap-2 border-t border-border pt-3">
-            <Text class="font-medium" style={typeSmStyle()}>{t("devices-fw-channel")}</Text>
-            <View class="flex-row flex-wrap items-center gap-2">
-              <Select
-                testID="fw-channel"
-                class="min-w-40 flex-1"
-                accessibilityLabel={t("devices-fw-channel")}
-                value={channel()}
-                disabled={!!busy()}
-                items={channels().map((value) => ({ value, title: t(`devices-fw-channel-${value}`) }))}
-                onChange={({ value }) => {
-                  const next = channels().find((option) => option === value);
-                  if (next && next !== channel()) changeChannel(next);
+                testID={`fw-use-${file().name}`}
+                class="self-start pointer-coarse:min-h-12"
+                label={t("devices-fw-use-file")}
+                accessibilityLabel={`${t("devices-fw-use-file")}: ${file().name}`}
+                disabled={!!busy() || targets().length !== 1}
+                onPress={() => {
+                  void run("file", (active) => prepare([{ path: file().path, download: file() }], false, active));
                 }}
               />
-              <Button
-                testID="fw-versions-check"
-                class="pointer-coarse:min-h-12"
-                label={t("devices-fw-check")}
-                disabled={!!busy()}
-                busy={busy() === "versions"}
-                onPress={checkVersions}
-              />
             </View>
-            <If when={versions()?.length === 0}><CardDescription>{t("devices-fw-no-versions")}</CardDescription></If>
-            <If when={version()}>
-              <CardDescription>{t("devices-fw-version")}</CardDescription>
-              <Select
-                testID="fw-version"
-                accessibilityLabel={t("devices-fw-version")}
-                value={String(version()?.id)}
-                disabled={!!busy()}
-                items={(versions() ?? []).map((item, index) => ({
-                  value: String(item.id),
-                  title: [item.name, item.publishedAt?.slice(0, 10), index === 0 && t("firmware_tool-select_source-latest")]
-                    .filter(Boolean)
-                    .join(" · "),
-                }))}
-                onChange={({ value }) => {
-                  const next = versions()?.find((item) => String(item.id) === value);
-                  if (next) void run("versions", (active) => loadFiles(next, active));
-                }}
-              />
-            </If>
-            <If when={artifacts()}>
-              <If when={!targets().length}><CardDescription>{t("devices-fw-select-first")}</CardDescription></If>
-              <If when={automatic().length > 0}>
-                <If when={manualImage()}><CardDescription>{automatic()[0]?.name}</CardDescription></If>
+          )}
+        </Each>
+        <Collapsible
+          open={moreSourcesOpen()}
+          onOpenChange={(event) => moreSourcesOpen.set(event.open)}
+          label={t("devices-fw-more-sources")}
+          class="border-t border-border pt-2"
+        >
+          <View testID="fw-wireless-more-sources-content" class="gap-3">
+            <If when={props.ctx.pickFirmwareFiles}>
+              <View class="flex-row flex-wrap gap-2">
                 <Button
-                  testID="fw-auto-download"
+                  testID="fw-local-single"
+                  icon="folder"
                   class="pointer-coarse:min-h-12"
-                  icon="download"
-                  label={t("devices-fw-auto-download")}
-                  accessibilityLabel={manualImage() ? `${t("devices-fw-auto-download")}: ${automatic()[0]?.name}` : t("devices-fw-auto-download")}
-                  disabled={!!busy()}
-                  busy={busy() === "auto"}
-                  onPress={() => download()}
+                  label={t("devices-fw-local-single")}
+                  disabled={!!busy() || !targets().length || mixedBoards()}
+                  busy={busy() === "single"}
+                  onPress={() => local(false)}
                 />
-              </If>
-              <Input
-                testID="fw-search"
-                class="pointer-coarse:min-h-12"
-                value={query()}
-                accessibilityLabel={t("devices-fw-search")}
-                placeholder={t("devices-fw-search")}
-                autoCapitalize="none"
-                onChange={(event) => query.set(event.value)}
-              />
-              <Checkbox
-                testID="fw-matching"
-                class="pointer-coarse:min-h-12"
-                label={t("devices-fw-matching-boards")}
-                checked={matching()}
-                onChange={({ checked }) => matching.set(checked)}
-              />
-              <If when={visible().length > 0} else={<CardDescription>{t("devices-fw-no-files")}</CardDescription>}>
-                <Scroll testID="fw-artifact" class="max-h-80" contentClass="gap-2 p-1">
-                  <Each of={visible()} key={(entry) => entry.file.url}>
-                    {(entry, index) => {
-                      const matched = computed(
-                        () => entry().matches.length > 0
-                          && entry().matches.every((device) => selected().get(firmwareTargetKey(device))?.artifactUrl === entry().file.url),
-                      );
-                      const label = () => t(matched() ? "devices-fw-matched-label" : manualImage() ? "devices-fw-download" : "devices-fw-download-use");
-                      return (
-                        <View class="min-w-0 flex-row flex-wrap items-center gap-2 rounded-md border border-border bg-background/60 p-2.5">
-                          <View class="min-w-40 flex-1 gap-1">
-                            <Text class="font-medium text-foreground" style={typeSmStyle()}>{entry().file.name}</Text>
-                            <CardDescription>
-                              {entry().boards.join(", ") || t("devices-fw-unknown-board")} · {firmwareSize(entry().file.size)}
-                            </CardDescription>
-                          </View>
-                          <Button
-                            testID={index() === 0 ? "fw-download" : `fw-download-${index()}`}
-                            size="sm"
-                            icon={matched() ? "check" : "download"}
-                            class="ml-auto pointer-coarse:min-h-12"
-                            label={label()}
-                            accessibilityLabel={`${label()}: ${entry().file.name}`}
-                            disabled={!!busy() || !targets().length || matched()}
-                            busy={busy() === entry().file}
-                            onPress={() => download(entry().file)}
-                          />
-                        </View>
-                      );
-                    }}
-                  </Each>
-                </Scroll>
-              </If>
-            </If>
-            <Each of={downloads()} key={(file) => file.path}>
-              {(file) => (
-                <View class="gap-1">
-                  <Text class="font-medium" style={typeSmStyle()}>{file().name}</Text>
+                <If when={kind() === "application"}>
                   <Button
-                    testID={`fw-use-${file().name}`}
-                    class="self-start pointer-coarse:min-h-12"
-                    label={t("devices-fw-use-file")}
-                    accessibilityLabel={`${t("devices-fw-use-file")}: ${file().name}`}
-                    disabled={!!busy() || targets().length !== 1}
-                    onPress={() => {
-                      void run("file", (active) => prepare([{ path: file().path, download: file() }], false, active));
-                    }}
+                    testID="fw-local-batch"
+                    class="pointer-coarse:min-h-12"
+                    label={t("devices-fw-local-batch")}
+                    disabled={!!busy() || !targets().length}
+                    busy={busy() === "batch"}
+                    onPress={() => local(true)}
                   />
-                </View>
-              )}
-            </Each>
+                </If>
+                <If when={mixedBoards()}><CardDescription>{t("devices-fw-mixed")}</CardDescription></If>
+              </View>
+            </If>
+            <View class="gap-2 border-t border-border pt-3">
+              <Text class="font-medium" style={typeSmStyle()}>{t("devices-fw-channel")}</Text>
+              <View class="flex-row flex-wrap items-center gap-2">
+                <Select
+                  testID="fw-channel"
+                  class="min-w-40 flex-1"
+                  accessibilityLabel={t("devices-fw-channel")}
+                  value={channel()}
+                  disabled={loadingCatalog() || !!busy()}
+                  items={channels().map((value) => ({ value, title: t(`devices-fw-channel-${value}`) }))}
+                  onChange={({ value }) => {
+                    const next = channels().find((option) => option === value);
+                    if (next && next !== channel()) changeChannel(next);
+                  }}
+                />
+                <Button
+                  testID="fw-versions-check"
+                  class="pointer-coarse:min-h-12"
+                  label={t("devices-fw-check")}
+                  disabled={loadingCatalog() || !!busy()}
+                  busy={loadingCatalog()}
+                  onPress={() => checkVersions(false)}
+                />
+              </View>
+              <If when={versions()?.length === 0}><CardDescription>{t("devices-fw-no-versions")}</CardDescription></If>
+              <If when={version()}>
+                <CardDescription>{t("devices-fw-version")}</CardDescription>
+                <Select
+                  testID="fw-version"
+                  accessibilityLabel={t("devices-fw-version")}
+                  value={String(version()?.id)}
+                  disabled={loadingCatalog() || !!busy()}
+                  items={(versions() ?? []).map((item, index) => ({
+                    value: String(item.id),
+                    title: [item.name, item.publishedAt?.slice(0, 10), index === 0 && t("firmware_tool-select_source-latest")]
+                      .filter(Boolean)
+                      .join(" · "),
+                  }))}
+                  onChange={({ value }) => {
+                    const next = versions()?.find((item) => String(item.id) === value);
+                    if (next) void runCatalog((active) => loadFiles(next, active));
+                  }}
+                />
+              </If>
+              <If when={artifacts()}>
+                <Input
+                  testID="fw-search"
+                  class="pointer-coarse:min-h-12"
+                  value={query()}
+                  accessibilityLabel={t("devices-fw-search")}
+                  placeholder={t("devices-fw-search")}
+                  autoCapitalize="none"
+                  onChange={(event) => query.set(event.value)}
+                />
+                <Checkbox
+                  testID="fw-matching"
+                  class="pointer-coarse:min-h-12"
+                  label={t("devices-fw-matching-boards")}
+                  checked={matching()}
+                  onChange={({ checked }) => matching.set(checked)}
+                />
+                <If when={visible().length > 0} else={<CardDescription>{t("devices-fw-no-files")}</CardDescription>}>
+                  <Scroll testID="fw-artifact" class="max-h-80" contentClass="gap-2 p-1">
+                    <Each of={visible()} key={(entry) => entry.file.url}>
+                      {(entry, index) => {
+                        const matched = computed(
+                          () => entry().matches.length > 0
+                            && entry().matches.every((device) => selected().get(firmwareTargetKey(device))?.artifactUrl === entry().file.url),
+                        );
+                        const label = () => t(matched() ? "devices-fw-matched-label" : manualImage() ? "devices-fw-download" : "devices-fw-download-use");
+                        return (
+                          <View class="min-w-0 flex-row flex-wrap items-center gap-2 rounded-md border border-border bg-background/60 p-2.5">
+                            <View class="min-w-40 flex-1 gap-1">
+                              <Text class="font-medium text-foreground" style={typeSmStyle()}>{entry().file.name}</Text>
+                              <CardDescription>
+                                {entry().boards.join(", ") || t("devices-fw-unknown-board")} · {firmwareSize(entry().file.size)}
+                              </CardDescription>
+                            </View>
+                            <Button
+                              testID={index() === 0 ? "fw-download" : `fw-download-${index()}`}
+                              size="sm"
+                              icon={matched() ? "check" : "download"}
+                              class="ml-auto pointer-coarse:min-h-12"
+                              label={label()}
+                              accessibilityLabel={`${label()}: ${entry().file.name}`}
+                              disabled={loadingCatalog() || !!busy() || !targets().length || matched()}
+                              busy={busy() === entry().file}
+                              onPress={() => download(entry().file)}
+                            />
+                          </View>
+                        );
+                      }}
+                    </Each>
+                  </Scroll>
+                </If>
+              </If>
+            </View>
+            <If when={kind() === "application"}>
+              <View class="border-t border-border pt-3">
+                <Button
+                  testID="fw-kind-bootloader"
+                  size="sm"
+                  variant="warning"
+                  class="self-start pointer-coarse:min-h-12"
+                  disabled={!!busy()}
+                  label={t("devices-fw-bootloader-mode")}
+                  onPress={() => switchKind("bootloader")}
+                />
+              </View>
+            </If>
           </View>
-          <CardFooter class="justify-between">
-            <CardDescription testID="fw-ready" class="tabular-nums">
-              {t("devices-fw-ready", { ready: ready().length, selected: targets().length })}
-            </CardDescription>
-            <Button
-              testID="fw-wireless-review"
-              class="pointer-coarse:min-h-12"
-              variant="primary"
-              label={t("devices-fw-review")}
-              disabled={!!busy() || !ready().length || ready().length !== targets().length}
-              onPress={() => review.set(ready())}
-            />
-          </CardFooter>
-        </Card>
+        </Collapsible>
+        <CardFooter class="justify-between">
+          <CardDescription testID="fw-ready" class="tabular-nums">
+            {t("devices-fw-ready", { ready: ready().length, selected: targets().length })}
+          </CardDescription>
+          <Button
+            testID="fw-wireless-review"
+            class="pointer-coarse:min-h-12"
+            variant="primary"
+            label={t("devices-fw-review")}
+            disabled={!!busy() || !ready().length || ready().length !== targets().length}
+            onPress={() => review.set(ready())}
+          />
+        </CardFooter>
+      </Card>
       <If when={review()}>
         {(items) => (
           <FirmwareReviewDialog
@@ -1046,6 +1123,7 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
           />
         )}
       </If>
-    </View>
+      </View>
+    </If>
   );
 }

@@ -413,6 +413,11 @@ if (host.params.fixture) {
     if (stage === "applied") await app.waitFor("id:cal-stop", { state: "gone" });
     await app.waitFor(label);
   }
+  async function openAdvancedCal(app: Test.App) {
+    if (!app.shows("id:devices-cal-advanced-content")) {
+      await app.press("devices-cal-advanced-section");
+    }
+  }
   async function running(app: Test.App, phase: number, active: boolean, label: string, detail = 0) {
     await observe(app, { running: { phase, detail } }, label);
     expect(viewport(app).calibrationGuide.active).toBe(active);
@@ -423,6 +428,7 @@ if (host.params.fixture) {
     await app.waitFor("Chest · devices-cal-wireless");
     expect(app.shows("devices-cal-bias")).toBe(false);
     expect(app.shows("devices-cal-requires-usb")).toBe(true);
+    await openAdvancedCal(app);
     for (const guide of ["gyro", "mag", "accel"]) {
       await app.press(`devices-cal-${guide}`);
       await app.waitFor("label:preview-tracking");
@@ -450,6 +456,7 @@ if (host.params.fixture) {
     const app = await launch(390);
     await app.press("id:cal-target");
     await app.press("Hip · devices-cal-wireless");
+    await openAdvancedCal(app);
     await app.press("devices-cal-gyro");
     await app.press("id:cal-gyro-z");
     await enterNumber(app, "id:cal-revolutions", 9);
@@ -472,6 +479,7 @@ if (host.params.fixture) {
     await app.press("id:cal-target");
     await app.press("Hip · devices-cal-wireless");
     await app.press("id:cal-batch-board");
+    await openAdvancedCal(app);
     await app.press("devices-cal-gyro");
     await app.press("id:cal-gyro-y");
     await enterNumber(app, "id:cal-revolutions", 8);
@@ -580,6 +588,7 @@ if (host.params.fixture) {
 
   test("next axis releases the lease without starting, and retry waits for release before starting", async () => {
     const app = await launch();
+    await openAdvancedCal(app);
     await app.press("devices-cal-gyro");
     await app.press("id:cal-gyro-start");
     await app.host.send("observing", true);
@@ -613,6 +622,7 @@ if (host.params.fixture) {
 
   test("gyro calibration sends the selected PCB axis and turns, and preparing another axis does not start it", async () => {
     const app = await launch();
+    await openAdvancedCal(app);
     await app.press("devices-cal-gyro");
     expect(viewport(app)).toEqual({
       scene: "imu", trackerKey: "42:3", resetCamera: 0,
@@ -656,6 +666,7 @@ if (host.params.fixture) {
 
   test("gyro coverage survives remounts and completion uses the recorded goal, not the next request", async () => {
     const app = await launch();
+    await openAdvancedCal(app);
     await app.press("devices-cal-gyro");
     await app.press("id:cal-gyro-start");
     const event = { mode: "gyroAxis", covered: 10, total: 10, turns: 10, targetTurns: 10, rateDps: 0 } as const;
@@ -688,6 +699,7 @@ if (host.params.fixture) {
 
   test("both one turn and a hundred turns are valid gyro calibration requests", async () => {
     const app = await launch();
+    await openAdvancedCal(app);
     await app.press("devices-cal-gyro");
     await app.press("id:cal-gyro-x");
     for (const revolutions of [1, 100]) {
@@ -708,10 +720,10 @@ if (host.params.fixture) {
 
   test("manual gyro adjustments retain signed centidegrees and reset only on confirmation", async () => {
     const app = await launch();
+    await openAdvancedCal(app);
     await app.press("devices-cal-gyro");
-    expect(app.accessibility("label:devices-cal-manual-section")?.expanded).toBe(false);
-    expect(app.shows("id:cal-manual-apply")).toBe(false);
-    await app.press("devices-cal-manual-section");
+    expect(app.shows("devices-cal-manual-section")).toBe(true);
+    expect(app.shows("id:cal-manual-apply")).toBe(true);
     await enterNumber(app, "id:cal-manual-x", -15);
     await enterNumber(app, "id:cal-manual-y", 3);
     await enterNumber(app, "id:cal-manual-z", 0);
@@ -738,6 +750,7 @@ if (host.params.fixture) {
     });
     expect(app.shows("id:cal-batch-select-all")).toBe(false);
     expect(app.shows("id:cal-batch-clear")).toBe(false);
+    await openAdvancedCal(app);
     await app.press("devices-cal-gyro");
     expect(app.shows("devices-cal-manual-section")).toBe(false);
     expect(app.shows("id:cal-gyro-start")).toBe(false);
@@ -889,6 +902,7 @@ if (host.params.fixture) {
 
   test("temperature compensation, sampling and startup settings change independently without heating", async () => {
     const app = await launch();
+    await openAdvancedCal(app);
     await app.press("devices-cal-tcal");
     expect(app.shows("devices-cal-write-only")).toBe(true);
     const settings = ["compensation", "autoSampling", "onBoot"];
@@ -916,6 +930,7 @@ if (host.params.fixture) {
 
   test("heated T-Cal requires explicit confirmation even after a cancelled attempt", async () => {
     const app = await launch();
+    await openAdvancedCal(app);
     await app.press("devices-cal-tcal");
     app.onDialog(() => "devices-cal-cancel");
     await app.press("id:cal-heat");
@@ -931,6 +946,7 @@ if (host.params.fixture) {
     const app = await launch();
     await app.press("id:cal-target");
     await app.press("Board · devices-cal-usb");
+    await openAdvancedCal(app);
     await app.press("devices-cal-tcal");
     await app.press("id:cal-read-curve");
     await app.waitFor("20–30 °C, 3 samples");
@@ -949,6 +965,7 @@ if (host.params.fixture) {
     const app = await launch();
     await app.press("id:cal-target");
     await app.press("Board · devices-cal-usb");
+    await openAdvancedCal(app);
     await app.press("devices-cal-tcal");
     await app.press("id:cal-read-curve");
     await app.waitFor("20–30 °C, 3 samples");
@@ -997,6 +1014,7 @@ if (host.params.fixture) {
     expect(viewport(app).calibrationGuide).toMatchObject({ resetToken: 2, active: true });
     await app.press("devices-cal-mag");
     expect(viewport(app).calibrationGuide).toEqual({ mode: "magSphere", sessionKey: guide.sessionKey, resetToken: 0, active: false });
+    await openAdvancedCal(app);
     await app.press("devices-cal-gyro");
     expect(viewport(app).calibrationGuide).toMatchObject({ mode: "gyroAxis", resetToken: 0, active: false });
     await app.press("devices-cal-accel");
@@ -1324,6 +1342,12 @@ if (host.params.fixture) {
 
   test("reset clears only the confirmed scope on the selected tracker", async () => {
     const app = await launch();
+    expect(app.shows("devices-cal-zro")).toBe(true);
+    expect(app.shows("devices-cal-accel")).toBe(true);
+    expect(app.shows("devices-cal-mag")).toBe(true);
+    expect(app.shows("id:devices-cal-advanced-content")).toBe(false);
+    await openAdvancedCal(app);
+    expect(app.shows("id:devices-cal-advanced-content")).toBe(true);
     await app.press("devices-cal-reset");
     await app.press("id:cal-reset-zro");
     expect(sent(app, "action")).toEqual([]);

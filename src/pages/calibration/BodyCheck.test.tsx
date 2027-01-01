@@ -160,6 +160,10 @@ test("the probe uses the selected joint and holds typed contact offsets to the c
   expect(app.shows(`text:${message("knee", { side: "Left" })}`)).toBe(true);
   await app.press("id:body-check-target");
   await app.press(`role:option[${message("hip", { side: "Right" })}]`);
+  expect(app.shows("id:body-check-tip-Z")).toBe(false);
+  if (app.layout("id:body-check-tip-offset")!.clipped) await app.scroll("id:body-check-scroll", 1200);
+  await app.press("id:body-check-tip-offset");
+  await app.waitFor("id:body-check-tip-Z");
   if (app.layout("id:body-check-tip-Z")!.clipped) await app.scroll("id:body-check-scroll", 1200);
   await app.type("id:body-check-tip-Z", "25");
   await app.submit("id:body-check-tip-Z");

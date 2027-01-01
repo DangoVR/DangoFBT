@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, ErrorBoundary, Scroll, signal, Text, untracked, View, windowSize, type ScrollRef, type ViewRef, type ViewStyle } from "nsh";
+import { cleanup, computed, effect, ErrorBoundary, LayoutAnimation, reduceMotion, Scroll, signal, Text, untracked, View, type ScrollRef, type ViewRef } from "nsh";
 import { FileDialog } from "nsh/desktop";
 import { getPlatformCapabilities } from "../../lib/platformCapabilities";
 import {
@@ -15,11 +15,11 @@ import type {
   UnifiedFirmwareJob,
 } from "../../store/deviceManagement";
 import { persistentTrackerId, type DeviceMetadata, type TrackerSummary, type Translate } from "../../store/types";
-import { Badge, Button, Card, CardDescription, CardTitle, Icon, Progress } from "../../ui";
+import { Badge, Button, Card, CardDescription, CardTitle, Icon, Progress, Tabs } from "../../ui";
 import { firmwareFailureMessage, firmwareMethodLabel, firmwareSize, firmwareTargetId } from "./FirmwareReviewDialog";
 import { WiredFlashPanel } from "./WiredFlashPanel";
 import { WirelessOtaPanel } from "./WirelessOtaPanel";
-import { createDevicesWorkspaceState, type FirmwareWorkspaceState } from "./workspaceState";
+import { createDevicesWorkspaceState, type FirmwareTransportMode, type FirmwareWorkspaceState } from "./workspaceState";
 
 export interface FirmwareTabProps {
   controller: DeviceManagementController;
@@ -167,24 +167,27 @@ function PluginFirmwarePanelErrorFallback(props: {
 
 export function FirmwareTab(props: FirmwareTabProps) {
   const capabilities = getPlatformCapabilities();
-  const wide = computed(() => windowSize().width >= 1024);
   const controller = props.controller;
   const workspaceState = props.workspaceState ?? createDevicesWorkspaceState().firmware;
   const refreshing = signal(false);
   const discoveryError = signal(false);
+  const historyState = signal<"auto" | "open" | "closed">("auto");
+  const userSelectedMode = signal(false);
   const needsPolling = () => controller.firmwareJobsStale() || controller.hasActiveFirmwareJobs();
   let polling = false;
   let tab: ScrollRef | undefined;
   let queue: ViewRef | undefined;
-  let wired: ViewRef | undefined;
-  let pendingWiredReveal = false;
-  function revealWired() {
-    if (wired) {
-      pendingWiredReveal = false;
-      wired.reveal({ animated: false });
-    } else {
-      pendingWiredReveal = true;
+
+  const canWired = () => capabilities.wiredUf2AndOpenDfu;
+  function switchMode(next: FirmwareTransportMode, explicit = true) {
+    if (!canWired()) return;
+    if (explicit) userSelectedMode.set(true);
+    if (workspaceState.mode() === next) return;
+    if (!reduceMotion()) {
+      LayoutAnimation.configureNext(LayoutAnimation.create(160, "easeInEaseOut", "opacity"));
     }
+    workspaceState.mode.set(next);
+    tab?.scrollTo({ y: 0, animated: false });
   }
   const hasEsbPlugin = computed(() => hasFirmwarePluginForMethod("esbOta"));
   const summaries = computed<ReadonlyMap<string, TrackerSummary>>((previous) => {
@@ -475,8 +478,11 @@ export function FirmwareTab(props: FirmwareTabProps) {
   effect(() => {
     const newest = controller.firmwareJobs().at(-1);
     if (newest && newest.id !== previousId && !finished(newest)) {
-      if (newest.candidate.method === "uf2Batch" && !unconfirmed(newest.state)) revealWired();
-      else tab?.scrollTo({ y: 0, animated: false });
+      if (newest.candidate.method === "uf2Batch" && !unconfirmed(newest.state)) {
+        switchMode("wired");
+      } else {
+        tab?.scrollTo({ y: 0, animated: false });
+      }
     }
     previousId = newest?.id;
   });
@@ -487,10 +493,21 @@ export function FirmwareTab(props: FirmwareTabProps) {
       revealed = null;
       return;
     }
-    if (id === revealed || !capabilities.wiredUf2AndOpenDfu || !queueLoaded() || refreshing()) return;
+    if (id === revealed || !queueLoaded() || refreshing()) return;
     const snapshot = controller.snapshot();
-    const connected = controller.firmwareCandidates().some(device =>
+    const normWifi = id.startsWith("udp:") ? id.slice(4).replace(/:\d+$/, "") : id;
+    const wiredCandidate = controller.firmwareCandidates().some(device =>
       isWiredMethod(device.method) && firmwareTargetId(device) === id);
+    const wirelessCandidate = controller.firmwareCandidates().some((device) => {
+      if (isWiredMethod(device.method)) return false;
+      const targetId = firmwareTargetId(device);
+      if (targetId === id) return true;
+      if (device.method === "espArduinoOta") {
+        if (targetId === normWifi) return true;
+        if ("tracker" in device.target && "wifiUdp" in device.target.tracker && device.target.tracker.wifiUdp.host === normWifi) return true;
+      }
+      return false;
+    });
     const directTracker = snapshot?.trackers.some(row =>
       row.persistentId === id && row.target && "directSerial" in row.target);
     const untrackedWired = snapshot?.untrackedDevices.some(row =>
@@ -499,60 +516,89 @@ export function FirmwareTab(props: FirmwareTabProps) {
       (rx.serial === id || (Boolean(rx.dongleId) && rx.dongleId === id))
       && typeof rx.capabilities?.firmwareUpdate === "object"
       && "wiredOnly" in rx.capabilities.firmwareUpdate);
-    if (connected || directTracker || untrackedWired || wiredOnlyReceiver) {
-      revealWired();
+    if (canWired() && (wiredCandidate || directTracker || untrackedWired || wiredOnlyReceiver)) {
+      switchMode("wired");
       revealed = id;
-      untracked(() => props.onInitialTargetConsumed?.());
+      if (!wiredCandidate) {
+        untracked(() => props.onInitialTargetConsumed?.());
+      }
+    } else if (wirelessCandidate || wirelessTrackers().has(id)) {
+      switchMode("wireless");
+      revealed = id;
     }
   });
 
   const pluginPanels = computed(() =>
     capabilities.wirelessDeviceManagement ? firmwarePluginPanels() : [],
   );
-  const showBottomQueue = computed(() => !queueAtTop() && visibleJobs().length > 0);
   const hasWireless = computed(() =>
     capabilities.wirelessDeviceManagement
     && (pluginPanels().length > 0
       || controller.firmwareCandidates().some((device) => device.method === "espArduinoOta")),
   );
-  const wirelessRow = computed(() => (queueAtTop() ? 2 : 1));
-  const wiredRow = computed(() => (queueAtTop() ? 1 : 0) + (hasWireless() ? 1 : 0) + 1);
-  const queueStyle = computed<ViewStyle>(() => {
-    if (queueAtTop()) return { gridColumn: 1, gridRow: 1 };
-    if (wide()) return { gridColumn: 2, gridRow: wiredRow() };
-    return { gridColumn: 1, gridRow: wiredRow() + 1 };
+  const activeMode = computed<FirmwareTransportMode>(() => {
+    if (!canWired()) return "wireless";
+    if (!userSelectedMode() && !hasWireless() && sleepingCount() === 0 && workspaceState.mode() === "wireless") {
+      return "wired";
+    }
+    return workspaceState.mode();
   });
-  const wirelessStyle = computed<ViewStyle>(() => ({
-    gridColumn: wide() && showBottomQueue() ? "1 / 3" : 1,
-    gridRow: wirelessRow(),
-  }));
-  const wiredStyle = computed<ViewStyle>(() => ({
-    gridColumn: 1,
-    gridRow: wiredRow(),
-  }));
+  const showQueue = computed<boolean>((previous) => {
+    if (visibleJobs().length === 0) return false;
+    if (queueAtTop()) return true;
+    const state = historyState();
+    if (state === "open") return true;
+    if (state === "closed") return false;
+    return Boolean(previous);
+  });
+  effect(() => {
+    if (queueAtTop()) historyState.set("auto");
+  });
+
+  function renderQueueCard() {
+    return (
+      <Card
+        testID="fw-queue"
+        class="min-w-0 gap-3"
+        style={{ gridRow: queueAtTop() ? 1 : 3 }}
+        ref={node => { queue = node; }}
+      >
+        <View class="flex-row flex-wrap items-center justify-between gap-2">
+          <CardTitle class="min-w-0 shrink">{props.t(queueAtTop() ? "devices-fw-active-title" : "firmware-update-queue_title")}</CardTitle>
+          <If when={hasFinished()}>
+            <Button testID="fw-queue-clear" size="sm" variant="ghost" class="pointer-coarse:min-h-12"
+              label={props.t("devices-fw-clear-finished")} onPress={clearFinished} />
+          </If>
+        </View>
+        <Each of={visibleJobs()} key={job => job.id}>
+          {(job) => <JobRow job={job()} label={labelFor(job().candidate)} controller={controller} t={props.t}
+            canReconcile={canReconcile(job())} sharedBatch={sharedBatch(job())} />}
+        </Each>
+      </Card>
+    );
+  }
 
   function renderWired() {
     if (!capabilities.wiredUf2AndOpenDfu) return (
-      <View testID="fw-desktop-note" class="min-w-0 flex-row items-start gap-2" style={wiredStyle()}>
+      <View testID="fw-desktop-note" class="min-w-0 flex-row items-start gap-2">
         <Icon name="info" tone="muted-foreground" size={18} />
         <CardDescription class="min-w-0 flex-1">{props.t("devices-fw-desktop")}</CardDescription>
       </View>
     );
     return (
-      <View
-        class="min-w-0"
-        style={wiredStyle()}
-        ref={node => {
-          wired = node;
-          if (node && pendingWiredReveal) {
-            pendingWiredReveal = false;
-            node.reveal({ animated: false });
-          }
-        }}
-      >
-        <WiredFlashPanel controller={controller} t={props.t} labelFor={labelFor} labelForTracker={labelForTracker} metadata={props.metadata}
-          pickFirmwareFiles={pickFiles} onOpenLegacySerialTool={props.onOpenLegacySerialTool} />
-      </View>
+      <WiredFlashPanel
+        controller={controller}
+        workspaceState={workspaceState}
+        active={activeMode() === "wired"}
+        initialTargetId={props.initialTargetId}
+        onInitialTargetConsumed={props.onInitialTargetConsumed}
+        t={props.t}
+        labelFor={labelFor}
+        labelForTracker={labelForTracker}
+        metadata={props.metadata}
+        pickFirmwareFiles={pickFiles}
+        onOpenLegacySerialTool={props.onOpenLegacySerialTool}
+      />
     );
   }
 
@@ -562,7 +608,7 @@ export function FirmwareTab(props: FirmwareTabProps) {
       get refreshing() { return refreshing(); },
       onRefreshReceiver: manualRefresh,
       get onShowOpenDfu() {
-        return capabilities.wiredUf2AndOpenDfu ? () => revealWired() : undefined;
+        return capabilities.wiredUf2AndOpenDfu ? () => switchMode("wired") : undefined;
       },
       get pickFirmwareFiles() {
         return capabilities.desktopFileDialogs || props.pickFirmwareFiles ? pickFiles : undefined;
@@ -586,72 +632,106 @@ export function FirmwareTab(props: FirmwareTabProps) {
   return (
     <Scroll testID="fw-tab" class="min-h-0 flex-1" ref={node => { tab = node; }}>
       <View class="w-full max-w-6xl self-center gap-4 p-4">
-        <View class="flex-row flex-wrap items-center justify-end gap-2">
-          <If when={!queueAtTop() && hasFinished()}>
-            <Button testID="fw-show-queue" size="sm" class="pointer-coarse:min-h-12" label={props.t("firmware-update-queue_title")}
-              onPress={() => queue?.reveal({ animated: false })} />
+        <View class="flex-row flex-wrap items-center justify-between gap-2">
+          <If when={canWired()} else={<View />}>
+            <Tabs<FirmwareTransportMode>
+              testID="fw-mode-tabs"
+              size={capabilities.isMobile ? "lg" : "md"}
+              value={activeMode()}
+              options={[
+                { value: "wireless", label: props.t("devices-fw-mode-wireless"), testID: "fw-mode-wireless" },
+                { value: "wired", label: props.t("devices-fw-mode-wired"), testID: "fw-mode-wired" },
+              ]}
+              onChange={({ value }) => switchMode(value)}
+            />
           </If>
-          <Button testID="fw-refresh" size="sm" class="pointer-coarse:min-h-12" variant="ghost" icon="refresh-cw"
-            label={props.t("device-firmware-refresh")} busy={refreshing()} onPress={() => manualRefresh(null)} />
-        </View>
-        <If when={sleepingCount() > 0}>
-          <View class="flex-row items-start gap-2 rounded-lg bg-primary/10 p-3">
-            <Icon name="moon" tone="primary" size={18} />
-            <Text testID="fw-sleeping" accessibilityLiveRegion="polite" class="min-w-0 flex-1 text-(length:--type-sm) text-foreground">
-              {props.t("devices-fw-sleeping", { count: sleepingCount() })}
-            </Text>
-          </View>
-        </If>
-        <If when={discoveryError() || controller.firmwareJobsStale()}><Text role="alert" class="text-destructive">{props.t("devices-fw-refresh-error")}</Text></If>
-        <View class={`grid items-start gap-4 ${wide() && showBottomQueue() ? "grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]" : "grid-cols-1"}`}>
-          <If when={visibleJobs().length > 0}>
-            <Card testID="fw-queue" class="min-w-0 gap-3" style={queueStyle()} ref={node => { queue = node; }}>
-              <View class="flex-row flex-wrap items-center justify-between gap-2">
-                <CardTitle class="min-w-0 shrink">{props.t(queueAtTop() ? "devices-fw-active-title" : "firmware-update-queue_title")}</CardTitle>
-                <If when={hasFinished()}>
-                  <Button testID="fw-queue-clear" size="sm" variant="ghost" class="pointer-coarse:min-h-12"
-                    label={props.t("devices-fw-clear-finished")} onPress={clearFinished} />
-                </If>
-              </View>
-              <Each of={visibleJobs()} key={job => job.id}>
-                {(job) => <JobRow job={job()} label={labelFor(job().candidate)} controller={controller} t={props.t}
-                  canReconcile={canReconcile(job())} sharedBatch={sharedBatch(job())} />}
-              </Each>
-            </Card>
-          </If>
-          <If when={capabilities.wirelessDeviceManagement}>
-            <View class={hasWireless() ? "min-w-0 gap-4" : "hidden"} style={hasWireless() ? wirelessStyle() : undefined}>
-              <If when={pluginPanels().length > 0}>
-                <Each of={pluginPanels()} key={panel => panel.id}>
-                  {(panel) => (
-                    <ErrorBoundary
-                      fallback={(error, reset) => (
-                        <PluginFirmwarePanelErrorFallback
-                          panelId={panel().id}
-                          error={error}
-                          onReset={reset}
-                          t={props.t}
-                        />
-                      )}
-                    >
-                      {() => panel().render(createPluginPanelContext())}
-                    </ErrorBoundary>
-                  )}
-                </Each>
-              </If>
-              <WirelessOtaPanel
-                controller={controller}
-                t={props.t}
-                labelFor={labelFor}
-                metadata={props.metadata}
-                velocityFor={props.velocityFor}
-                initialTargetId={props.initialTargetId}
-                onInitialTargetConsumed={props.onInitialTargetConsumed}
-                pickFirmwareFiles={capabilities.desktopFileDialogs || props.pickFirmwareFiles ? pickFiles : undefined}
+          <View class="flex-row flex-wrap items-center gap-2">
+            <If when={!queueAtTop() && hasFinished()}>
+              <Button
+                testID="fw-show-queue"
+                size="sm"
+                variant={showQueue() ? "secondary" : "ghost"}
+                class="pointer-coarse:min-h-12"
+                label={props.t("devices-fw-history", { count: visibleJobs().length })}
+                expanded={showQueue()}
+                onPress={() => {
+                  const nextOpen = !showQueue();
+                  historyState.set(nextOpen ? "open" : "closed");
+                  if (nextOpen) queue?.reveal({ animated: false });
+                }}
               />
+            </If>
+            <Button testID="fw-refresh" size="sm" class="pointer-coarse:min-h-12" variant="ghost" icon="refresh-cw"
+              label={props.t("device-firmware-refresh")} busy={refreshing()} onPress={() => manualRefresh(null)} />
+          </View>
+        </View>
+        <If when={discoveryError() || controller.firmwareJobsStale()}><Text role="alert" class="text-destructive">{props.t("devices-fw-refresh-error")}</Text></If>
+        <View class="grid grid-cols-1 items-start gap-4">
+          <If when={showQueue()}>
+            {renderQueueCard()}
+          </If>
+          <View class={activeMode() === "wireless" ? "min-w-0 gap-4" : "hidden"} style={{ gridRow: 2 }}>
+            <If when={sleepingCount() > 0}>
+              <View class="flex-row items-start gap-2 rounded-lg bg-primary/10 p-3">
+                <Icon name="moon" tone="primary" size={18} />
+                <Text testID="fw-sleeping" accessibilityLiveRegion="polite" class="min-w-0 flex-1 text-(length:--type-sm) text-foreground">
+                  {props.t("devices-fw-sleeping", { count: sleepingCount() })}
+                </Text>
+              </View>
+            </If>
+            <If when={capabilities.wirelessDeviceManagement}>
+              <View class={hasWireless() ? "min-w-0 gap-4" : "hidden"}>
+                <If when={pluginPanels().length > 0}>
+                  <Each of={pluginPanels()} key={panel => panel.id}>
+                    {(panel) => (
+                      <ErrorBoundary
+                        fallback={(error, reset) => (
+                          <PluginFirmwarePanelErrorFallback
+                            panelId={panel().id}
+                            error={error}
+                            onReset={reset}
+                            t={props.t}
+                          />
+                        )}
+                      >
+                        {() => panel().render(createPluginPanelContext())}
+                      </ErrorBoundary>
+                    )}
+                  </Each>
+                </If>
+                <WirelessOtaPanel
+                  controller={controller}
+                  t={props.t}
+                  labelFor={labelFor}
+                  metadata={props.metadata}
+                  velocityFor={props.velocityFor}
+                  initialTargetId={props.initialTargetId}
+                  onInitialTargetConsumed={props.onInitialTargetConsumed}
+                  pickFirmwareFiles={capabilities.desktopFileDialogs || props.pickFirmwareFiles ? pickFiles : undefined}
+                />
+              </View>
+            </If>
+            <If when={canWired() && !hasWireless() && sleepingCount() === 0}>
+              <Card testID="fw-wireless-empty" class="gap-2">
+                <CardDescription>{props.t("devices-fw-wireless-empty")}</CardDescription>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  class="self-start pointer-coarse:min-h-12"
+                  label={props.t("devices-fw-mode-wired")}
+                  onPress={() => switchMode("wired")}
+                />
+              </Card>
+            </If>
+            <If when={!canWired()}>
+              {renderWired()}
+            </If>
+          </View>
+          <If when={canWired()}>
+            <View class={activeMode() === "wired" ? "min-w-0" : "hidden"} style={{ gridRow: 2 }}>
+              {renderWired()}
             </View>
           </If>
-          {renderWired()}
         </View>
       </View>
     </Scroll>

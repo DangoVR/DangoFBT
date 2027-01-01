@@ -90,6 +90,7 @@ export function App(props: AppProps) {
             onDisableSteamVrHands={runtime.disableSteamVrHands}
             androidNotificationPermission={runtime.androidNotificationPermission}
             onRequestAndroidNotificationPermission={runtime.onRequestAndroidNotificationPermission}
+            onTriggerMountingCalibration={runtime.triggerHomeMountingCalibration}
           />
         )}
       >

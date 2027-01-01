@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import type { Bone, ProfileEpoch, Translate } from "../../store";
-import { Badge, Button, Checkbox, Dialog, Icon, NumberInput, Select, StatusDot, Switch, Toggle, type Status } from "../../ui";
+import { Badge, Button, Checkbox, Collapsible, Dialog, Icon, NumberInput, Select, StatusDot, Switch, Toggle, type Status } from "../../ui";
 
 const layerNames = ["physical", "game", "bindings"] as const;
 type Layer = typeof layerNames[number];
@@ -888,30 +888,8 @@ function BodyCheckBody(props: { controller: BodyCheckController }) {
           </View>
         </If>
 
-        <View class="gap-2 border-t border-border/60 pt-2.5">
-          <Text class="text-(length:--type-sm) font-medium text-foreground">{t("body-check-tip")}</Text>
-          <View class="flex-row flex-wrap gap-2">
-            <Each of={["X", "Y", "Z"]} key={(axis) => axis}>
-              {(axis, index) => (
-                <View class="min-w-24 flex-1 gap-1 pointer-coarse:min-w-36">
-                  <Text class="text-(length:--type-xs) text-muted-foreground">{axis()}</Text>
-                  <NumberInput
-                    testID={`body-check-tip-${axis()}`}
-                    size="sm"
-                    class="w-full"
-                    min={-20}
-                    max={20}
-                    step={0.5}
-                    accessibilityLabel={`${t("body-check-tip")} ${axis()}`}
-                    placeholder="0"
-                    defaultValue={ctrl.selection().tipCm[index()]}
-                    onChange={({ value }) => ctrl.setTip(index(), value)}
-                  />
-                </View>
-              )}
-            </Each>
-          </View>
-          <Text class="text-(length:--type-xs) text-muted-foreground">{t("body-check-axes")}</Text>
+        <View class="border-t border-border/60 pt-1.5">
+          <BodyCheckTipOffsetSection controller={ctrl} />
         </View>
 
         <View class="gap-1.5 border-t border-border/60 pt-2.5">
@@ -928,6 +906,54 @@ function BodyCheckBody(props: { controller: BodyCheckController }) {
         </View>
       </If>
     </>
+  );
+}
+
+function BodyCheckTipOffsetSection(props: { controller: BodyCheckController }) {
+  const open = signal(false);
+  const ctrl = props.controller;
+  const t = ctrl.t;
+  const tipSummary = computed(() => {
+    const tip = ctrl.selection().tipCm;
+    return tip.some((v) => Math.abs(v) > 1e-4) ? tip.join(", ") : null;
+  });
+  return (
+    <Collapsible
+      testID="body-check-tip-offset"
+      open={open()}
+      onOpenChange={({ open: next }) => open.set(next)}
+      label={t("body-check-tip-offset-section")}
+      summary={
+        <If when={tipSummary()}>
+          {(summary) => <Text class="text-(length:--type-xs) tabular-nums text-muted-foreground">{summary()}</Text>}
+        </If>
+      }
+    >
+      <View class="gap-2">
+        <View class="flex-row flex-wrap gap-2">
+          <Each of={["X", "Y", "Z"]} key={(axis) => axis}>
+            {(axis, index) => (
+              <View class="min-w-24 flex-1 gap-1 pointer-coarse:min-w-36">
+                <Text class="text-(length:--type-xs) text-muted-foreground">{axis()}</Text>
+                <NumberInput
+                  testID={`body-check-tip-${axis()}`}
+                  size="sm"
+                  class="w-full"
+                  min={-20}
+                  max={20}
+                  step={0.5}
+                  accessibilityLabel={`${t("body-check-tip")} ${axis()}`}
+                  placeholder="0"
+                  defaultValue={ctrl.selection().tipCm[index()]}
+                  onChange={({ value }) => ctrl.setTip(index(), value)}
+                />
+              </View>
+            )}
+          </Each>
+        </View>
+        <Text class="text-(length:--type-xs) text-muted-foreground">{t("body-check-axes")}</Text>
+      </View>
+    </Collapsible>
   );
 }
 

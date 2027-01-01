@@ -225,6 +225,29 @@ export function SensorCalibrationGuides(props: SensorCalibrationGuidesProps) {
   const workspace = props.workspaceState ?? createCalibrationWorkspaceState();
   const mountId = ++nextGuideOwnerId;
   const open = workspace.openSection;
+  const advancedCalOpen = signal(false);
+  effect(() => {
+    const section = open();
+    if (section === "gyro" || section === "tcal" || section === "reset") {
+      advancedCalOpen.set(true);
+    }
+    const active = props.devices.calibration.active();
+    if (
+      active
+      && sameTarget(active.target, props.target)
+      && (active.kind === "tcalHeated" || typeof active.kind === "object")
+    ) {
+      advancedCalOpen.set(true);
+    }
+  });
+  const hasAdvancedTools = computed(() =>
+    caps().gyroSensAuto === "available"
+    || caps().gyroSensManual === "available"
+    || caps().tcalSettings === "available"
+    || caps().tcalHeat === "available"
+    || canRead()
+    || resettable().length > 0,
+  );
   const pending = signal(false);
   const savedCoverage = workspace.coverage;
   const feedback = signal<(Feedback & { guide: Guide | null }) | null>(null);
@@ -235,7 +258,6 @@ export function SensorCalibrationGuides(props: SensorCalibrationGuidesProps) {
     return integer(value, 1, 100) ? value : previous ?? defaultTurns;
   });
   const axisLabel = (key: SensorAxis) => props.t("devices-cal-curve-axis", { axis: key.toUpperCase() });
-  const manualOpen = signal(false);
   const offsets = {
     x: signal<number | null>(0),
     y: signal<number | null>(0),
@@ -777,7 +799,12 @@ export function SensorCalibrationGuides(props: SensorCalibrationGuidesProps) {
   }
 
   return (
-    <View class="gap-1">
+    <View class="gap-2">
+      <If when={caps().zro === "available" || caps().accel18pose === "available" || caps().magToggle === "available" || caps().magOnline === "available" || caps().magCal === "available"}>
+        <Text role="header" class="text-xs font-semibold text-muted-foreground">
+          {props.t("devices-cal-recommended-section")}
+        </Text>
+      </If>
       <If when={caps().zro === "available"}>
         <Section id="zro" label={props.t("devices-cal-zro")}>
           <CardDescription>{props.t("devices-cal-still")}</CardDescription>
@@ -802,83 +829,6 @@ export function SensorCalibrationGuides(props: SensorCalibrationGuidesProps) {
             disabled={disabled("accel18Pose")}
             onPress={() => start("accel18Pose")}
           />
-        </Section>
-      </If>
-      <If when={caps().gyroSensAuto === "available" || caps().gyroSensManual === "available"}>
-        <Section
-          id="gyro"
-          label={props.t("devices-cal-gyro")}
-          mode={caps().gyroSensAuto === "available" ? "gyroAxis" : undefined}
-        >
-          <CardDescription>{props.t("devices-cal-board-axis")}</CardDescription>
-          <If when={caps().gyroSensAuto === "available"}>
-            <View class="flex-row flex-wrap items-center gap-2">
-              <Tabs<SensorAxis>
-                value={axis()}
-                onChange={(event) => axis.set(event.value)}
-                options={axes.map((key) => ({
-                  value: key,
-                  label: axisLabel(key),
-                  testID: `cal-gyro-${key}`,
-                  disabled: disabled(),
-                }))}
-              />
-              <Text>{props.t("devices-cal-revolutions")}</Text>
-              <NumberInput
-                testID="cal-revolutions"
-                class="w-36 pointer-coarse:min-h-12"
-                accessibilityLabel={props.t("devices-cal-revolutions")}
-                min={1}
-                max={100}
-                step={1}
-                value={turns()}
-                disabled={disabled()}
-                onChange={(event) => turns.set(event.value)}
-              />
-            </View>
-            <CardDescription>
-              {integer(turns(), 1, 100)
-                ? props.t("devices-cal-spin", { axis: axis().toUpperCase(), count: turns()! })
-                : props.t("devices-cal-turn-range")}
-            </CardDescription>
-            <View class="flex-row flex-wrap gap-2">
-              <Button
-                class="pointer-coarse:min-h-12"
-                testID="cal-gyro-start"
-                variant="primary"
-                label={startLabel("gyro")}
-                disabled={disabled("gyro") || !integer(turns(), 1, 100)}
-                onPress={() => start({ gyroSensitivity: { axis: axis(), revolutions: turns()! } })}
-              />
-              <If when={nextAxis()}>
-                {(next) => (
-                  <Button
-                    class="pointer-coarse:min-h-12"
-                    testID="cal-next-axis"
-                    label={props.t("devices-cal-next-axis", { axis: next().toUpperCase() })}
-                    disabled={disabled("gyro")}
-                    onPress={() =>
-                      run(async () => {
-                        axis.set(next());
-                      }, undefined, "gyro")
-                    }
-                  />
-                )}
-              </If>
-            </View>
-          </If>
-          <If when={caps().gyroSensManual === "available"}>
-            <If when={caps().gyroSensAuto === "available"} else={<ManualOffsets />}>
-              <Collapsible
-                label={props.t("devices-cal-manual-section")}
-                class="border-t border-border pt-2"
-                open={manualOpen()}
-                onOpenChange={(event) => manualOpen.set(event.open)}
-              >
-                <ManualOffsets />
-              </Collapsible>
-            </If>
-          </If>
         </Section>
       </If>
       <If
@@ -945,92 +895,178 @@ export function SensorCalibrationGuides(props: SensorCalibrationGuidesProps) {
           </If>
         </Section>
       </If>
-      <If when={caps().tcalSettings === "available" || caps().tcalHeat === "available" || canRead()}>
-        <Section id="tcal" label={props.t("devices-cal-tcal")}>
-          <If when={caps().tcalSettings === "available"}>
-            <Each of={settings} key={(setting) => setting}>
-              {(setting) => (
-                <Setting
-                  id={setting()}
-                  label={props.t(settingKeys[setting()])}
-                  testID={`cal-tcal-${setting()}`}
-                />
-              )}
-            </Each>
-            <CardDescription>{props.t("devices-cal-write-only")}</CardDescription>
-          </If>
-          <View class="flex-row flex-wrap gap-2">
-            <If when={canRead()}>
-              <Button
-                class="pointer-coarse:min-h-12"
-                testID="cal-read-curve"
-                label={props.t("devices-cal-read-curve")}
-                disabled={disabled()}
-                onPress={readCurve}
-              />
+      <If when={hasAdvancedTools()}>
+        <Collapsible
+          open={advancedCalOpen()}
+          onOpenChange={(event) => advancedCalOpen.set(event.open)}
+          label={props.t("devices-cal-advanced-section")}
+          class="mt-2 rounded-lg border border-border/80 bg-secondary/20 px-3 py-1"
+        >
+          <View testID="devices-cal-advanced-content" class="gap-1">
+            <If when={caps().gyroSensAuto === "available" || caps().gyroSensManual === "available"}>
+              <Section
+                id="gyro"
+                label={props.t("devices-cal-gyro")}
+                mode={caps().gyroSensAuto === "available" ? "gyroAxis" : undefined}
+              >
+                <CardDescription>{props.t("devices-cal-board-axis")}</CardDescription>
+                <If when={caps().gyroSensAuto === "available"}>
+                  <View class="flex-row flex-wrap items-center gap-2">
+                    <Tabs<SensorAxis>
+                      value={axis()}
+                      onChange={(event) => axis.set(event.value)}
+                      options={axes.map((key) => ({
+                        value: key,
+                        label: axisLabel(key),
+                        testID: `cal-gyro-${key}`,
+                        disabled: disabled(),
+                      }))}
+                    />
+                    <Text>{props.t("devices-cal-revolutions")}</Text>
+                    <NumberInput
+                      testID="cal-revolutions"
+                      class="w-36 pointer-coarse:min-h-12"
+                      accessibilityLabel={props.t("devices-cal-revolutions")}
+                      min={1}
+                      max={100}
+                      step={1}
+                      value={turns()}
+                      disabled={disabled()}
+                      onChange={(event) => turns.set(event.value)}
+                    />
+                  </View>
+                  <CardDescription>
+                    {integer(turns(), 1, 100)
+                      ? props.t("devices-cal-spin", { axis: axis().toUpperCase(), count: turns()! })
+                      : props.t("devices-cal-turn-range")}
+                  </CardDescription>
+                  <View class="flex-row flex-wrap gap-2">
+                    <Button
+                      class="pointer-coarse:min-h-12"
+                      testID="cal-gyro-start"
+                      variant="primary"
+                      label={startLabel("gyro")}
+                      disabled={disabled("gyro") || !integer(turns(), 1, 100)}
+                      onPress={() => start({ gyroSensitivity: { axis: axis(), revolutions: turns()! } })}
+                    />
+                    <If when={nextAxis()}>
+                      {(next) => (
+                        <Button
+                          class="pointer-coarse:min-h-12"
+                          testID="cal-next-axis"
+                          label={props.t("devices-cal-next-axis", { axis: next().toUpperCase() })}
+                          disabled={disabled("gyro")}
+                          onPress={() =>
+                            run(async () => {
+                              axis.set(next());
+                            }, undefined, "gyro")
+                          }
+                        />
+                      )}
+                    </If>
+                  </View>
+                </If>
+                <If when={caps().gyroSensManual === "available"}>
+                  <If when={caps().gyroSensAuto === "available"} else={<ManualOffsets />}>
+                    <View class="gap-2 border-t border-border pt-2">
+                      <Text class="font-medium text-foreground" style={typeSmStyle()}>
+                        {props.t("devices-cal-manual-section")}
+                      </Text>
+                      <ManualOffsets />
+                    </View>
+                  </If>
+                </If>
+              </Section>
             </If>
-            <If when={caps().tcalHeat === "available"}>
-              <Button
-                class="pointer-coarse:min-h-12"
-                testID="cal-heat"
-                variant="warning"
-                label={startLabel("tcalHeated")}
-                disabled={disabled("tcalHeated")}
-                onPress={() =>
-                  start("tcalHeated", {
-                    id: "heat",
-                    label: props.t("devices-cal-heat-confirm"),
-                    description: props.t("devices-cal-heat-warning"),
-                    available: () => caps().tcalHeat === "available",
-                  })
-                }
-              />
+            <If when={caps().tcalSettings === "available" || caps().tcalHeat === "available" || canRead()}>
+              <Section id="tcal" label={props.t("devices-cal-tcal")}>
+                <If when={caps().tcalSettings === "available"}>
+                  <Each of={settings} key={(setting) => setting}>
+                    {(setting) => (
+                      <Setting
+                        id={setting()}
+                        label={props.t(settingKeys[setting()])}
+                        testID={`cal-tcal-${setting()}`}
+                      />
+                    )}
+                  </Each>
+                  <CardDescription>{props.t("devices-cal-write-only")}</CardDescription>
+                </If>
+                <View class="flex-row flex-wrap gap-2">
+                  <If when={canRead()}>
+                    <Button
+                      class="pointer-coarse:min-h-12"
+                      testID="cal-read-curve"
+                      label={props.t("devices-cal-read-curve")}
+                      disabled={disabled()}
+                      onPress={readCurve}
+                    />
+                  </If>
+                  <If when={caps().tcalHeat === "available"}>
+                    <Button
+                      class="pointer-coarse:min-h-12"
+                      testID="cal-heat"
+                      variant="warning"
+                      label={startLabel("tcalHeated")}
+                      disabled={disabled("tcalHeated")}
+                      onPress={() =>
+                        start("tcalHeated", {
+                          id: "heat",
+                          label: props.t("devices-cal-heat-confirm"),
+                          description: props.t("devices-cal-heat-warning"),
+                          available: () => caps().tcalHeat === "available",
+                        })
+                      }
+                    />
+                  </If>
+                </View>
+                <If when={canRead() ? curve() : null}>
+                  {(dump) => (
+                    <ThermalCurveChart
+                      ui={props.ui}
+                      t={props.t}
+                      analysis={dump().analysis}
+                      disabled={disabled()}
+                      onExportSvg={props.saveSvgPath ? exportSvg : undefined}
+                    />
+                  )}
+                </If>
+              </Section>
+            </If>
+            <If when={resettable().length > 0}>
+              <Section id="reset" label={props.t("devices-cal-reset")}>
+                <View class="flex-row flex-wrap gap-1">
+                  <Each of={resettable()} key={(scope) => scope}>
+                    {(scope) => (
+                      <Checkbox
+                        class="pointer-coarse:min-h-12"
+                        testID={`cal-reset-${scope()}`}
+                        label={props.t(scopeKeys[scope()])}
+                        checked={selected().includes(scope())}
+                        disabled={disabled()}
+                        onChange={(event) =>
+                          selected.set(
+                            event.checked
+                              ? [...selected(), scope()]
+                              : selected().filter((item) => item !== scope()),
+                          )
+                        }
+                      />
+                    )}
+                  </Each>
+                </View>
+                <Button
+                  class="self-start pointer-coarse:min-h-12"
+                  variant="destructive"
+                  testID="cal-reset-confirm"
+                  label={props.t("devices-cal-reset-confirm")}
+                  disabled={disabled() || !resettable().some((scope) => selected().includes(scope))}
+                  onPress={reset}
+                />
+              </Section>
             </If>
           </View>
-          <If when={canRead() ? curve() : null}>
-            {(dump) => (
-              <ThermalCurveChart
-                ui={props.ui}
-                t={props.t}
-                analysis={dump().analysis}
-                disabled={disabled()}
-                onExportSvg={props.saveSvgPath ? exportSvg : undefined}
-              />
-            )}
-          </If>
-        </Section>
-      </If>
-      <If when={resettable().length > 0}>
-        <Section id="reset" label={props.t("devices-cal-reset")}>
-          <View class="flex-row flex-wrap gap-1">
-            <Each of={resettable()} key={(scope) => scope}>
-              {(scope) => (
-                <Checkbox
-                  class="pointer-coarse:min-h-12"
-                  testID={`cal-reset-${scope()}`}
-                  label={props.t(scopeKeys[scope()])}
-                  checked={selected().includes(scope())}
-                  disabled={disabled()}
-                  onChange={(event) =>
-                    selected.set(
-                      event.checked
-                        ? [...selected(), scope()]
-                        : selected().filter((item) => item !== scope()),
-                    )
-                  }
-                />
-              )}
-            </Each>
-          </View>
-          <Button
-            class="self-start pointer-coarse:min-h-12"
-            variant="destructive"
-            testID="cal-reset-confirm"
-            label={props.t("devices-cal-reset-confirm")}
-            disabled={disabled() || !resettable().some((scope) => selected().includes(scope))}
-            onPress={reset}
-          />
-        </Section>
+        </Collapsible>
       </If>
     </View>
   );

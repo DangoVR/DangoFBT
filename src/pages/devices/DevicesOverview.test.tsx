@@ -180,6 +180,11 @@ function Fixture() {
   const controller = createDeviceManagementController(bridge as DeviceManagementBridge);
   cleanup(controller.dispose);
   const visible = signal(true);
+  const returnContext = signal(
+    host.params.returnContext
+      ? { route: "/tracker/1/1" as const, label: String(host.params.returnContext) }
+      : null,
+  );
   const pluginContextsSeen: PluginTrackerContext[] = [];
   let pluginOwner: string | null = null;
   cleanup(() => {
@@ -365,6 +370,9 @@ function Fixture() {
         onOpenConsole={() => void record("console")} onOpenWifiConnect={() => void record("wifi")}
         onOpenRemoteReceivers={() => void record("remote")} onStartCalibrationFor={(id) => void record({ calibration: id })}
         onOpenFirmwareFor={(id) => void record({ firmware: id })}
+        returnContext={returnContext()}
+        onReturnToDetail={() => void record({ returnTo: returnContext()?.route })}
+        onDismissReturnContext={() => returnContext.set(null)}
         renderFirmware={() => <Text>Firmware content</Text>}
       />
     </If>
@@ -386,12 +394,22 @@ if (host.params.devicesFixture) {
     `id:devices-plugin-tracker-${SLIMENRF_EXTENSION_ID}.tracker-${name}-${id}`;
   const rxMaintAction = (action: string, serial = receiver.serial) =>
     `id:devices-plugin-rx-${SLIMENRF_EXTENSION_ID}.rx-${action}-${serial}`;
+  async function openBatchDialog(app: Testing.App, serial = receiver.serial) {
+    await app.press(`id:devices-more-${serial}`);
+    await app.press(rxMaintAction("batch-commands", serial));
+    await app.waitFor("id:receiver-batch-dialog");
+  }
+  async function openBatchAdvanced(app: Testing.App) {
+    if (!app.shows("id:batch-advanced-content")) {
+      await app.press("devices-batch-advanced-section");
+    }
+  }
 
   test("Custom SlimeNRF exposes only live command targets and confirms clearing pairings", async () => {
     const app = await workspace();
     await app.waitFor("Desk receiver");
     expect(app.shows("id:devices-beta-badge")).toBe(true);
-    expect(app.shows("id:devices-beta-notice")).toBe(true);
+    expect(app.shows("id:devices-beta-notice")).toBe(false);
     expect(app.shows("Left ankle")).toBe(true);
     expect(app.shows("1.4.8")).toBe(true);
     expect(app.shows("devices-family-custom")).toBe(true);
@@ -431,8 +449,8 @@ if (host.params.devicesFixture) {
     expect(app.shows("devices-identify-all 1")).toBe(true);
     expect(app.shows("devices-sleep-all 1")).toBe(true);
     for (const [row, awake] of [[paired, true], [other, false]] as const) {
+      expect(app.enabled(`id:devices-paired-identify-${row.persistentId}`)).toBe(awake);
       await app.press(`id:devices-paired-more-${row.persistentId}`);
-      expect(app.enabled(pairedPluginAction("identify", row.persistentId))).toBe(awake);
       expect(app.enabled(pairedPluginAction("sleep", row.persistentId))).toBe(awake);
       await app.keyboard.press("escape");
     }
@@ -478,8 +496,7 @@ if (host.params.devicesFixture) {
   test("Details follows engine keys while wireless commands also require a matching radio target", async () => {
     const app = await workspace();
     const details = `id:devices-tracker-details-${paired.persistentId}`;
-    const menu = `id:devices-paired-more-${paired.persistentId}`;
-    const identify = pairedPluginAction("identify", paired.persistentId);
+    const identify = `id:devices-paired-identify-${paired.persistentId}`;
     for (const rows of [[], [{ ...live, dongleId: "RX99" }]]) {
       await app.host.send("trackers", rows);
       expect(app.shows(details)).toBe(false);
@@ -489,9 +506,7 @@ if (host.params.devicesFixture) {
     await app.host.send("snapshot", { ...inventory, trackers: [{
       ...tracker, target: { wireless: { ...paired, receiverSerial: receiver.serial, slot: paired.slot + 1 } },
     }] });
-    await app.press(menu);
     expect(app.enabled(identify)).toBe(false);
-    await app.keyboard.press("escape");
     expect(app.enabled("id:devices-sleep-all-RX42")).toBe(false);
     await app.press(details);
     expect(commands(app)).toEqual([{ tracker: paired.persistentId }]);
@@ -515,8 +530,7 @@ if (host.params.devicesFixture) {
     expect(app.shows("devices-online-count 1")).toBe(true);
     await app.press("id:devices-details-RX42");
     await app.press(`id:devices-tracker-details-${persistentId}`);
-    await app.press(`id:devices-paired-more-${persistentId}`);
-    await app.press(pairedPluginAction("identify", persistentId));
+    await app.press(`id:devices-paired-identify-${persistentId}`);
     await app.press("id:devices-identify-all-RX42");
     expect(commands(app)).toEqual([
       { dongle: dongleId }, { tracker: persistentId }, { tracker: { target, action: "identify" } }, { targets: [target], action: "identify" },
@@ -553,8 +567,7 @@ if (host.params.devicesFixture) {
     expect(app.shows(feedback)).toBe(true);
     await app.clock!.runFor(1);
     expect(app.shows(feedback)).toBe(false);
-    await app.press(`id:devices-paired-more-${paired.persistentId}`);
-    await app.press(pairedPluginAction("identify", paired.persistentId));
+    await app.press(`id:devices-paired-identify-${paired.persistentId}`);
     expect(app.accessibility(feedback)?.role).toBe("alert");
     await app.clock!.runFor(5_000);
     expect(app.texts(feedback)).toEqual(["devices-error-timeout"]);
@@ -563,11 +576,10 @@ if (host.params.devicesFixture) {
     expect(app.shows(feedback)).toBe(false);
   });
 
-  test("Paired rows expose identify in menu, hide single-tracker unpair, and confirm sleep or shutdown by name", async () => {
+  test("Paired rows expose identify inline, hide single-tracker unpair, and confirm sleep or shutdown by name", async () => {
     const app = await workspace();
     const menu = `id:devices-paired-more-${paired.persistentId}`;
-    await app.press(menu);
-    await app.press(pairedPluginAction("identify", paired.persistentId));
+    await app.press(`id:devices-paired-identify-${paired.persistentId}`);
     expect(commands(app)).toEqual([{ tracker: { target: tracker.target, action: "identify" } }]);
     await app.press(menu);
     expect(app.shows(`id:devices-paired-unpair-${paired.persistentId}`)).toBe(false);
@@ -617,9 +629,10 @@ if (host.params.devicesFixture) {
     const app = await workspace();
     await app.host.send("snapshot", { ...inventory, trackers: [tracker, second] });
     await app.host.send("trackers", []);
-    await app.press("id:devices-batch-commands-RX42");
-    await app.waitFor("id:receiver-batch-dialog");
+    await openBatchDialog(app);
     expect(app.shows("id:batch-no-online")).toBe(true);
+    expect(app.shows("id:batch-advanced-content")).toBe(false);
+    await openBatchAdvanced(app);
     expect(app.shows("id:batch-test-mode-all-note")).toBe(true);
     expect(app.enabled("id:batch-test-mode-enable")).toBe(true);
     expect(app.enabled("id:batch-test-mode-disable")).toBe(true);
@@ -672,8 +685,7 @@ if (host.params.devicesFixture) {
     };
     await app.host.send("snapshot", { ...inventory, trackers: [tracker, magTracker] });
     await app.host.send("trackers", [live, otherLive]);
-    await app.press("id:devices-batch-commands-RX42");
-    await app.waitFor("id:receiver-batch-dialog");
+    await openBatchDialog(app);
 
     await app.press("id:batch-reset-zro");
     expect(app.shows("id:batch-reset-mag-eligible")).toBe(false);
@@ -701,8 +713,7 @@ if (host.params.devicesFixture) {
     const app = await workspace();
     await app.host.send("snapshot", { ...inventory, trackers: [tracker, second] });
     await app.host.send("trackers", [live, otherLive]);
-    await app.press("id:devices-batch-commands-RX42");
-    await app.waitFor("id:receiver-batch-dialog");
+    await openBatchDialog(app);
 
     // Deselect second tracker so custom selection contains only the first tracker.
     await app.press(`id:batch-target-${other.persistentId}`);
@@ -910,7 +921,7 @@ if (host.params.devicesFixture) {
   test("Only desktop developer mode can open and retain the developer tab", async () => {
     const app = await workspace();
     expect(app.shows("id:devices-tab-dev-tools")).toBe(false);
-    expect(app.shows("id:devices-overview >> id:devices-beta-notice")).toBe(true);
+    expect(app.shows("id:devices-beta-notice")).toBe(false);
     await app.press("id:devices-tab-calibration");
     expect(app.shows("id:devices-calibration")).toBe(true);
     expect(app.shows("id:devices-beta-notice")).toBe(false);
@@ -944,14 +955,14 @@ if (host.params.devicesFixture) {
       expect(menu.x).toBeGreaterThan(details.x);
       expect(menu.y + menu.height / 2).toBe(details.y + details.height / 2);
       const card = app.layout("id:devices-receiver-RX42")!;
-      for (const id of ["tracker-details", "paired-more"]) {
+      for (const id of ["paired-identify", "tracker-details", "paired-more"]) {
         const button = app.layout(`id:devices-${id}-${paired.persistentId}`)!;
         expect(button.x).toBeGreaterThanOrEqual(card.x);
         expect(button.x + button.width).toBeLessThan(card.x + card.width);
         expect(button.height).toBeGreaterThanOrEqual(48);
       }
       await app.press(`id:devices-paired-more-${paired.persistentId}`);
-      for (const id of ["identify", "sleep", "shutdown"]) {
+      for (const id of ["sleep", "shutdown"]) {
         const button = app.layout(pairedPluginAction(id, paired.persistentId))!;
         expect(button.clipped).toBe(false);
         expect(button.height).toBeGreaterThanOrEqual(48);
@@ -1817,11 +1828,11 @@ if (host.params.devicesFixture) {
     const app = await workspace();
     await app.host.send("trackers", [live, otherLive]);
     await app.host.send("snapshot", { receivers: [receiver], trackers: [tracker, second], untrackedDevices: [] });
-    await app.waitFor("id:devices-batch-commands-RX42");
+    await app.waitFor("id:devices-more-RX42");
 
-    await app.press("id:devices-batch-commands-RX42");
-    await app.waitFor("id:receiver-batch-dialog");
+    await openBatchDialog(app);
     await app.press(`id:batch-target-${other.persistentId}`);
+    await openBatchAdvanced(app);
     await app.press("id:batch-test-mode-tps-50");
     expect(app.accessibility(`id:batch-target-${other.persistentId}`)?.checked).toBe("false");
     expect(app.accessibility("id:batch-test-mode-tps-50")?.selected).toBe(true);
@@ -1875,18 +1886,15 @@ if (host.params.devicesFixture) {
 
   test("hot-reloading dev.dangovr.dangofbt.slimenrf during an open batch dialog disposes the old dialog and keeps a single replacement panel", async () => {
     const app = await workspace();
-    await app.waitFor("id:devices-batch-commands-RX42");
-    await app.press("id:devices-batch-commands-RX42");
-    await app.waitFor("id:receiver-batch-dialog");
+    await app.waitFor("id:devices-more-RX42");
+    await openBatchDialog(app);
 
     await app.host.send("hotReloadSlimeNrf", true);
     await app.waitUntil(() => !app.shows("id:receiver-batch-dialog"));
     expect(app.shows("id:slimenrf-rx-controls-RX42")).toBe(true);
-    expect(app.texts().filter((text) => text === "devices-batch-commands")).toEqual(["devices-batch-commands"]);
 
     // Replacement panel remains fully usable after hot-reload.
-    await app.press("id:devices-batch-commands-RX42");
-    await app.waitFor("id:receiver-batch-dialog");
+    await openBatchDialog(app);
   });
 
   test("hot-reloading dev.dangovr.dangofbt.slimenrf during receiver maintenance confirmation dispatches nothing and shows no false success feedback", async () => {
@@ -1958,5 +1966,23 @@ if (host.params.devicesFixture) {
     await app.press(menu);
     await app.waitFor(meowBtn);
     expect(app.enabled(meowBtn)).toBe(false);
+  });
+
+  test("Top bar groups remote receivers and serial console under More tools and shows return context bar", async () => {
+    const app = await workspace({ returnContext: "Left ankle" });
+    await app.waitFor("id:devices-return-bar");
+    expect(app.texts("id:devices-return-bar")[0]).toContain("Left ankle");
+    expect(app.shows("id:devices-remote")).toBe(false);
+    expect(app.shows("id:devices-console")).toBe(false);
+    await app.press("id:devices-more-tools");
+    await app.waitFor("id:devices-remote");
+    expect(app.shows("id:devices-console")).toBe(true);
+    await app.press("id:devices-remote");
+    await app.press("id:devices-more-tools");
+    await app.press("id:devices-console");
+    await app.press("id:devices-return-detail");
+    expect(commands(app)).toEqual(["remote", "console", { returnTo: "/tracker/1/1" }]);
+    await app.press("id:devices-return-dismiss");
+    expect(app.shows("id:devices-return-bar")).toBe(false);
   });
 }

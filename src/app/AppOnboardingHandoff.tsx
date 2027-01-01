@@ -142,6 +142,7 @@ export function renderOnboardingHandoff(
     case "/onboarding/body-proportions/auto":
       return (
         <BodyProportionsAutoPage
+          showGameOffsets={handoff.alonePage || handoff.showGameOffsets}
           gameOffsetsActive={gameOffsetsActive()}
           store={store}
           router={router}
@@ -156,7 +157,10 @@ export function renderOnboardingHandoff(
           fullResetDelayMs={() => resetDelaysMs().full}
           audio={audio}
           bodyCheckController={sharedBodyCheck}
-          skeletonSlot={() => renderSkeleton("default")}
+          skeletonSlot={() => renderSkeleton("default", scaledCameraReset)}
+          skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
+          onResetCamera={() => scaledCameraReset.set(scaledCameraReset() + 1)}
+          onToggleSkeletonMesh={toggleSkeletonMesh}
           previewWidth={settings?.values?.()?.proportionsPreviewWidth ?? PROPORTIONS_PREVIEW_DEFAULT_WIDTH}
           onPreviewWidthChange={settings?.set
             ? (width) => { void settings.set!("proportionsPreviewWidth", width, store.profileEpoch()); }
@@ -169,6 +173,7 @@ export function renderOnboardingHandoff(
     case "/onboarding/body-proportions/manual":
       return (
         <BodyProportionsManualPage
+          showGameOffsets={handoff.alonePage || handoff.showGameOffsets}
           gameOffsetsActive={gameOffsetsActive()}
           store={store}
           router={router}
@@ -202,6 +207,7 @@ export function renderOnboardingHandoff(
       return (
         <BodyProportionsGameOffsetsPage
           alonePage={handoff.alonePage}
+          showGameOffsets={handoff.alonePage || handoff.showGameOffsets}
           gameOffsetsActive={gameOffsetsActive()}
           store={store}
           router={router}

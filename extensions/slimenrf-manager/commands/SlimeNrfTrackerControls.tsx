@@ -32,7 +32,7 @@ export interface SlimeNrfTrackerControlsProps {
   host: DangoFbtPluginApi;
   persistentId: string;
   pluginId?: string;
-  magnetometer?: PluginTrackerMagnetometerState;
+  magnetometer?: PluginTrackerMagnetometerState | (() => PluginTrackerMagnetometerState | undefined);
   magState?: SlimeNrfMagState;
   onMagStateRelease?: () => void;
   isExtensionDisposed?: () => boolean;
@@ -129,7 +129,7 @@ interface SlimeNrfTrackerControlsBodyProps {
   target: FrozenTrackerTarget | null;
   capabilities: TrackerCapabilities;
   canSend: (command?: keyof RemoteTrackerCommands) => boolean;
-  magnetometer?: PluginTrackerMagnetometerState;
+  magnetometer?: PluginTrackerMagnetometerState | (() => PluginTrackerMagnetometerState | undefined);
   magState?: SlimeNrfMagState;
   onMagStateRelease?: () => void;
   isExtensionDisposed?: () => boolean;
@@ -174,15 +174,16 @@ function SlimeNrfTrackerControlsBody(props: SlimeNrfTrackerControlsBodyProps) {
   const canSleep = () => caps().power.womSleep && props.canSend("womSleep");
   const canShutdown = () => caps().power.shutdown && props.canSend("shutdown");
   const quick = computed(() =>
-    canCalibrate() || canUpdate() || canIdentify() || canSleep() || canShutdown(),
+    canCalibrate() || canUpdate() || canIdentify(),
   );
 
   const magAuto = () => cal().magOnline === "available" && props.canSend("magAuto");
   const tcalSettings = () => cal().tcalSettings === "available" && props.canSend("tcalSettings");
   const canTestMode = () => caps().debug.testMode && props.canSend("testMode");
   const canTdma = () => caps().debug.tdma && props.canSend("tdma");
+  const hasTimeout = computed(() => caps().power.womTimeout && props.canSend("womTimeout"));
   const hasWriteOnly = computed(() => magAuto() || tcalSettings());
-  const hasSettings = computed(() => hasWriteOnly() || canTestMode() || canTdma());
+  const hasSettings = computed(() => hasTimeout() || hasWriteOnly() || canTestMode() || canTdma());
 
   const trackerId = computed(() => props.persistentId);
   const settingsOpen = linkedSignal(() => {
@@ -204,7 +205,6 @@ function SlimeNrfTrackerControlsBody(props: SlimeNrfTrackerControlsBodyProps) {
     return null;
   });
 
-  const hasTimeout = computed(() => caps().power.womTimeout && props.canSend("womTimeout"));
   const more = signal(false);
   const choosingScopes = signal(false);
   const selected = signal<readonly CalibrationResetScope[]>([]);
@@ -229,7 +229,7 @@ function SlimeNrfTrackerControlsBody(props: SlimeNrfTrackerControlsBodyProps) {
     });
   }
 
-  const mag = () => props.magnetometer;
+  const mag = () => (typeof props.magnetometer === "function" ? props.magnetometer() : props.magnetometer);
   const showFirmwareMag = () => mag()?.control === "firmware";
   const canToggleMag = computed(() =>
     Boolean(
@@ -349,6 +349,22 @@ function SlimeNrfTrackerControlsBody(props: SlimeNrfTrackerControlsBodyProps) {
 
   const maintenance = [
     {
+      id: "sleep",
+      icon: "moon",
+      tone: "warning-text",
+      label: "devices-sleep",
+      warning: "devices-sleep-warning",
+      available: () => canSleep(),
+    },
+    {
+      id: "shutdown",
+      icon: "power",
+      tone: "destructive",
+      label: "devices-shutdown",
+      warning: "devices-shutdown-warning",
+      available: () => canShutdown(),
+    },
+    {
       id: "reboot",
       icon: "rotate-ccw",
       tone: "warning-text",
@@ -447,10 +463,12 @@ function SlimeNrfTrackerControlsBody(props: SlimeNrfTrackerControlsBodyProps) {
     }
     const command: TrackerAction = item.id === "dfu-uf2" || item.id === "dfu-ble"
       ? { enterDfu: { mode: item.id === "dfu-uf2" ? "uf2" : "ble" } }
-      : item.id;
+      : item.id === "sleep"
+        ? "enterWomSleep"
+        : item.id;
     void send(command, {
       label: item.id === "clearMagnetometerCalibration" ? t("devices-cal-clear-confirm") : labelFor(item),
-      warning: t(item.warning, { name: name() }),
+      warning: item.id === "shutdown" ? t(item.warning) : t(item.warning, { name: name() }),
       available: item.available,
     });
   }
@@ -605,36 +623,6 @@ function SlimeNrfTrackerControlsBody(props: SlimeNrfTrackerControlsBodyProps) {
                 onPress={() => props.host.devices.openFirmwareFor?.(props.persistentId)}
               />
             </If>
-            <If when={canSleep()}>
-              <Button
-                class={touch}
-                variant="warning"
-                icon="moon"
-                testID="tracker-sleep"
-                label={t("devices-sleep")}
-                disabled={disabled()}
-                onPress={() => void send("enterWomSleep", {
-                  label: t("devices-sleep"),
-                  warning: t("devices-sleep-warning", { name: name() }),
-                  available: canSleep,
-                })}
-              />
-            </If>
-            <If when={canShutdown()}>
-              <Button
-                class={touch}
-                variant="destructive"
-                icon="power"
-                testID="tracker-shutdown"
-                label={t("devices-shutdown")}
-                disabled={disabled()}
-                onPress={() => void send("shutdown", {
-                  label: t("devices-shutdown"),
-                  warning: t("devices-shutdown-warning"),
-                  available: canShutdown,
-                })}
-              />
-            </If>
           </View>
         </If>
 
@@ -714,51 +702,6 @@ function SlimeNrfTrackerControlsBody(props: SlimeNrfTrackerControlsBodyProps) {
           </View>
         </If>
 
-        <If when={hasTimeout()}>
-          <View class={`${controlRow} border-t border-border pt-3`}>
-            <Text class="font-medium text-card-foreground" style={typeSmStyle()}>
-              {t("devices-wom-minutes")}
-            </Text>
-            <NumberInput
-              testID="tracker-wom-minutes"
-              class="w-40 pointer-coarse:min-h-12"
-              accessibilityLabel={t("devices-wom-minutes")}
-              value={minutes()}
-              min={1}
-              max={35791}
-              step={1}
-              disabled={disabled()}
-              onChange={(event) => minutes.set(event.value)}
-            />
-            <Button
-              class={touch}
-              testID="tracker-wom-query"
-              label={t("devices-wom-query")}
-              disabled={disabled()}
-              onPress={() => void send("queryWomTimeout")}
-            />
-            <Button
-              class={touch}
-              testID="tracker-wom-set"
-              label={t("devices-wom-set")}
-              disabled={disabled() || !validMinutes()}
-              onPress={() => void send({ setWomTimeout: { minutes: minutes()! } })}
-            />
-            <Button
-              class={touch}
-              testID="tracker-wom-reset"
-              variant="ghost"
-              label={t("devices-wom-reset")}
-              disabled={disabled()}
-              onPress={() => void send("resetWomTimeout", {
-                label: t("devices-wom-reset"),
-                warning: t("devices-wom-reset-warning"),
-                available: hasTimeout,
-              })}
-            />
-          </View>
-        </If>
-
         <If when={hasSettings()}>
           <View class="border-t border-border pt-2" testID="tracker-write-only-settings">
             <Collapsible
@@ -766,17 +709,64 @@ function SlimeNrfTrackerControlsBody(props: SlimeNrfTrackerControlsBodyProps) {
               onOpenChange={(event) => settingsOpen.set(event.open)}
               label={t("devices-tracker-write-only-settings")}
             >
-              <If when={hasWriteOnly()}>
-                <CardDescription>{t("devices-cal-write-only-note")}</CardDescription>
-                <If when={magAuto()}><Setting id="mag" /></If>
-                <If when={tcalSettings()}>
-                  <Setting id="compensation" />
-                  <Setting id="autoSampling" />
-                  <Setting id="onBoot" />
+              <View class="gap-3">
+                <If when={hasTimeout()}>
+                  <View class={controlRow}>
+                    <Text class="font-medium text-card-foreground" style={typeSmStyle()}>
+                      {t("devices-wom-minutes")}
+                    </Text>
+                    <NumberInput
+                      testID="tracker-wom-minutes"
+                      class="w-40 pointer-coarse:min-h-12"
+                      accessibilityLabel={t("devices-wom-minutes")}
+                      value={minutes()}
+                      min={1}
+                      max={35791}
+                      step={1}
+                      disabled={disabled()}
+                      onChange={(event) => minutes.set(event.value)}
+                    />
+                    <Button
+                      class={touch}
+                      testID="tracker-wom-query"
+                      label={t("devices-wom-query")}
+                      disabled={disabled()}
+                      onPress={() => void send("queryWomTimeout")}
+                    />
+                    <Button
+                      class={touch}
+                      testID="tracker-wom-set"
+                      label={t("devices-wom-set")}
+                      disabled={disabled() || !validMinutes()}
+                      onPress={() => void send({ setWomTimeout: { minutes: minutes()! } })}
+                    />
+                    <Button
+                      class={touch}
+                      testID="tracker-wom-reset"
+                      variant="ghost"
+                      label={t("devices-wom-reset")}
+                      disabled={disabled()}
+                      onPress={() => void send("resetWomTimeout", {
+                        label: t("devices-wom-reset"),
+                        warning: t("devices-wom-reset-warning"),
+                        available: hasTimeout,
+                      })}
+                    />
+                  </View>
                 </If>
-              </If>
-              <If when={canTestMode()}>
-                <View class={`gap-2${hasWriteOnly() ? " border-t border-border pt-2" : ""}`}>
+                <If when={hasWriteOnly()}>
+                  <View class={hasTimeout() ? "gap-2 border-t border-border pt-2" : "gap-2"}>
+                    <CardDescription>{t("devices-cal-write-only-note")}</CardDescription>
+                    <If when={magAuto()}><Setting id="mag" /></If>
+                    <If when={tcalSettings()}>
+                      <Setting id="compensation" />
+                      <Setting id="autoSampling" />
+                      <Setting id="onBoot" />
+                    </If>
+                  </View>
+                </If>
+                <If when={canTestMode()}>
+                  <View class={`gap-2${hasTimeout() || hasWriteOnly() ? " border-t border-border pt-2" : ""}`}>
                   <View class="gap-0.5">
                     <Text class="font-medium text-card-foreground" style={typeSmStyle()}>
                       {t("devices-test-mode")}
@@ -848,7 +838,7 @@ function SlimeNrfTrackerControlsBody(props: SlimeNrfTrackerControlsBodyProps) {
                 </View>
               </If>
               <If when={canTdma()}>
-                <View class={`${controlRow}${hasWriteOnly() || canTestMode() ? " border-t border-border pt-2" : ""}`}>
+                <View class={`${controlRow}${hasTimeout() || hasWriteOnly() || canTestMode() ? " border-t border-border pt-2" : ""}`}>
                   <Text class="min-w-40 flex-1 font-medium text-card-foreground" style={typeSmStyle()}>
                     {t("devices-tdma")}
                   </Text>
@@ -893,6 +883,7 @@ function SlimeNrfTrackerControlsBody(props: SlimeNrfTrackerControlsBodyProps) {
                   </View>
                 </View>
               </If>
+              </View>
             </Collapsible>
           </View>
         </If>

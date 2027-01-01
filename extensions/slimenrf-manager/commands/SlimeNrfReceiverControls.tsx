@@ -23,6 +23,9 @@ export interface SlimeNrfReceiverControlsProps {
   receiver: ReceiverManagementSnapshot;
   host: DangoFbtPluginApi;
   pluginId?: string;
+  showBatchButton?: boolean;
+  externalBatchOpen?: () => boolean;
+  onExternalBatchClose?: () => void;
   isExtensionDisposed?: () => boolean;
 }
 
@@ -57,6 +60,11 @@ export function SlimeNrfReceiverControls(props: SlimeNrfReceiverControlsProps) {
     serial();
     return false;
   });
+  const effectiveBatchOpen = () => batchOpen() || Boolean(props.externalBatchOpen?.());
+  const closeBatch = () => {
+    batchOpen.set(false);
+    props.onExternalBatchClose?.();
+  };
   const pending = signal<string | null>(null);
   const feedback = signal<{ kind: "error" | "ok"; text: string } | null>(null);
 
@@ -117,7 +125,7 @@ export function SlimeNrfReceiverControls(props: SlimeNrfReceiverControlsProps) {
   const shutdownTargets = computed(() => collectTargets("shutdown"));
 
   const hasBatchCommands = () =>
-    rx().online && Object.values(caps().remoteTrackerCommands).some(Boolean);
+    (props.showBatchButton !== false) && rx().online && Object.values(caps().remoteTrackerCommands).some(Boolean);
   const canUpdate = () => {
     const fw = caps().firmwareUpdate;
     return Boolean(props.host.devices.openFirmwareFor) && typeof fw === "object" && "selfOta" in fw;
@@ -199,7 +207,7 @@ export function SlimeNrfReceiverControls(props: SlimeNrfReceiverControlsProps) {
   }
 
   return (
-    <If when={hasControls() || feedback() !== null}>
+    <If when={hasControls() || feedback() !== null || effectiveBatchOpen()}>
       <View testID={`slimenrf-rx-controls-${serial()}`} class="min-w-0 gap-2">
         <If when={hasControls()}>
           <View class={rowWrap}>
@@ -297,8 +305,8 @@ export function SlimeNrfReceiverControls(props: SlimeNrfReceiverControlsProps) {
         </If>
 
         <ReceiverBatchCommandsDialog
-          open={batchOpen()}
-          onClose={() => batchOpen.set(false)}
+          open={effectiveBatchOpen()}
+          onClose={closeBatch}
           receiver={rx()}
           receiverName={receiverName()}
           host={props.host}

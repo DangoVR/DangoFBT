@@ -26,7 +26,7 @@ import type { ProportionsUpdate } from "./BodyProportionsManualPage";
 import { BodyCheckActiveBar, BodyCheckDialog, BodyCheckPanel, type BodyCheckController } from "./BodyCheck";
 import { CalibrationError, createCalibrationAction, goBack, goNext, type CalibrationPageProps } from "./CalibrationLayout";
 import { ProportionsWorkspaceBar } from "./ProportionsWorkspaceBar";
-import { ProportionsSymptoms, type PhysicalTarget, type SymptomTarget } from "./ProportionsGuideSheetOrDialog";
+import type { PhysicalTarget, SymptomTarget } from "./ProportionsGuideSheetOrDialog";
 import { QuickLegMeasurePanel, type QuickMeasureEvaluation, type QuickMeasureSample, type QuickMeasureSampleResponse } from "./QuickLegMeasurePanel";
 
 export interface HeightCalibrationState {
@@ -162,7 +162,6 @@ function clampValue(value: number, min: number, max: number): number {
 export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps) {
   const unit = signal<Unit>("metric");
   const eyeDetailsOpen = signal(false);
-  const symptomsOpen = signal(false);
   const quickMeasureOpen = signal(false);
   const quickMeasureBusy = signal(false);
   const quickMeasureAppliedEpoch = signal<ProfileEpoch | null>(null);
@@ -582,93 +581,19 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               </If>
             </View>
 
-            {/* Primary VR Height Calibration CTA & Controller Quick Tools */}
+            {/* Primary VR Height Calibration CTA */}
             <View class="flex-row flex-wrap items-center gap-2">
               <Button
                 testID="start-height-calibration"
                 ref={(node) => { controls.height = { node, focus: () => node.focus() }; }}
                 variant="primary"
-                class={`min-w-44 flex-1 rounded-lg ${highlighted() === "height" ? "ring-1 ring-primary" : ""}`}
+                class={`min-w-44 flex-1 rounded-lg pointer-coarse:min-h-12 ${highlighted() === "height" ? "ring-1 ring-primary" : ""}`}
                 label={t("calibration-height-measure_vr")}
                 disabled={!devicesReady() || locked()}
                 busy={action.busy()}
                 onPress={start}
               />
-              <If when={props.onSampleControllerHeight && props.onEvaluateQuickLegMeasure && props.onSetMacroProportions}>
-                <Button
-                  testID="scaled-quick-measure"
-                  variant={quickMeasureOpen() ? "primary" : "secondary"}
-                  class="rounded-lg"
-                  icon="ruler"
-                  label={t("calibration-quick_measure-open")}
-                  disabled={(!quickMeasureOpen() && !quickMeasureReady()) || locked()}
-                  onPress={() => {
-                    quickMeasureAppliedEpoch.set(null);
-                    quickMeasureOpen.update((v) => !v);
-                  }}
-                />
-              </If>
-              <If when={props.onChangeProportions}>
-                <Button
-                  testID="scaled-arms-from-controllers"
-                  variant={armsCountdown.counting() ? "primary" : "secondary"}
-                  icon={armsCountdown.counting() ? undefined : "controller"}
-                  class={`rounded-lg ${armsCountdown.counting() ? "border border-ring" : ""}`.trim()}
-                  accessibilityLabel={t("onboarding-manual_proportions-arms_from_controllers")}
-                  label={
-                    armsCountdown.counting()
-                      ? `${armsCountdown.counting()!.secondsLeft}s`
-                      : t("onboarding-manual_proportions-arms_from_controllers")
-                  }
-                  tooltip={(
-                    <Tooltip
-                      label={t(
-                        props.armFromControllersAvailable === false
-                          ? "onboarding-manual_proportions-arms_from_controllers-disabled_tip"
-                          : "calibration-quick_measure-arms_only_note",
-                      )}
-                    />
-                  )}
-                  disabled={busy() || !!fullResetCountdown.counting() || quickMeasureBusy() || (!armsCountdown.counting() && props.armFromControllersAvailable === false)}
-                  onPress={runArmsFromControllers}
-                />
-              </If>
             </View>
-            <If when={quickMeasureOpen() && props.onSampleControllerHeight && props.onEvaluateQuickLegMeasure && props.onSetMacroProportions}>
-              <Each of={[quickMeasureSessionKey()]} key={(key) => key}>
-                {() => {
-                  const capturedEpoch = props.store.profileEpoch();
-                  return (
-                    <QuickLegMeasurePanel
-                      t={t}
-                      epoch={capturedEpoch}
-                      currentEpoch={() => props.store.profileEpoch()}
-                      available={quickMeasureReady()}
-                      locked={parentLocked()}
-                      delayMs={resolveCountdownDelayMs}
-                      audio={props.audio}
-                      onActiveChange={(active) => quickMeasureBusy.set(active)}
-                      onSample={props.onSampleControllerHeight!}
-                      onPollTilt={props.onPollControllerTilt}
-                      onEvaluate={props.onEvaluateQuickLegMeasure!}
-                      onApply={async ({ hipHeightMetres, kneeHeightMetres, epoch }) => {
-                        await props.onSetMacroProportions!({ hipHeightMetres, kneeHeightMetres, epoch });
-                        quickMeasureAppliedEpoch.set(epoch);
-                      }}
-                      onClose={() => {
-                        quickMeasureBusy.set(false);
-                        quickMeasureOpen.set(false);
-                      }}
-                    />
-                  );
-                }}
-              </Each>
-            </If>
-            <If when={quickMeasureApplied()}>
-              <Text testID="quick-measure-applied" accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-success">
-                {t("calibration-quick_measure-applied")}
-              </Text>
-            </If>
             <If when={highlighted() === "height" && devicesReady()}>
               <Text accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-foreground">{t("calibration-guide-height")}</Text>
             </If>
@@ -801,6 +726,119 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               )}
             </If>
 
+            {/* Guided Measurement Tools (kept below sliders so expanding panels never shift Hip/Knee controls) */}
+            <View testID="scaled-guided-tools" class="gap-2 rounded-xl border border-border bg-card p-3">
+              <View class="gap-0.5">
+                <Text class="text-(length:--type-sm) font-semibold text-foreground">{t("calibration-proportions-assistants-title")}</Text>
+                <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-proportions-assistants-desc")}</Text>
+              </View>
+              <View class="gap-1.5">
+                <If when={props.onSampleControllerHeight && props.onEvaluateQuickLegMeasure && props.onSetMacroProportions}>
+                  <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg bg-secondary/40 px-3 py-2">
+                    <Text class="min-w-40 flex-1 text-(length:--type-xs) text-muted-foreground">
+                      {t("calibration-proportions-assistant-quick-leg-desc")}
+                    </Text>
+                    <Button
+                      testID="scaled-quick-measure"
+                      size="sm"
+                      variant={quickMeasureOpen() ? "primary" : "secondary"}
+                      class="rounded-lg pointer-coarse:min-h-12"
+                      icon="ruler"
+                      label={t("calibration-quick_measure-open")}
+                      disabled={(!quickMeasureOpen() && !quickMeasureReady()) || locked()}
+                      onPress={() => {
+                        animatePane();
+                        quickMeasureAppliedEpoch.set(null);
+                        quickMeasureOpen.update((v) => !v);
+                      }}
+                    />
+                  </View>
+                </If>
+                <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg bg-secondary/40 px-3 py-2">
+                  <Text class="min-w-40 flex-1 text-(length:--type-xs) text-muted-foreground">
+                    {t("calibration-proportions-assistant-autobone-desc")}
+                  </Text>
+                  <Button
+                    testID={isStandalone() ? "proportions-tab-auto" : "scaled-autobone"}
+                    size="sm"
+                    variant="secondary"
+                    class="rounded-lg pointer-coarse:min-h-12"
+                    icon="activity"
+                    label={t("calibration-proportions-tab_auto")}
+                    disabled={locked()}
+                    onPress={() => props.router.navigate("/onboarding/body-proportions/auto", { alonePage: isStandalone() })}
+                  />
+                </View>
+                <If when={props.onChangeProportions}>
+                  <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg bg-secondary/40 px-3 py-2">
+                    <Text class="min-w-40 flex-1 text-(length:--type-xs) text-muted-foreground">
+                      {t("calibration-proportions-assistant-arms-desc")}
+                    </Text>
+                    <Button
+                      testID="scaled-arms-from-controllers"
+                      size="sm"
+                      variant={armsCountdown.counting() ? "primary" : "secondary"}
+                      icon={armsCountdown.counting() ? undefined : "controller"}
+                      class={`rounded-lg pointer-coarse:min-h-12 ${armsCountdown.counting() ? "border border-ring" : ""}`.trim()}
+                      accessibilityLabel={t("onboarding-manual_proportions-arms_from_controllers")}
+                      label={
+                        armsCountdown.counting()
+                          ? `${armsCountdown.counting()!.secondsLeft}s`
+                          : t("onboarding-manual_proportions-arms_from_controllers")
+                      }
+                      tooltip={(
+                        <Tooltip
+                          label={t(
+                            props.armFromControllersAvailable === false
+                              ? "onboarding-manual_proportions-arms_from_controllers-disabled_tip"
+                              : "calibration-quick_measure-arms_only_note",
+                          )}
+                        />
+                      )}
+                      disabled={busy() || !!fullResetCountdown.counting() || quickMeasureBusy() || (!armsCountdown.counting() && props.armFromControllersAvailable === false)}
+                      onPress={runArmsFromControllers}
+                    />
+                  </View>
+                </If>
+              </View>
+              <If when={quickMeasureOpen() && props.onSampleControllerHeight && props.onEvaluateQuickLegMeasure && props.onSetMacroProportions}>
+                <Each of={[quickMeasureSessionKey()]} key={(key) => key}>
+                  {() => {
+                    const capturedEpoch = props.store.profileEpoch();
+                    return (
+                      <QuickLegMeasurePanel
+                        t={t}
+                        epoch={capturedEpoch}
+                        currentEpoch={() => props.store.profileEpoch()}
+                        available={quickMeasureReady()}
+                        locked={parentLocked()}
+                        delayMs={resolveCountdownDelayMs}
+                        audio={props.audio}
+                        onActiveChange={(active) => quickMeasureBusy.set(active)}
+                        onSample={props.onSampleControllerHeight!}
+                        onPollTilt={props.onPollControllerTilt}
+                        onEvaluate={props.onEvaluateQuickLegMeasure!}
+                        onApply={async ({ hipHeightMetres, kneeHeightMetres, epoch }) => {
+                          await props.onSetMacroProportions!({ hipHeightMetres, kneeHeightMetres, epoch });
+                          quickMeasureAppliedEpoch.set(epoch);
+                        }}
+                        onClose={() => {
+                          animatePane();
+                          quickMeasureBusy.set(false);
+                          quickMeasureOpen.set(false);
+                        }}
+                      />
+                    );
+                  }}
+                </Each>
+              </If>
+              <If when={quickMeasureApplied()}>
+                <Text testID="quick-measure-applied" accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-success">
+                  {t("calibration-quick_measure-applied")}
+                </Text>
+              </If>
+            </View>
+
             {/* Collapsible Eye Height & Reset Details */}
             <Collapsible
               open={eyeDetailsOpen()}
@@ -847,20 +885,6 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               </View>
             </Collapsible>
 
-            <Collapsible
-              open={symptomsOpen()}
-              onOpenChange={({ open }) => symptomsOpen.set(open)}
-              label={t("calibration-height-symptoms_title")}
-            >
-              <ProportionsSymptoms
-                t={t}
-                showGameOffsets={showGameOffsets()}
-                hasSliders={!!props.macroProportions}
-                disabled={locked()}
-                onSelect={diagnose}
-              />
-            </Collapsible>
-
             <If when={!props.onSaveHeight}>
               <Text class="text-(length:--type-xs) text-muted-foreground">{t("calibration-height-unavailable")}</Text>
             </If>
@@ -877,7 +901,6 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               </If>
               <If when={!isStandalone() && !props.bindNextEnabled}>
                 <Button testID="scaled-manual-proportions" size="sm" variant="secondary" disabled={locked()} label={t("onboarding-user_height-manual-proportions")} onPress={() => props.router.navigate("/onboarding/body-proportions/manual")} />
-                <Button testID="scaled-autobone" size="sm" variant="ghost" disabled={locked()} label={t("calibration-proportions-autobone")} onPress={() => props.router.navigate("/onboarding/body-proportions/auto")} />
               </If>
             </View>
             <View class="flex-row flex-wrap items-center justify-end gap-2">

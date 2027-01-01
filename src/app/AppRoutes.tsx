@@ -348,6 +348,12 @@ function renderActiveRoute(runtime: AppRuntime): JSX.Element {
         dongles={store.dongles()}
         metadata={cachedDeviceMeta() ?? undefined}
         velocityFor={devicesVelocityFor}
+        returnContext={devicesWorkspaceState.returnContext()}
+        onReturnToDetail={(ctx) => {
+          devicesWorkspaceState.returnContext.set(null);
+          router.navigate(ctx.route);
+        }}
+        onDismissReturnContext={() => devicesWorkspaceState.returnContext.set(null)}
         t={store.t}
         onOpenDongle={(id) => router.navigate(dongleRoute(id))}
         onOpenTracker={openTrackerByPersistentId}
@@ -566,6 +572,8 @@ function renderActiveRoute(runtime: AppRuntime): JSX.Element {
           resetMountingFeet={() => settings?.values?.()?.resetMountingFeet === true}
           mountingMethod={() => settings?.values?.()?.mountingMethod ?? "unknown"}
           onSelectMountingMethod={selectMountingMethod}
+          mountingTriggerPending={() => runtime.homeMountingPending()}
+          onConsumeMountingTrigger={runtime.consumeHomeMountingPending}
           homeSettingsSlot={settings
             ? () => <HomeSettings store={store} settings={settings} />
             : undefined}
@@ -624,6 +632,7 @@ function renderActiveRoute(runtime: AppRuntime): JSX.Element {
           onDisableSteamVrHands={disableSteamVrHands}
           androidNotificationPermission={androidNotificationPermission}
           onRequestAndroidNotificationPermission={onRequestAndroidNotificationPermission}
+          onTriggerMountingCalibration={runtime.triggerHomeMountingCalibration}
         />
       );
     case "/firmware-update":

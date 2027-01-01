@@ -72,6 +72,9 @@ function LiveSlimeNrfReceiverControls(props: {
   host: DangoFbtPluginApi;
   dongleId: string;
   pluginId: string;
+  showBatchButton?: boolean;
+  batchOpenSerial: () => string | null;
+  onBatchClose: () => void;
   disposed: () => boolean;
 }) {
   const receiver = computed(() =>
@@ -79,14 +82,23 @@ function LiveSlimeNrfReceiverControls(props: {
   );
   return (
     <If when={!props.disposed() ? receiver() : undefined}>
-      {(rx) => (
-        <SlimeNrfReceiverControls
-          receiver={rx()}
-          host={props.host}
-          pluginId={props.pluginId}
-          isExtensionDisposed={props.disposed}
-        />
-      )}
+      {(rx) => {
+        const serial = rx().serial;
+        cleanup(() => {
+          if (props.batchOpenSerial() === serial) props.onBatchClose();
+        });
+        return (
+          <SlimeNrfReceiverControls
+            receiver={rx()}
+            host={props.host}
+            pluginId={props.pluginId}
+            showBatchButton={props.showBatchButton}
+            externalBatchOpen={() => props.batchOpenSerial() === rx().serial}
+            onExternalBatchClose={props.onBatchClose}
+            isExtensionDisposed={props.disposed}
+          />
+        );
+      }}
     </If>
   );
 }
@@ -176,6 +188,7 @@ export function registerSlimeNrfRemoteControlPanels(
 ): () => void {
   let disposed = false;
   const disposedSignal = signal(false);
+  const batchOpenSerial = signal<string | null>(null);
   const magStates = new Map<string, SlimeNrfMagState>();
   const pendingConfirmSerials = new Map<string, string>();
   const homePending = signal<ReadonlyMap<string, ReceiverPowerAction>>(new Map());
@@ -351,7 +364,7 @@ export function registerSlimeNrfRemoteControlPanels(
               host={host}
               persistentId={persistentId()}
               pluginId={pluginId}
-              magnetometer={tracker.magnetometer}
+              magnetometer={() => tracker.magnetometer}
               magState={getMagState(persistentId())}
               onMagStateRelease={() => releaseMagState(persistentId())}
               isExtensionDisposed={disposedSignal}
@@ -380,9 +393,41 @@ export function registerSlimeNrfRemoteControlPanels(
           host={host}
           dongleId={dongle.id}
           pluginId={pluginId}
+          showBatchButton={false}
+          batchOpenSerial={batchOpenSerial}
+          onBatchClose={() => batchOpenSerial.set(null)}
           disposed={disposedSignal}
         />
       ),
+    }),
+
+    host.registerReceiverMenuAction({
+      id: `${pluginId}.rx-batch-commands`,
+      pluginId,
+      label: () => host.i18n.t("dongle-detail-batch-commands"),
+      icon: "terminal",
+      tone: "foreground",
+      order: 5,
+      matches: (dongle: PluginDongleContext) => {
+        if (!dongle.connected) return false;
+        if (dongle.capabilities && !isSlimeNrfFamily(dongle.capabilities.family)) return false;
+        const rx = findManagedReceiver(host.devices.snapshot(), dongle.id);
+        return Boolean(
+          rx?.online
+          && isSlimeNrfFamily(rx.capabilities.family)
+          && Object.values(rx.capabilities.remoteTrackerCommands).some(Boolean),
+        );
+      },
+      disabled: (dongle: PluginDongleContext) => {
+        const rx = findManagedReceiver(host.devices.snapshot(), dongle.id);
+        return host.devices.busy() || !rx?.online;
+      },
+      onRun: (dongle: PluginDongleContext) => {
+        if (isGone()) return;
+        const rx = findManagedReceiver(host.devices.snapshot(), dongle.id);
+        if (!rx?.online) return;
+        batchOpenSerial.set(rx.serial);
+      },
     }),
 
     ...RECEIVER_MAINTENANCE.map((item) =>
@@ -661,6 +706,7 @@ export function registerSlimeNrfRemoteControlPanels(
   return () => {
     disposed = true;
     disposedSignal.set(true);
+    batchOpenSerial.set(null);
     homeTargetsCache.clear();
     magStates.clear();
     pendingConfirmSerials.clear();

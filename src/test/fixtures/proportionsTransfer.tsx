@@ -16,6 +16,7 @@ const initialMeasurements = Object.entries(initialLengths).map(([bone, metres]) 
 }));
 const measurements = signal<readonly ProportionMeasurement[]>(initialMeasurements);
 const eyeHeight = signal(1.6);
+const armAvailable = signal(true);
 let skeletonStandingHeightMetres = 1.635;
 const writes = signal<readonly { path: string; format: ProportionsFormat }[]>([]);
 const pickerOpen = signal(false);
@@ -100,6 +101,7 @@ host.on<boolean>("writeFailure", (value) => { writeFailure = value; });
 host.on<number>("epoch", (value) => { epoch = value; publishEpoch(); });
 host.on<number>("eyeHeight", (value) => { eyeHeight.set(value); live.refresh(); });
 host.on<number>("skeletonHeight", (value) => { skeletonStandingHeightMetres = value; live.refresh(); });
+host.on<boolean>("armAvailable", (value) => { armAvailable.set(value); });
 host.on<string>("locale", (locale) => {
   uiState = { ...uiState, locale };
   uiStateListener?.(uiState);
@@ -113,6 +115,7 @@ mount(() => (
         router={createRouter("/onboarding/body-proportions/manual", 1280)}
         proportions={live.measurements()}
         heightMetres={live.skeletonStandingHeightMetres()}
+        armFromControllersAvailable={armAvailable()}
         skeletonSlot={() => <View />}
         onChangeProportions={live.onChangeProportions}
         onSaveHeight={live.onSaveHeight}
