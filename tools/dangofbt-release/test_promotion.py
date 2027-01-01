@@ -170,18 +170,34 @@ class PromotionTests(unittest.TestCase):
                          "sha256=" + hmac.new(b"test secret", post.data, "sha256").hexdigest())
 
     @patch("promotion.build_opener")
-    def test_rejected_queue_wrong_owner_and_timeout_are_not_success(self, opener):
+    def test_rejected_queue_and_timeout_are_not_success(self, opener):
         send = opener.return_value.open
         send.side_effect = [response(status=200)]
         with self.assertRaises(ValueError):
             promote(self.bundle, OWNER, ["stable"], ENV)
-        for change in ({"owner": "actions-15-2"}, {"status": "failure"}, {"tag": "v27.1.2"}):
-            send.side_effect = [response(status=202), response(json.dumps(self.ack | change).encode())]
-            with self.assertRaises(ValueError):
-                promote(self.bundle, OWNER, ["stable"], ENV)
         send.side_effect = [response(status=202)]
         with self.assertRaises(TimeoutError):
             promote(self.bundle, OWNER, ["stable"], ENV, timeout=0)
+
+    @patch("promotion.build_opener")
+    def test_promotion_errors_identify_the_expected_request_without_echoing_the_response(self, opener):
+        send = opener.return_value.open
+        secret = ENV["DANGOFBT_PROMOTION_SECRET"]
+        for ack, message in (
+            (self.ack | {"status": "failure"}, r"Promotion failed.*last-status\.json or service logs"),
+            (self.ack | {"owner": secret, "status": "failure"}, "mismatched owner or tag"),
+            (self.ack | {"tag": secret}, "mismatched owner or tag"),
+            (self.ack | {"status": secret}, "Unexpected or missing promotion status"),
+            ({"owner": OWNER, "tag": self.ack["tag"]}, "Unexpected or missing promotion status"),
+        ):
+            with self.subTest(ack=ack):
+                send.side_effect = [response(status=202), response(json.dumps(ack | {"detail": secret}).encode())]
+                with self.assertRaisesRegex(ValueError, message) as raised:
+                    promote(self.bundle, OWNER, ["stable"], ENV)
+                error = str(raised.exception)
+                self.assertIn(OWNER, error)
+                self.assertIn(self.ack["tag"], error)
+                self.assertNotIn(secret, error)
 
     @patch("promotion.current_main_run", return_value="888")
     @patch("promotion.build_opener")

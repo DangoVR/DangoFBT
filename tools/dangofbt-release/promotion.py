@@ -129,6 +129,7 @@ def promote(bundle, owner, channels, env, *, timeout=600):
 
     deadline = time.monotonic() + timeout
     status_url = url + "?" + urlencode({"owner": owner, "tag": tag})
+    target = f"owner={owner}, tag={tag}"
 
     def read(address):
         remaining = deadline - time.monotonic()
@@ -142,9 +143,16 @@ def promote(bundle, owner, channels, env, *, timeout=600):
     while time.monotonic() < deadline:
         try:
             result = json.loads(read(status_url))
-            if result["owner"] != owner or result["tag"] != tag or result["status"] not in ("success", "pending"):
-                raise ValueError(f"Promotion failed or returned an unrelated acknowledgement for {tag}")
-            if result["status"] == "success" and all(
+            if not isinstance(result, dict) or result.get("owner") != owner or result.get("tag") != tag:
+                raise ValueError(f"Promotion acknowledgement has a missing or mismatched owner or tag; expected {target}")
+            status = result.get("status")
+            if status == "failure":
+                raise ValueError(
+                    f"Promotion failed for {target}. Check the release webhook's last-status.json or service logs."
+                )
+            if status not in ("success", "pending"):
+                raise ValueError(f"Unexpected or missing promotion status for {target}")
+            if status == "success" and all(
                 read(f"{origin}/{ch}/{name}") == data for ch in channels for name, data in pair.items()
             ):
                 return
