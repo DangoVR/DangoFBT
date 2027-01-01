@@ -131,6 +131,7 @@ export function WiredFlashPanel(props: WiredFlashPanelProps) {
 
     for (const receiver of snapshot?.receivers ?? []) {
       if (!receiver.online || !receiver.capabilities.actions.enterDfu) continue;
+      if (receiver.capabilities.channels?.remoteForwarded) continue;
       const serial = receiver.serial;
       const meta = (receiver.dongleId ? props.metadata?.dongles[receiver.dongleId] : undefined)
         ?? props.metadata?.dongles[serial];
@@ -144,28 +145,18 @@ export function WiredFlashPanel(props: WiredFlashPanelProps) {
       });
     }
     for (const row of snapshot?.trackers ?? []) {
-      if (!row.online || !row.target) continue;
+      if (!row.online || !row.target || !("directSerial" in row.target)) continue;
       const label = props.labelForTracker?.(row.persistentId) || props.t("devices-fw-usb-tracker", { id: row.persistentId });
       const meta = props.metadata?.trackers[row.persistentId];
       const exact = targetsMap.get(row.persistentId) ?? meta?.boardTarget?.trim() ?? null;
-      if ("directSerial" in row.target) {
-        const usb = row.target.directSerial;
-        direct.set(usb.identity, {
-          id: row.persistentId,
-          label: `${label} · ${usb.portId}`,
-          role: "tracker",
-          exactBoardTarget: exact,
-          target: row.capabilities.enterDfu.uf2 ? { tracker: row.target } : undefined,
-        });
-      } else if ("wireless" in row.target && row.capabilities.enterDfu.uf2) {
-        actions.push({
-          id: row.persistentId,
-          label,
-          role: "tracker",
-          exactBoardTarget: exact,
-          target: { tracker: row.target },
-        });
-      }
+      const usb = row.target.directSerial;
+      direct.set(usb.identity, {
+        id: row.persistentId,
+        label: `${label} · ${usb.portId}`,
+        role: "tracker",
+        exactBoardTarget: exact,
+        target: row.capabilities.enterDfu.uf2 ? { tracker: row.target } : undefined,
+      });
     }
     for (const row of snapshot?.untrackedDevices ?? []) {
       if ("uf2Volume" in row) {
@@ -717,7 +708,7 @@ export function WiredFlashPanel(props: WiredFlashPanelProps) {
           <View class="flex-row flex-wrap items-center justify-between gap-2">
             <CardTitle>{props.t("devices-fw-wired-step2")}</CardTitle>
             <If when={version()}>
-              {(v) => <Badge status="info" label={props.t("devices-fw-latest-release", { version: v().name })} />}
+              {(v) => <Badge class="self-center" status="info" label={props.t("devices-fw-latest-release", { version: v().name })} />}
             </If>
           </View>
 

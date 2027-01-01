@@ -282,6 +282,15 @@ function Fixture() {
             rssiDbm: null,
           });
         }
+        if (host.params.usbTracker) devices.push({
+          persistentId: "usb-left",
+          online: true,
+          target: { directSerial: { identity: "usb-left", portId: "COM9", portGen: 1 } },
+          capabilities: { enterDfu: { uf2: true, ble: false } },
+          firmwareVersion: null,
+          batteryPct: null,
+          rssiDbm: null,
+        } as TrackerManagementSnapshot);
         if (direct && !host.params.untracked) devices.push({
           persistentId: direct.identity, online: true, target: { directSerial: direct }, capabilities,
           firmwareVersion: null, batteryPct: null, rssiDbm: null,
@@ -290,6 +299,17 @@ function Fixture() {
           serial: "RX1", online: receiverOnline, capabilities: { actions: { enterDfu: true }, firmwareUpdate: host.params.openDfuOnly
             ? { wiredOnly: { kind: "openDfu", reason: null } } : { selfOta: { app: true, uf2Bootloader: true } } },
         } as ReceiverManagementSnapshot];
+        if (host.params.remoteReceiver) {
+          receivers.push({
+            serial: "RX-REMOTE",
+            online: true,
+            capabilities: {
+              actions: { enterDfu: true },
+              channels: { mainHidOut: true, hidConsole: true, cdcSerial: false, remoteForwarded: true },
+              firmwareUpdate: { selfOta: { app: true, uf2Bootloader: true } },
+            },
+          } as ReceiverManagementSnapshot);
+        }
         if (host.params.wiredOnlyReceiver) {
           receivers.push({
             serial: "RX-OPEN-DFU",
@@ -432,6 +452,7 @@ function Fixture() {
     trackers: {
       [paired.persistentId]: { customName: "Right knee" },
       left: { customName: "Left foot", firmwareDate: "2026-12-20", buildTime: "09:10", bootloaderVersion: "0.10.0", firmwareSize: 410 * 1024 },
+      "usb-left": { customName: "USB Left foot", boardTarget: board },
       right: { firmwareVersion: "1.1", firmwareDate: "2025-01-01", firmwareSize: 100 * 1024 },
     },
     dongles: {
@@ -1643,24 +1664,30 @@ if (host.params.fixture) {
     expect(sent(app, "refresh").length).toBe(count);
   });
 
-  test("wireless DFU is promoted to Wired Step 1 alongside empty USB guidance and requires confirmation", async () => {
-    const app = await launch({ noUsb: true });
+  test("wired Step 1 DFU list shows only local USB devices, hides wireless trackers and remote receivers, and requires confirmation", async () => {
+    const app = await launch({ noUsb: true, usbTracker: true, remoteReceiver: true });
     await openWired(app);
     await app.waitFor("id:fw-usb-empty");
     expect(app.texts("id:fw-usb-empty")[0]).toContain("devices-fw-usb-empty");
-    await app.waitFor("id:fw-dfu-enter-left");
+    await app.waitFor("id:fw-dfu-enter-usb-left");
     expect(app.shows("id:fw-dfu-enter-RX1")).toBe(true);
-    expect(app.texts("id:fw-wired")[0]).toContain("Left foot");
+    expect(app.shows("id:fw-dfu-enter-left")).toBe(false);
+    expect(app.shows("id:fw-dfu-enter-RX-REMOTE")).toBe(false);
+    expect(app.texts("id:fw-wired")[0]).toContain("USB Left foot");
+    expect(app.texts("id:fw-wired")[0]).not.toContain("RX-REMOTE");
     app.onDialog(() => "devices-fw-cancel");
-    await app.press("id:fw-dfu-enter-left");
-    expect(app.dialogs()[0].message).toContain("Left foot");
+    await app.press("id:fw-dfu-enter-usb-left");
+    expect(app.dialogs()[0].message).toContain("USB Left foot");
     expect(app.dialogs()[0].message).toContain("devices-fw-usb-reboot-warning");
     expect(sent(app, "enter")).toEqual([]);
     app.onDialog(() => "devices-fw-usb-reboot");
     await app.press("id:fw-dfu-enter-RX1");
     expect(sent(app, "enter")).toEqual([{ receiver: { serial: "RX1" } }]);
-    await app.press("id:fw-dfu-enter-left");
-    expect(sent(app, "enter")).toEqual([{ receiver: { serial: "RX1" } }, { tracker: left }]);
+    await app.press("id:fw-dfu-enter-usb-left");
+    expect(sent(app, "enter")).toEqual([
+      { receiver: { serial: "RX1" } },
+      { tracker: { directSerial: { identity: "usb-left", portId: "COM9", portGen: 1 } } },
+    ]);
     expect(app.shows("id:fw-wired-waiting")).toBe(true);
   });
 
@@ -2262,10 +2289,10 @@ if (host.params.fixture) {
     expect(direct.enabled("id:fw-wired-online-match")).toBe(true);
 
     // Case 2: Entering DFU from Step 1 records exact board target and auto-matches ProMicro UF2 after reboot.
-    const remembered = await launch({ noUsb: true });
+    const remembered = await launch({ noUsb: true, usbTracker: true });
     await openWired(remembered);
     remembered.onDialog(() => "devices-fw-usb-reboot");
-    await remembered.press("id:fw-dfu-enter-left");
+    await remembered.press("id:fw-dfu-enter-usb-left");
     await remembered.waitFor("id:fw-wired-waiting");
     await remembered.host.send("volume", proMicroVolume);
     await remembered.host.send("attach", "uf2");
@@ -2273,7 +2300,7 @@ if (host.params.fixture) {
     await remembered.waitFor("id:fw-wired-online-match");
     expect(remembered.shows("id:fw-wired-variant-list")).toBe(false);
     expect(remembered.enabled("id:fw-wired-online-match")).toBe(true);
-    expect(remembered.texts("id:fw-wired-step2")[0]).toContain("devices-fw-wired-pre-dfu-matched Left foot");
+    expect(remembered.texts("id:fw-wired-step2")[0]).toContain("devices-fw-wired-pre-dfu-matched USB Left foot");
 
     // Confirming the flash clears preDfuMemory so a second ProMicro drive requires explicit selection.
     await remembered.press("id:fw-wired-online-match");
