@@ -1374,7 +1374,8 @@ fn seated_weights(inputs: &[InputSample; BONE_COUNT], options: &SkeletonOptions)
     let hip = &inputs[Bone::Hip.index()];
 
     let mut extension = 1.0_f32;
-    let mut thighs = Vector::ZERO;
+    let mut lowest_knee = 1.0_f32;
+    let mut shins = Vector::ZERO;
     let mut legs = [Vector::ZERO; 2];
     for (dir, leg) in legs.iter_mut().zip(LEGS) {
         let [i, j, _] = leg.map(Bone::index);
@@ -1389,7 +1390,8 @@ fn seated_weights(inputs: &[InputSample; BONE_COUNT], options: &SkeletonOptions)
         }
         let upper = thigh.rotation.rotate_vector(Vector::Y);
         let lower = shin.rotation.rotate_vector(Vector::Y);
-        thighs = thighs - upper;
+        lowest_knee = lowest_knee.min(-upper.0[1]);
+        shins = shins - lower;
         *dir = (upper + lower).scale(-0.5);
         extension = extension
             .min(smoothstep(0.75, 0.94, upper.dot(lower)))
@@ -1400,19 +1402,20 @@ fn seated_weights(inputs: &[InputSample; BONE_COUNT], options: &SkeletonOptions)
             ));
     }
 
-    let [left, right] = legs;
-    let mean_rise = 0.5 * (left.0[1] + right.0[1]);
-    if mean_rise <= -0.36 {
+    // A reclined pelvis lets the knees hang farther below the seat before standing up.
+    let facing = hip.rotation.rotate_vector(Vector::Z).scale(-1.0);
+    let seated = smoothstep(-0.50, -0.18, lowest_knee + 0.5 * facing.0[1].max(0.0));
+    if seated == 0.0 {
         return SeatedWeights::default();
     }
-    let facing = hip.rotation.rotate_vector(Vector::Z).scale(-1.0);
+    let [left, right] = legs;
     let forward = facing.project_xz().normalize_or_zero();
     let flexion = (chest.rotation.rotate_vector(Vector::Y) - hip.rotation.rotate_vector(Vector::Y))
         .dot(forward);
-    let torso = smoothstep(0.08, 0.42, flexion)
-        * smoothstep(0.22, 0.60, 0.5 * thighs.dot(forward))
-        * smoothstep(-0.04, 0.05, 0.5 * thighs.0[1])
-        * smoothstep(-0.36, -0.06, mean_rise)
+    // Hanging shins are still seated. Only fade toward kneeling as they fold behind the knees.
+    let torso = seated
+        * smoothstep(0.08, 0.42, flexion)
+        * smoothstep(-0.90, -0.50, 0.5 * shins.dot(forward))
         * smoothstep(1.0, 0.88, facing.0[1].abs());
     let reclined = smoothstep(0.75, 0.95, facing.0[1])
         * smoothstep(0.55, 0.85, -chest.rotation.rotate_vector(Vector::Z).0[1]);

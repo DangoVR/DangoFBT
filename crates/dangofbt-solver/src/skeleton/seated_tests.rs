@@ -100,7 +100,44 @@ fn retracting_the_shins_does_not_pull_the_pelvis_back() {
         let at = observe(&mut s, UPRIGHT, [[8.0, shin]; 2]);
         s.step(at, DT)[Bone::Hip.index()].tail
     };
-    assert!(hip_at(5.0).distance(hip_at(-20.0)) < 0.01);
+    let extended = hip_at(5.0);
+    for shin in [-20.0, -45.0, -90.0] {
+        assert!(extended.distance(hip_at(shin)) < 0.01, "shin {shin}°");
+    }
+}
+
+#[test]
+fn seated_leg_lifts_through_horizontal_keep_the_pelvis_steady() {
+    for both in [false, true] {
+        let mut s = solver();
+        let mut min_z = f32::INFINITY;
+        let mut max_z = f32::NEG_INFINITY;
+        let mut frame = UPRIGHT;
+        let mut move_and_hold = |from: f32, to: f32| {
+            let mut ankle_y = 0.0;
+            for i in 0..=160 {
+                let angle = from + (to - from) * (i.min(120) as f32 / 120.0);
+                let lifted = [angle, angle - 3.0];
+                let other = if both { lifted } else { [0.0, -3.0] };
+                let at = observe(&mut s, frame, [lifted, other]);
+                frame += 1;
+                let pose = s.step(at, DT);
+                let z = pose[Bone::Hip.index()].tail.0[2];
+                min_z = min_z.min(z);
+                max_z = max_z.max(z);
+                ankle_y = pose[Bone::LeftLowerLeg.index()].tail.0[1];
+            }
+            ankle_y
+        };
+
+        let high = move_and_hold(-20.0, 20.0);
+        let low = move_and_hold(20.0, -20.0);
+        assert!(high - low > 0.2, "both={both}: ankle y {low}..{high} m");
+        assert!(
+            max_z - min_z < 0.01,
+            "both={both}: hip z {min_z}..{max_z} m"
+        );
+    }
 }
 
 #[test]
