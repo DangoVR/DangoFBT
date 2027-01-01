@@ -21,20 +21,63 @@ suffixes:
 
 ## [Unreleased]
 
+## [27.1.0-beta.10] - 2027-01-01
+
+### Added
+
+- Added per-avatar hip references with smooth preset interpolation, independent chest rotation
+  and position tuning, foot tracker and ankle offset modes, and shared or per-avatar binding
+  offsets across all eight tracking points in live output, previews, and replay.
+- Bundled signed official **SlimeNRF Manager** (`dev.dangovr.dangofbt.slimenrf`) and **SlimeNRF
+  DevTools** (`dev.dangovr.dangofbt.slimenrf.devtools`) `.nshpkg` extensions on Plugin Host API
+  2.0 with extension-owned localization, native hot-reload, and transactional disable backups.
+- Added signed `.nshpkg` Fast OTA package updates, official extension update feeds, and
+  automatic zstd delta patches for incremental updates.
+- Added transactional configuration backup and system integration cleanup in Settings (and the
+  Windows portable toolbox), upgraded the Windows installer uninstall lifecycle with data
+  retention options and SteamVR cleanup, and added Linux SteamVR uninstall and autostart
+  cleanup.
+- Added startup detection for tracker UDP port (`6969`) conflicts with SlimeVR Server and an
+  option to close SlimeVR Server cleanly from the prompt.
+- Recognized 32 DangoFBT tracker and 16 receiver UF2 firmware targets and routed Holyiot
+  receiver updates to wired OpenDFU.
+
 ### Changed
 
-- **Main** replaces Nightly. Install the new Beta from [Releases](https://github.com/DangoVR/DangoFBT/releases)
+- **Main** replaces Nightly. Install this Beta from [Releases](https://github.com/DangoVR/DangoFBT/releases)
   before switching to Main. After a push to `main` passes CI, the release workflow automatically
   signs and publishes the latest qualifying build. Main downloads and release notes are available
   on the update server instead of GitHub Releases.
-- **Settings → About** lets you switch between Main, Beta and Stable without waiting for a
-  higher version. On Windows Setup and writable standalone copies, confirm the switch to
-  back up your profiles and install the selected version. You can also keep your current
-  installation and follow the new channel.
+- **Settings → About** lets you switch between Main, Beta, and Stable without waiting for a
+  higher version. On Windows Setup and writable standalone copies, confirm the switch to back up
+  your profiles and install the selected version, or keep your current installation and follow
+  the new channel. Added project and firmware links in About.
+- **Settings → Mocap and VMC** now brings together mocap positioning, BVH recording, and VMC
+  streaming. The BVH folder moved here from Behaviour, recording controls are shared across
+  Settings, Home, and VR mode, and new folders are created on the first recording.
+- Redesigned onboarding into a resumable five-stage setup wizard (reopenable from **Settings →
+  Advanced**), separated physical body measurements from optional avatar fitting and game
+  offsets, and linked calibration symptoms directly to their controls.
+- Enabled only **Yaw reset** by default for tracker tap actions (with a 1-second delay) while
+  preserving existing saved profile choices.
+- Upgraded DangoFBT and its native extensions to **NSH 0.12.0**, scoped settings drafts to the
+  active profile, and moved signed announcement verification to WebCrypto.
 
-- **Settings → Mocap and VMC** now brings together mocap positioning, BVH recording and VMC
-  streaming. The BVH folder moved here from Behaviour. You can start and stop the same recording
-  from Settings, Home or VR mode. New folders are created on the first recording.
+### Fixed
+
+- Stabilized seated leg motion and prevented joint flips when legs lift or head and foot
+  constraints oppose each other; kept the pelvis steady during seated leg lifts without
+  misclassifying hanging shins as kneeling; preserved thigh and calf clearance when retargeting
+  side-lying poses without widening hip sockets or pulling crossed feet apart.
+- Improved step calibration recovery: separated stance, step, and recording timeouts, discarded
+  short shuffles, restarted the active motion after a head turn or tilt, let quiet HID trackers
+  rejoin without reusing stale poses across gaps, and preserved valid per-side guided
+  measurements on partial timeout.
+- Preserved explicit BVH recording filenames and recognized configured directories before first
+  creation across Home and VR mode.
+- Localized destructive device action confirmation dialogs, hid Uninstall on official
+  `dev.dangovr.dangofbt.*` extensions outside Developer Mode, and tore down active captures
+  cleanly when disabling SlimeNRF DevTools.
 
 ## [26.12.0-beta.9] - 2026-12-30
 
