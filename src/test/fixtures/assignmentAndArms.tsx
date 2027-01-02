@@ -5,12 +5,13 @@ import { BodyAssignmentPage, type TapSetupEvent } from "../../pages/assignment/B
 import { BodyProportionsManualPage, type ProportionsUpdate } from "../../pages/calibration/BodyProportionsManualPage";
 import { BodyProportionsScaledPage, type EyeHeightSource, type HeightCalibrationState } from "../../pages/calibration/BodyProportionsScaledPage";
 import type { QuickMeasureEvaluation, QuickMeasureSampleResponse } from "../../pages/calibration/QuickLegMeasurePanel";
-import type { ArmMeasureEvaluation, ArmMeasureInspection } from "../../pages/calibration/ArmLengthMeasurePanel";
+import type { ArmMeasureEvaluation, ArmMeasureEvaluationInput, ArmMeasureInspection } from "../../pages/calibration/ArmLengthMeasurePanel";
 import { createEngineStore, createRouter, trackerKeyId, type Bone, type OverviewDelta, type DangoFbtNativeBridge, type TrackerSummary } from "../../store";
 import { Button } from "../../ui";
 
 const overviewRef: { current: ((delta: OverviewDelta) => void) | null } = { current: null };
 const armUpdates = signal(0);
+const lastShouldersCm = signal<string>("none");
 const delayMs = signal(2_000);
 const armAvailable = signal(true);
 const showScaledSkeleton = signal(false);
@@ -173,6 +174,9 @@ function AssignmentAndArmsFixture() {
   const handleChangeProportions = async (event: { update: ProportionsUpdate }) => {
     if (event.update.kind === "armFromControllers" || event.update.kind === "armLengths") {
       armUpdates.update((c) => c + 1);
+      if (event.update.kind === "armLengths" && typeof event.update.shouldersWidthMetres === "number") {
+        lastShouldersCm.set((event.update.shouldersWidthMetres * 100).toFixed(1));
+      }
     }
   };
 
@@ -183,6 +187,7 @@ function AssignmentAndArmsFixture() {
         <Button testID="tab-manual-props" label="manual" onPress={() => tab.set("manual")} />
         <Button testID="tab-scaled-props" label="scaled" onPress={() => tab.set("scaled")} />
         <Text testID="arm-updates-count">{`armUpdates:${armUpdates()}`}</Text>
+        <Text testID="arm-shoulders-cm">{`shouldersCm:${lastShouldersCm()}`}</Text>
       </View>
       <If when={tab() === "assign"}>
         <BodyAssignmentPage store={store} router={router} pollTapSetup={() => latestTapSetup} />
@@ -282,37 +287,116 @@ function AssignmentAndArmsFixture() {
           onCancelHeightCalibration={() => { calibration.set({ status: "None" }); }}
           armFromControllersAvailable={armAvailable()}
           quickMeasureAvailable={armAvailable()}
-          onInspectArmLength={async (): Promise<ArmMeasureInspection> => ({
-            available: armAvailable(),
-            ready: armAvailable(),
-            issue: armAvailable() ? null : "no_controller",
-            mode: armAvailable() ? "both" : "none",
-            leftReachMetres: armAvailable() ? 0.56 : null,
-            rightReachMetres: armAvailable() ? 0.565 : null,
-            asymmetryMetres: armAvailable() ? 0.005 : null,
-            asymmetryWarning: false,
-            levelOffsetMetres: 0.02,
-            levelWarning: false,
-            estimatedTotalMetres: armAvailable() ? 0.5625 : null,
-            estimatedUpperMetres: armAvailable() ? 0.281 : null,
-            estimatedLowerMetres: armAvailable() ? 0.281 : null,
-            currentUpperMetres: 0.26,
-            currentLowerMetres: 0.26,
-          })}
-          onEvaluateArmLength={async (samples): Promise<ArmMeasureEvaluation> => {
-            const sorted = [...samples].sort((a, b) => a - b);
-            const med = sorted[sorted.length >> 1] ?? 0.56;
-            const spread = (sorted[sorted.length - 1] ?? med) - (sorted[0] ?? med);
+          onInspectArmLength={async (): Promise<ArmMeasureInspection> => {
+            const avail = armAvailable();
+            const tposeSample = avail ? { xOutwardM: 0.78, yRelM: -0.08, zRelM: 0.0, reachM: 0.60 } : null;
+            const forwardSample = avail ? { xOutwardM: 0.21, yRelM: -0.08, zRelM: -0.57, reachM: 0.57 } : null;
+            const bentSample = avail ? { xOutwardM: 0.21, yRelM: -0.38, zRelM: -0.27, reachM: 0.40 } : null;
             return {
-              ok: true,
-              totalArmMetres: med,
-              upperArmMetres: Math.round(med * 500) / 1000,
-              lowerArmMetres: Math.round(med * 500) / 1000,
+              available: avail,
+              ready: avail,
+              issue: avail ? null : "no_controller",
+              mode: avail ? "both" : "none",
+              usingWristTarget: avail,
+              leftReachMetres: avail ? 0.60 : null,
+              rightReachMetres: avail ? 0.60 : null,
+              asymmetryMetres: avail ? 0.0 : null,
+              asymmetryWarning: false,
+              levelOffsetMetres: 0.01,
+              levelWarning: false,
+              estimatedTotalMetres: avail ? 0.60 : null,
+              estimatedUpperMetres: avail ? 0.30 : null,
+              estimatedLowerMetres: avail ? 0.30 : null,
+              sample: tposeSample,
               currentUpperMetres: 0.26,
               currentLowerMetres: 0.26,
-              spreadMetres: spread,
-              spreadWarning: spread > 0.015,
-              samples: sorted.length,
+              currentShouldersWidthMetres: 0.36,
+              poses: {
+                tpose: {
+                  available: avail,
+                  ready: avail,
+                  issue: avail ? null : "no_controller",
+                  mode: avail ? "both" : "none",
+                  usingWristTarget: avail,
+                  asymmetryMetres: avail ? 0.0 : null,
+                  asymmetryWarning: false,
+                  levelOffsetMetres: 0.01,
+                  levelWarning: false,
+                  estimatedTotalMetres: avail ? 0.60 : null,
+                  sample: tposeSample,
+                },
+                forward: {
+                  available: avail,
+                  ready: avail,
+                  issue: avail ? null : "no_controller",
+                  mode: avail ? "both" : "none",
+                  usingWristTarget: avail,
+                  asymmetryMetres: avail ? 0.0 : null,
+                  asymmetryWarning: false,
+                  levelOffsetMetres: 0.01,
+                  levelWarning: false,
+                  estimatedTotalMetres: avail ? 0.57 : null,
+                  sample: forwardSample,
+                },
+                bent: {
+                  available: avail,
+                  ready: avail,
+                  issue: avail ? null : "no_controller",
+                  mode: avail ? "both" : "none",
+                  usingWristTarget: avail,
+                  asymmetryMetres: avail ? 0.0 : null,
+                  asymmetryWarning: false,
+                  levelOffsetMetres: null,
+                  levelWarning: false,
+                  estimatedTotalMetres: avail ? 0.40 : null,
+                  sample: bentSample,
+                },
+              },
+            };
+          }}
+          onEvaluateArmLength={async (input: ArmMeasureEvaluationInput): Promise<ArmMeasureEvaluation> => {
+            if (!("tpose" in input)) {
+              const sorted = [...input].sort((a, b) => a - b);
+              const med = sorted[sorted.length >> 1] ?? 0.56;
+              const spread = (sorted[sorted.length - 1] ?? med) - (sorted[0] ?? med);
+              return {
+                ok: true,
+                totalArmMetres: med,
+                upperArmMetres: Math.round(med * 500) / 1000,
+                lowerArmMetres: Math.round(med * 500) / 1000,
+                shouldersWidthMetres: 0.36,
+                shouldersMeasured: false,
+                ratioMeasured: false,
+                currentUpperMetres: 0.26,
+                currentLowerMetres: 0.26,
+                currentShouldersWidthMetres: 0.36,
+                spreadMetres: spread,
+                spreadWarning: spread > 0.015,
+                samples: sorted.length,
+              };
+            }
+            const hasForward = Boolean(input.forward && input.forward.length > 0);
+            const hasBent = Boolean(input.bent && input.bent.length > 0);
+            const shouldersWidthMetres = hasForward ? 0.42 : 0.36;
+            const totalArmMetres = hasForward ? 0.57 : 0.60;
+            const upperArmMetres = hasBent ? 0.30 : Math.round(totalArmMetres * 500) / 1000;
+            const lowerArmMetres = Math.round((totalArmMetres - upperArmMetres) * 1000) / 1000;
+            return {
+              ok: true,
+              totalArmMetres,
+              upperArmMetres,
+              lowerArmMetres,
+              shouldersWidthMetres,
+              shouldersMeasured: hasForward,
+              shouldersClamped: false,
+              ratioMeasured: hasBent,
+              ratioClamped: false,
+              currentUpperMetres: 0.26,
+              currentLowerMetres: 0.26,
+              currentShouldersWidthMetres: 0.36,
+              spreadMetres: 0.002,
+              spreadWarning: false,
+              samples: input.tpose.length + (input.forward?.length ?? 0) + (input.bent?.length ?? 0),
             };
           }}
           onChangeProportions={handleChangeProportions}

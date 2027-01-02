@@ -1021,7 +1021,8 @@ test("BodyAssignmentPage renders separate Controller and Fallback wrist occupant
   await app.press("id:manual-arms-from-controllers");
   await app.waitFor("text:armUpdates:1");
 
-  // Main Body Proportions landing page (`BodyProportionsScaledPage`) opens the guided Arm Length panel with 3D T-pose demo, live check, preview, and apply.
+  // Main Body Proportions landing page (`BodyProportionsScaledPage`) opens the guided Arm Length panel:
+  // Step 1 alone yields an applicable preview, and optional Steps 2 & 3 refine shoulder width and upper/lower split.
   await app.press("id:tab-scaled-props");
   await app.waitFor("id:scaled-arms-from-controllers");
   await app.press("id:scaled-arms-from-controllers");
@@ -1030,9 +1031,24 @@ test("BodyAssignmentPage renders separate Controller and Fallback wrist occupant
   await app.waitFor("id:arm-measure-live-status");
   await app.press("id:arm-measure-start");
   await app.waitFor("id:arm-measure-preview");
+  expect(app.shows("id:arm-measure-preview-shoulders")).toBe(false);
   await app.press("id:arm-measure-apply");
   await app.waitFor("id:arm-measure-applied");
   await app.waitFor("text:armUpdates:2");
+  expect(app.shows("text:shouldersCm:none")).toBe(true);
+
+  // Re-open and run all 3 poses (T-Pose -> Forward Reach -> 90-degree Bent Elbows) to verify shoulder width + split apply.
+  await app.press("id:scaled-arms-from-controllers");
+  await app.waitFor("id:arm-measure-panel");
+  await app.press("id:arm-measure-start");
+  await app.waitFor("id:arm-measure-preview");
+  await app.press("id:arm-measure-forward");
+  await app.waitFor("id:arm-measure-preview-shoulders");
+  await app.press("id:arm-measure-bent");
+  await app.waitFor("id:arm-measure-bent-clear");
+  await app.press("id:arm-measure-apply");
+  await app.waitFor("text:armUpdates:3");
+  await app.waitFor("text:shouldersCm:42.0");
 });
 
 test("height measurement requires live devices and keeps manual height after cancellation", async () => {

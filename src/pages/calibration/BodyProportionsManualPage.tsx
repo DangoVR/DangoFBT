@@ -41,7 +41,7 @@ export type ProportionsUpdate =
   | { kind: "groupLength"; group: ProportionGroup; metres: number }
   | { kind: "groupRatio"; group: ProportionGroup; bone: ProportionBone; ratio: number }
   | { kind: "measuredHeights"; lowerLegMetres: number; upperLegMetres: number; torsoMetres: number }
-  | { kind: "armLengths"; upperArmMetres: number; lowerArmMetres: number }
+  | { kind: "armLengths"; upperArmMetres: number; lowerArmMetres: number; shouldersWidthMetres?: number }
   | { kind: "armFromControllers" };
 
 export interface MeasuredHeightsPlan {

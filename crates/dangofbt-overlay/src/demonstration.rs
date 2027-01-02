@@ -33,6 +33,8 @@ pub(super) fn guide_motion(motion: Motion) -> Option<GuideMotion> {
         Motion::MeasureLegKnee => GuideMotion::MeasureLegKnee,
         Motion::MeasureLegHip => GuideMotion::MeasureLegHip,
         Motion::MeasureArms => GuideMotion::MeasureArms,
+        Motion::MeasureArmsForward => GuideMotion::MeasureArmsForward,
+        Motion::MeasureArmsBent => GuideMotion::MeasureArmsBent,
         Motion::Height(_) => return None,
     })
 }

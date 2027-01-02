@@ -85,6 +85,13 @@ impl OrbitCamera {
             }
             (
                 GuideView::ThreeQuarter,
+                Some(GuideMotion::MeasureArmsForward | GuideMotion::MeasureArmsBent),
+            ) => {
+                // Angled side-front view so forward reach depth and 90-degree elbow bend read clearly.
+                ([0.0, height * 0.54, -0.18], [3.85, 0.55, -3.45])
+            }
+            (
+                GuideView::ThreeQuarter,
                 Some(
                     GuideMotion::MeasureLegFloor
                     | GuideMotion::MeasureLegKnee
@@ -387,7 +394,14 @@ mod tests {
     fn measurement_guide_views_keep_full_t_pose_and_controller_in_frame() {
         use crate::guide::GuideMotion::*;
 
-        for motion in [MeasureLegFloor, MeasureLegKnee, MeasureLegHip, MeasureArms] {
+        for motion in [
+            MeasureLegFloor,
+            MeasureLegKnee,
+            MeasureLegHip,
+            MeasureArms,
+            MeasureArmsForward,
+            MeasureArmsBent,
+        ] {
             let camera = OrbitCamera::new_guide_for_motion(GuideView::ThreeQuarter, Some(motion));
             // Verify both desktop card aspect (1.35) and narrow VR overlay slot aspect (266/360).
             for aspect in [1.35_f32, 266.0 / 360.0] {

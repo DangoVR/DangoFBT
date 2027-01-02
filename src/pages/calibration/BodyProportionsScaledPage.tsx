@@ -28,7 +28,7 @@ import { CalibrationError, createCalibrationAction, goBack, goNext, type Calibra
 import { ProportionsWorkspaceBar } from "./ProportionsWorkspaceBar";
 import type { PhysicalTarget, SymptomTarget } from "./ProportionsGuideSheetOrDialog";
 import { QuickLegMeasurePanel, type QuickMeasureEvaluation, type QuickMeasureSample, type QuickMeasureSampleResponse } from "./QuickLegMeasurePanel";
-import { ArmLengthMeasurePanel, type ArmMeasureEvaluation, type ArmMeasureInspection, type MeasurementAssistantRequest } from "./ArmLengthMeasurePanel";
+import { ArmLengthMeasurePanel, type ArmMeasureEvaluation, type ArmMeasureEvaluationInput, type ArmMeasureInspection, type MeasurementAssistantRequest } from "./ArmLengthMeasurePanel";
 
 export interface HeightCalibrationState {
   readonly status: "None" | "RecordingFloor" | "WaitingForControllerPitch" | "WaitingForRise"
@@ -91,7 +91,7 @@ export interface BodyProportionsScaledPageProps extends CalibrationPageProps {
     hip: readonly QuickMeasureSample[],
   ) => Promise<QuickMeasureEvaluation>;
   onInspectArmLength?: () => Promise<ArmMeasureInspection>;
-  onEvaluateArmLength?: (samples: readonly number[]) => Promise<ArmMeasureEvaluation>;
+  onEvaluateArmLength?: (samples: ArmMeasureEvaluationInput) => Promise<ArmMeasureEvaluation>;
   vrGuidanceAvailable?: boolean;
   vrGuidanceDefault?: boolean;
   onMeasurementAssistant?: MeasurementAssistantRequest;
@@ -937,9 +937,9 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                         onActiveChange={(active) => armMeasureBusy.set(active)}
                         onInspect={props.onInspectArmLength}
                         onEvaluate={props.onEvaluateArmLength}
-                        onApply={async ({ upperArmMetres, lowerArmMetres, epoch }) => {
+                        onApply={async ({ upperArmMetres, lowerArmMetres, shouldersWidthMetres, epoch }) => {
                           await props.onChangeProportions!({
-                            update: { kind: "armLengths", upperArmMetres, lowerArmMetres },
+                            update: { kind: "armLengths", upperArmMetres, lowerArmMetres, shouldersWidthMetres },
                             epoch,
                           });
                           armMeasureAppliedEpoch.set(epoch);

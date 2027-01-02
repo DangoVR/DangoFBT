@@ -123,7 +123,11 @@ fn playback(motion: Option<Motion>, elapsed: Duration, animate: bool) -> Option<
         Motion::Bend | Motion::Arms | Motion::Lean | Motion::ReachLeft | Motion::ReachRight => {
             2.4_f64
         }
-        Motion::MeasureLegFloor | Motion::MeasureLegKnee | Motion::MeasureLegHip => 2.6_f64,
+        Motion::MeasureLegFloor
+        | Motion::MeasureLegKnee
+        | Motion::MeasureLegHip
+        | Motion::MeasureArmsForward
+        | Motion::MeasureArmsBent => 2.6_f64,
         Motion::MeasureArms => 2.8_f64,
     };
     let steps = (duration * 30.0).round().max(1.0);
@@ -815,6 +819,8 @@ mod tests {
         assert!(playback(step, Duration::from_millis(4800), true).is_some());
         assert!(playback(step, Duration::from_secs(7), true).is_some());
         assert!(playback(Some(Motion::MeasureArms), mid, true).is_some());
+        assert!(playback(Some(Motion::MeasureArmsForward), mid, true).is_some());
+        assert!(playback(Some(Motion::MeasureArmsBent), mid, true).is_some());
     }
 
     #[test]

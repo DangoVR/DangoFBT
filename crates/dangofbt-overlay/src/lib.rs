@@ -49,6 +49,8 @@ pub enum Motion {
     MeasureLegKnee,
     MeasureLegHip,
     MeasureArms,
+    MeasureArmsForward,
+    MeasureArmsBent,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

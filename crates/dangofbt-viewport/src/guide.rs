@@ -85,6 +85,8 @@ pub enum GuideMotion {
     MeasureLegKnee,
     MeasureLegHip,
     MeasureArms,
+    MeasureArmsForward,
+    MeasureArmsBent,
 }
 
 fn ease(t: f32, start: f32, end: f32) -> f32 {
@@ -130,6 +132,8 @@ impl GuideMotion {
             "MeasureLegKnee" => Self::MeasureLegKnee,
             "MeasureLegHip" => Self::MeasureLegHip,
             "MeasureArms" => Self::MeasureArms,
+            "MeasureArmsForward" => Self::MeasureArmsForward,
+            "MeasureArmsBent" => Self::MeasureArmsBent,
             _ => return None,
         })
     }
@@ -168,7 +172,11 @@ impl GuideMotion {
             | Self::PoseForwardTiptoe
             | Self::PoseSideTiptoe
             | Self::PoseDownTiptoe => 3.2,
-            Self::MeasureLegFloor | Self::MeasureLegKnee | Self::MeasureLegHip => 2.6,
+            Self::MeasureLegFloor
+            | Self::MeasureLegKnee
+            | Self::MeasureLegHip
+            | Self::MeasureArmsForward
+            | Self::MeasureArmsBent => 2.6,
             Self::MeasureArms => 2.8,
         }
     }
@@ -207,7 +215,9 @@ impl GuideMotion {
             Self::MeasureLegFloor
             | Self::MeasureLegKnee
             | Self::MeasureLegHip
-            | Self::MeasureArms => 0.55,
+            | Self::MeasureArms
+            | Self::MeasureArmsForward
+            | Self::MeasureArmsBent => 0.55,
             _ => 0.5,
         }
     }
@@ -227,7 +237,9 @@ impl GuideMotion {
             Self::MeasureLegFloor
             | Self::MeasureLegKnee
             | Self::MeasureLegHip
-            | Self::MeasureArms => measure_amount,
+            | Self::MeasureArms
+            | Self::MeasureArmsForward
+            | Self::MeasureArmsBent => measure_amount,
             _ => enter,
         };
         let mut ankles = [Vector::<WorldSpace>::new(0.0, RIG.foot_distance, -RIG.foot_shift); 2];
@@ -244,8 +256,16 @@ impl GuideMotion {
             | Self::Heels
             | Self::PoseFeet
             | Self::MeasureLegHip
-            | Self::MeasureArms => {
-                level_gaze = matches!(self, Self::MeasureLegHip | Self::MeasureArms);
+            | Self::MeasureArms
+            | Self::MeasureArmsForward
+            | Self::MeasureArmsBent => {
+                level_gaze = matches!(
+                    self,
+                    Self::MeasureLegHip
+                        | Self::MeasureArms
+                        | Self::MeasureArmsForward
+                        | Self::MeasureArmsBent
+                );
             }
             Self::Step => {
                 const STRIDE: f32 = 0.54;
@@ -364,6 +384,14 @@ impl GuideMotion {
             }
             Self::Arms | Self::PoseForward | Self::PoseForwardTiptoe => {
                 upper = pitch(FRAC_PI_2 * amount);
+            }
+            Self::MeasureArmsForward => {
+                arm_spread *= 1.0 - amount;
+                upper = pitch(FRAC_PI_2 * amount);
+            }
+            Self::MeasureArmsBent => {
+                arm_spread *= 1.0 - 0.5 * amount;
+                forearm = Some(pitch(FRAC_PI_2 * amount));
             }
             Self::PoseSide | Self::PoseSideTiptoe | Self::MeasureArms => {
                 arm_spread += (FRAC_PI_2 - arm_spread) * amount;
@@ -553,7 +581,7 @@ pub(crate) fn bone_highlight(frame: GuideFrame, bone: Bone) -> Option<([f32; 4],
         GuideMotion::Heels | GuideMotion::PoseFeet => {
             matches!(bone.region(), BoneRegion::Feet).then_some(cyan_tint)
         }
-        GuideMotion::Arms | GuideMotion::MeasureArms => matches!(
+        GuideMotion::Arms => matches!(
             bone,
             Bone::LeftUpperArm
                 | Bone::LeftLowerArm
@@ -563,6 +591,23 @@ pub(crate) fn bone_highlight(frame: GuideFrame, bone: Bone) -> Option<([f32; 4],
                 | Bone::RightHand
         )
         .then_some(cyan_tint),
+        GuideMotion::MeasureArms => matches!(
+            bone,
+            Bone::LeftUpperArm | Bone::LeftLowerArm | Bone::RightUpperArm | Bone::RightLowerArm
+        )
+        .then_some(cyan_tint),
+        GuideMotion::MeasureArmsForward => match bone {
+            Bone::LeftShoulder | Bone::RightShoulder => Some(gold_tint),
+            Bone::LeftUpperArm | Bone::LeftLowerArm | Bone::RightUpperArm | Bone::RightLowerArm => {
+                Some(cyan_tint)
+            }
+            _ => None,
+        },
+        GuideMotion::MeasureArmsBent => match bone {
+            Bone::LeftUpperArm | Bone::RightUpperArm => Some(emerald_tint),
+            Bone::LeftLowerArm | Bone::RightLowerArm => Some(cyan_tint),
+            _ => None,
+        },
         GuideMotion::Lean => matches!(
             bone,
             Bone::UpperChest | Bone::LowerChest | Bone::UpperWaist | Bone::LowerWaist
@@ -876,15 +921,22 @@ pub(crate) fn emit_cues(
         GuideMotion::MeasureArms => {
             let l_sh = bones[Bone::LeftUpperArm.index()].head.0;
             let r_sh = bones[Bone::RightUpperArm.index()].head.0;
+            let l_wrist = bones[Bone::LeftLowerArm.index()].tail.0;
+            let r_wrist = bones[Bone::RightLowerArm.index()].tail.0;
             let l_hand = bones[Bone::LeftHand.index()].tail.0;
             let r_hand = bones[Bone::RightHand.index()].tail.0;
             pen.controller(l_hand, CYAN, false);
             pen.controller(r_hand, CYAN, false);
+            // Highlight wrist joints because solver IK targets wrist positions rather than fingertips.
+            for wrist in [l_wrist, r_wrist] {
+                pen.outlined(wrist, wrist, 3.8, IVORY);
+                pen.raw(wrist, wrist, 2.3, EMERALD);
+            }
             let sh_y = 0.5 * (l_sh[1] + r_sh[1]);
             let sh_z = 0.5 * (l_sh[2] + r_sh[2]);
             pen.outlined([l_sh[0], sh_y, sh_z], [r_sh[0], sh_y, sh_z], 1.4, SOFT_CYAN);
-            pen.outlined(l_sh, l_hand, 1.5, EMERALD);
-            pen.outlined(r_sh, r_hand, 1.5, EMERALD);
+            pen.outlined(l_sh, l_wrist, 1.6, EMERALD);
+            pen.outlined(r_sh, r_wrist, 1.6, EMERALD);
             let active_out = frame.static_frame || (0.28..=0.80).contains(&t);
             if active_out {
                 pen.arrow(
@@ -903,6 +955,69 @@ pub(crate) fn emit_cues(
                     1.6,
                     YELLOW,
                 );
+            }
+        }
+        GuideMotion::MeasureArmsForward => {
+            let l_sh = bones[Bone::LeftUpperArm.index()].head.0;
+            let r_sh = bones[Bone::RightUpperArm.index()].head.0;
+            let l_wrist = bones[Bone::LeftLowerArm.index()].tail.0;
+            let r_wrist = bones[Bone::RightLowerArm.index()].tail.0;
+            let l_hand = bones[Bone::LeftHand.index()].tail.0;
+            let r_hand = bones[Bone::RightHand.index()].tail.0;
+            pen.controller(l_hand, CYAN, false);
+            pen.controller(r_hand, CYAN, false);
+            for wrist in [l_wrist, r_wrist] {
+                pen.outlined(wrist, wrist, 3.8, IVORY);
+                pen.raw(wrist, wrist, 2.3, EMERALD);
+            }
+            let sh_y = 0.5 * (l_sh[1] + r_sh[1]);
+            let sh_z = 0.5 * (l_sh[2] + r_sh[2]);
+            pen.outlined([l_sh[0], sh_y, sh_z], [r_sh[0], sh_y, sh_z], 1.9, YELLOW);
+            pen.outlined(l_sh, l_wrist, 1.6, EMERALD);
+            pen.outlined(r_sh, r_wrist, 1.6, EMERALD);
+            let active_fwd = frame.static_frame || (0.28..=0.80).contains(&t);
+            if active_fwd {
+                for hand in [l_hand, r_hand] {
+                    pen.arrow(
+                        [hand[0], hand[1], hand[2] - 0.05],
+                        [hand[0], hand[1], hand[2] - 0.21],
+                        0.055,
+                        [0.0, 1.0, 0.0],
+                        1.6,
+                        CYAN,
+                    );
+                }
+            }
+        }
+        GuideMotion::MeasureArmsBent => {
+            let l_sh = bones[Bone::LeftUpperArm.index()].head.0;
+            let r_sh = bones[Bone::RightUpperArm.index()].head.0;
+            let l_elbow = bones[Bone::LeftLowerArm.index()].head.0;
+            let r_elbow = bones[Bone::RightLowerArm.index()].head.0;
+            let l_wrist = bones[Bone::LeftLowerArm.index()].tail.0;
+            let r_wrist = bones[Bone::RightLowerArm.index()].tail.0;
+            let l_hand = bones[Bone::LeftHand.index()].tail.0;
+            let r_hand = bones[Bone::RightHand.index()].tail.0;
+            pen.controller(l_hand, CYAN, false);
+            pen.controller(r_hand, CYAN, false);
+            for wrist in [l_wrist, r_wrist] {
+                pen.outlined(wrist, wrist, 3.8, IVORY);
+                pen.raw(wrist, wrist, 2.3, EMERALD);
+            }
+            pen.outlined(l_sh, l_elbow, 1.6, EMERALD);
+            pen.outlined(r_sh, r_elbow, 1.6, EMERALD);
+            pen.outlined(l_elbow, l_wrist, 1.6, CYAN);
+            pen.outlined(r_elbow, r_wrist, 1.6, CYAN);
+            let active_bent = frame.static_frame || (0.28..=0.80).contains(&t);
+            if active_bent {
+                const S: f32 = 0.065;
+                for e in [l_elbow, r_elbow] {
+                    let up = [e[0], e[1] + S, e[2]];
+                    let corner = [e[0], e[1] + S, e[2] - S];
+                    let fwd = [e[0], e[1], e[2] - S];
+                    pen.outlined(up, corner, 1.5, YELLOW);
+                    pen.outlined(corner, fwd, 1.5, YELLOW);
+                }
             }
         }
         GuideMotion::PoseBackTiptoe
@@ -991,7 +1106,14 @@ mod tests {
         PoseFeet,
     ];
 
-    const MEASURE: [GuideMotion; 4] = [MeasureLegFloor, MeasureLegKnee, MeasureLegHip, MeasureArms];
+    const MEASURE: [GuideMotion; 6] = [
+        MeasureLegFloor,
+        MeasureLegKnee,
+        MeasureLegHip,
+        MeasureArms,
+        MeasureArmsForward,
+        MeasureArmsBent,
+    ];
 
     #[test]
     fn clips_keep_rig_lengths_and_ground_contact() {
@@ -1210,6 +1332,27 @@ mod tests {
             assert!(side * reach.0[0] > 0.55);
             assert!(reach.0[1].abs() < 0.03);
             assert!(reach.0[2].abs() < 0.03);
+        }
+
+        let forward = MeasureArmsForward
+            .sample(MeasureArmsForward.key_phase())
+            .bones;
+        assert_eq!(forward[Head.index()].rotation, Turn::IDENTITY);
+        for (wrist, shoulder) in [(LeftLowerArm, LeftUpperArm), (RightLowerArm, RightUpperArm)] {
+            let reach = forward[wrist.index()].tail - forward[shoulder.index()].head;
+            assert!(reach.0[2] < -0.50);
+            assert!(reach.0[0].abs() < 0.03);
+            assert!(reach.0[1].abs() < 0.03);
+        }
+
+        let bent = MeasureArmsBent.sample(MeasureArmsBent.key_phase()).bones;
+        assert_eq!(bent[Head.index()].rotation, Turn::IDENTITY);
+        for (upper, lower) in [(LeftUpperArm, LeftLowerArm), (RightUpperArm, RightLowerArm)] {
+            let u = bent[upper.index()].tail - bent[upper.index()].head;
+            let l = bent[lower.index()].tail - bent[lower.index()].head;
+            assert!(u.0[1] < -0.22 && u.0[2].abs() < 0.02);
+            assert!(l.0[2] < -0.22 && l.0[1].abs() < 0.02);
+            assert!(u.dot(l).abs() < 0.01);
         }
     }
 

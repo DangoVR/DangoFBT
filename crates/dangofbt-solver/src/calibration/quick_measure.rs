@@ -191,6 +191,17 @@ pub fn evaluate_quick_leg_measure(
     })
 }
 
+/// Active pose stage for multi-pose arm-length calibration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArmMeasurePose {
+    /// Required Step 1: T-pose, arms straight out to sides at shoulder height.
+    TPose,
+    /// Optional Step 2: arms straight forward at shoulder height with relaxed shoulders (solves shoulder width).
+    ForwardReach,
+    /// Optional Step 3: upper arms hanging vertically at sides with elbows bent 90 deg and forearms forward (solves upper/lower arm split).
+    BentElbows,
+}
+
 /// Active controller coverage for live arm-length inspection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArmMeasureMode {
@@ -208,18 +219,36 @@ pub enum ArmMeasureIssue {
     HeadTilted,
     Crossed,
     NotOutward,
+    NotForward,
+    NotBent,
     Asymmetric,
     OutOfRange,
     HandsOffLevel,
 }
 
-/// Live read-only inspection of T-pose arm reach from the active HMD and controller poses.
+/// One canonical torso-frame wrist sample captured for multi-pose arm evaluation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ArmPoseSample {
+    /// Symmetrically folded outward lateral coordinate from spine centerline (metres, positive outward).
+    pub x_outward_m: f32,
+    /// Wrist vertical coordinate relative to `neck_tail` (metres, negative below neck).
+    pub y_rel_m: f32,
+    /// Wrist front-back coordinate relative to `neck_tail` (metres, negative is forward in OpenVR).
+    pub z_rel_m: f32,
+    /// Direct 3D distance from current shoulder pivot to wrist target (metres).
+    pub reach_m: f32,
+}
+
+/// Live read-only inspection of arm posture from the active HMD and wrist/controller poses.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ArmMeasureInspection {
+    pub pose: ArmMeasurePose,
     pub available: bool,
     pub ready: bool,
     pub issue: Option<ArmMeasureIssue>,
     pub mode: ArmMeasureMode,
+    /// True when the offset wrist target (`game_wrists`, matching `SkeletonSolver` IK) was used.
+    pub using_wrist_target: bool,
     pub left_shoulder: Option<[f32; 3]>,
     pub right_shoulder: Option<[f32; 3]>,
     pub left_controller: Option<[f32; 3]>,
@@ -233,8 +262,10 @@ pub struct ArmMeasureInspection {
     pub estimated_total_metres: Option<f32>,
     pub estimated_upper_metres: Option<f32>,
     pub estimated_lower_metres: Option<f32>,
+    pub sample: Option<ArmPoseSample>,
     pub current_upper_metres: f32,
     pub current_lower_metres: f32,
+    pub current_shoulders_width_metres: f32,
 }
 
 /// Evaluated multi-frame median arm-length result ready for preview and atomic apply.
@@ -243,8 +274,14 @@ pub struct ArmMeasureResult {
     pub total_arm_metres: f32,
     pub upper_arm_metres: f32,
     pub lower_arm_metres: f32,
+    pub shoulders_width_metres: f32,
+    pub shoulders_measured: bool,
+    pub shoulders_clamped: bool,
+    pub ratio_measured: bool,
+    pub ratio_clamped: bool,
     pub current_upper_metres: f32,
     pub current_lower_metres: f32,
+    pub current_shoulders_width_metres: f32,
     pub spread_metres: f32,
     pub spread_warning: bool,
     pub samples: usize,
@@ -257,6 +294,10 @@ pub enum ArmMeasureError {
     OutOfRange,
 }
 
+fn round_mm(v: f32) -> f32 {
+    (v * 1000.0).round() / 1000.0
+}
+
 fn split_arm_total(arm_total: f32, current_upper: f32, current_lower: f32) -> (f32, f32, f32) {
     let cur_total = current_upper + current_lower;
     let default_ratio = SkeletonProportions::DEFAULT.upper_arm
@@ -266,25 +307,41 @@ fn split_arm_total(arm_total: f32, current_upper: f32, current_lower: f32) -> (f
     } else {
         default_ratio
     };
-    let round_mm = |v: f32| (v * 1000.0).round() / 1000.0;
     let total_rounded = round_mm(arm_total);
     let next_upper = round_mm(total_rounded * upper_ratio).clamp(0.05, 1.50);
     let next_lower = round_mm((total_rounded - next_upper).max(0.05)).clamp(0.05, 1.50);
     (total_rounded, next_upper, next_lower)
 }
 
-/// Inspects the current HMD + controller geometry for T-pose arm-length measurement without mutating state.
+/// Inspects the current HMD + wrist target geometry for T-pose arm-length measurement.
 #[must_use]
 pub fn inspect_arm_length_from_pose(
     pose: &PoseFrame,
     meta: &FallbackFrameMeta,
     props: &SkeletonProportions,
 ) -> ArmMeasureInspection {
+    inspect_arm_pose(pose, meta, props, ArmMeasurePose::TPose)
+}
+
+/// Inspects the current HMD + wrist target geometry for the requested calibration pose.
+///
+/// Always prefers `meta.game_wrists` (the exact `bone_offsets`-adjusted wrist joint targeted by
+/// `SkeletonSolver` and `game_arm`) over raw controller tracking centers so controller grip angle
+/// cannot bias arm length or prevent arms from straightening in T-pose.
+#[must_use]
+pub fn inspect_arm_pose(
+    pose: &PoseFrame,
+    meta: &FallbackFrameMeta,
+    props: &SkeletonProportions,
+    target_pose: ArmMeasurePose,
+) -> ArmMeasureInspection {
     let base = ArmMeasureInspection {
+        pose: target_pose,
         available: false,
         ready: false,
         issue: None,
         mode: ArmMeasureMode::None,
+        using_wrist_target: false,
         left_shoulder: None,
         right_shoulder: None,
         left_controller: None,
@@ -298,8 +355,10 @@ pub fn inspect_arm_length_from_pose(
         estimated_total_metres: None,
         estimated_upper_metres: None,
         estimated_lower_metres: None,
+        sample: None,
         current_upper_metres: props.upper_arm,
         current_lower_metres: props.lower_arm,
+        current_shoulders_width_metres: props.shoulders_width,
     };
 
     let Some(head_pos) = pose
@@ -312,11 +371,18 @@ pub fn inspect_arm_length_from_pose(
         };
     };
 
+    let mut using_wrist_target = false;
     let ctrl_positions: [Option<Point<WorldSpace>>; 2] = [0, 1].map(|side| {
-        meta.room_controllers[side]
-            .map(|c| c.position)
-            .or_else(|| meta.game_wrists[side].map(|w| w.position))
-            .filter(|p| p.0.iter().all(|v| v.is_finite()))
+        if let Some(w) = meta.game_wrists[side]
+            && w.position.0.iter().all(|v| v.is_finite())
+        {
+            using_wrist_target = true;
+            Some(w.position)
+        } else {
+            meta.room_controllers[side]
+                .map(|c| c.position)
+                .filter(|p| p.0.iter().all(|v| v.is_finite()))
+        }
     });
 
     let mode = match ctrl_positions {
@@ -335,10 +401,11 @@ pub fn inspect_arm_length_from_pose(
     let head_rot = pose.bones[Bone::Head.index()].rotation;
     let head_up_y = head_rot.rotate_vector(Vector::Y).0[1];
     let head_yaw: Rotation<WorldSpace, WorldSpace> = head_rot.project_yaw().into_space();
+    let head_tilted = head_up_y < 0.78;
 
     let mut crossed = false;
-    let optical_yaw = match ctrl_positions {
-        [Some(cl), Some(cr)] => {
+    let optical_yaw = match (target_pose, ctrl_positions) {
+        (ArmMeasurePose::TPose, [Some(cl), Some(cr)]) => {
             let span_xz = (cr - cl).project_xz();
             if span_xz.length() >= 0.30 {
                 let right_xz = span_xz.normalize_or_zero();
@@ -384,47 +451,115 @@ pub fn inspect_arm_length_from_pose(
     let left_sh = shoulder_pivot(0);
     let right_sh = shoulder_pivot(1);
 
-    let mut not_outward = false;
+    let inv_yaw = optical_yaw.inverse();
+    let rels: [Option<Vector<WorldSpace>>; 2] =
+        ctrl_positions.map(|p| p.map(|pos| inv_yaw.rotate_vector(pos - neck_tail)));
+    if target_pose != ArmMeasurePose::TPose
+        && let [Some(rl), Some(rr)] = rels
+        && (rr.0[0] - rl.0[0]) < -0.05
+    {
+        crossed = true;
+    }
+
     let mut reaches = [None; 2];
     let mut max_level_offset = 0.0_f32;
     let mut has_level = false;
-    for (side, (ctrl, sh)) in ctrl_positions
+    let mut not_outward = false;
+    let mut not_forward = false;
+    let mut not_bent = false;
+
+    for (side, ((ctrl, rel), sh)) in ctrl_positions
         .into_iter()
+        .zip(rels)
         .zip([left_sh, right_sh])
         .enumerate()
     {
-        let Some(ctrl_pos) = ctrl else {
+        let (Some(ctrl_pos), Some(rel)) = (ctrl, rel) else {
             continue;
         };
-        let outward_xz = if side == 0 {
-            optical_right.scale(-1.0)
-        } else {
-            optical_right
-        };
-        let lateral = (ctrl_pos - neck_tail).project_xz().dot(outward_xz);
-        if lateral < 0.12 {
-            not_outward = true;
-        }
         let dist = ctrl_pos.distance(sh);
         if dist.is_finite() {
             reaches[side] = Some(dist);
         }
-        max_level_offset = max_level_offset.max((ctrl_pos.0[1] - sh.0[1]).abs());
-        has_level = true;
+        let outward = if side == 0 { -rel.0[0] } else { rel.0[0] };
+        let forward = -rel.0[2];
+        let drop_from_sh = sh.0[1] - ctrl_pos.0[1];
+        match target_pose {
+            ArmMeasurePose::TPose => {
+                if outward < 0.12 {
+                    not_outward = true;
+                }
+                max_level_offset = max_level_offset.max((ctrl_pos.0[1] - sh.0[1]).abs());
+                has_level = true;
+            }
+            ArmMeasurePose::ForwardReach => {
+                if forward < 0.25 {
+                    not_forward = true;
+                }
+                max_level_offset = max_level_offset.max((ctrl_pos.0[1] - sh.0[1]).abs());
+                has_level = true;
+            }
+            ArmMeasurePose::BentElbows => {
+                if drop_from_sh < 0.12 || !(0.10..=0.60).contains(&forward) {
+                    not_bent = true;
+                }
+            }
+        }
     }
 
-    let asymmetry = match reaches {
-        [Some(l), Some(r)] => Some((l - r).abs()),
+    let asymmetry = match (target_pose, rels, reaches) {
+        (ArmMeasurePose::TPose, _, [Some(l), Some(r)]) => Some((l - r).abs()),
+        (ArmMeasurePose::ForwardReach, [Some(rl), Some(rr)], _) => {
+            let dz = (rl.0[2] - rr.0[2]).abs();
+            let center_off = 0.5 * (rl.0[0] + rr.0[0]).abs();
+            Some(dz.max(center_off))
+        }
+        (ArmMeasurePose::BentElbows, [Some(rl), Some(rr)], _) => {
+            let dz = (rl.0[2] - rr.0[2]).abs();
+            let dy = (rl.0[1] - rr.0[1]).abs();
+            Some(dz.max(dy))
+        }
         _ => None,
     };
+
     let raw_total = match reaches {
         [Some(l), Some(r)] => Some(0.5 * (l + r)),
         [Some(d), None] | [None, Some(d)] => Some(d),
         [None, None] => None,
     };
-    let in_range =
-        raw_total.is_some_and(|d| (ARM_MEASURE_MIN_REACH_M..=ARM_MEASURE_MAX_REACH_M).contains(&d));
-    let head_tilted = head_up_y < 0.78;
+
+    let sample = match (rels, raw_total) {
+        ([Some(rl), Some(rr)], Some(reach_m)) => Some(ArmPoseSample {
+            x_outward_m: 0.5 * (-rl.0[0] + rr.0[0]),
+            y_rel_m: 0.5 * (rl.0[1] + rr.0[1]),
+            z_rel_m: 0.5 * (rl.0[2] + rr.0[2]),
+            reach_m,
+        }),
+        ([Some(rl), None], Some(reach_m)) => Some(ArmPoseSample {
+            x_outward_m: -rl.0[0],
+            y_rel_m: rl.0[1],
+            z_rel_m: rl.0[2],
+            reach_m,
+        }),
+        ([None, Some(rr)], Some(reach_m)) => Some(ArmPoseSample {
+            x_outward_m: rr.0[0],
+            y_rel_m: rr.0[1],
+            z_rel_m: rr.0[2],
+            reach_m,
+        }),
+        _ => None,
+    };
+
+    let in_range = match target_pose {
+        ArmMeasurePose::BentElbows => raw_total.is_some_and(|d| (0.15..=1.00).contains(&d)),
+        ArmMeasurePose::TPose | ArmMeasurePose::ForwardReach => raw_total
+            .is_some_and(|d| (ARM_MEASURE_MIN_REACH_M..=ARM_MEASURE_MAX_REACH_M).contains(&d)),
+    };
+    let asym_limit = match target_pose {
+        ArmMeasurePose::TPose => ARM_MEASURE_MAX_ASYMMETRY_M,
+        ArmMeasurePose::ForwardReach => 0.14,
+        ArmMeasurePose::BentElbows => 0.12,
+    };
     let level_warning = has_level && max_level_offset > ARM_MEASURE_WARN_LEVEL_M;
     let asymmetry_warning = asymmetry.is_some_and(|diff| diff > ARM_MEASURE_WARN_ASYMMETRY_M);
 
@@ -434,7 +569,11 @@ pub fn inspect_arm_length_from_pose(
         Some(ArmMeasureIssue::HeadTilted)
     } else if not_outward {
         Some(ArmMeasureIssue::NotOutward)
-    } else if asymmetry.is_some_and(|diff| diff > ARM_MEASURE_MAX_ASYMMETRY_M) {
+    } else if not_forward {
+        Some(ArmMeasureIssue::NotForward)
+    } else if not_bent {
+        Some(ArmMeasureIssue::NotBent)
+    } else if asymmetry.is_some_and(|diff| diff > asym_limit) {
         Some(ArmMeasureIssue::Asymmetric)
     } else if !in_range {
         Some(ArmMeasureIssue::OutOfRange)
@@ -442,21 +581,24 @@ pub fn inspect_arm_length_from_pose(
         None
     };
 
-    let (est_total, est_upper, est_lower) = match raw_total.filter(|_| in_range) {
-        Some(total) => {
-            let (t, u, l) = split_arm_total(total, props.upper_arm, props.lower_arm);
-            (Some(t), Some(u), Some(l))
-        }
-        None => (raw_total, None, None),
-    };
+    let (est_total, est_upper, est_lower) =
+        match raw_total.filter(|_| in_range && target_pose != ArmMeasurePose::BentElbows) {
+            Some(total) => {
+                let (t, u, l) = split_arm_total(total, props.upper_arm, props.lower_arm);
+                (Some(t), Some(u), Some(l))
+            }
+            None => (raw_total, None, None),
+        };
 
     let issue = hard_issue.or_else(|| level_warning.then_some(ArmMeasureIssue::HandsOffLevel));
 
     ArmMeasureInspection {
+        pose: target_pose,
         available: true,
         ready: hard_issue.is_none(),
         issue,
         mode,
+        using_wrist_target,
         left_shoulder: Some(left_sh.0),
         right_shoulder: Some(right_sh.0),
         left_controller: ctrl_positions[0].map(|p| p.0),
@@ -470,9 +612,58 @@ pub fn inspect_arm_length_from_pose(
         estimated_total_metres: est_total,
         estimated_upper_metres: est_upper,
         estimated_lower_metres: est_lower,
+        sample,
         current_upper_metres: props.upper_arm,
         current_lower_metres: props.lower_arm,
+        current_shoulders_width_metres: props.shoulders_width,
     }
+}
+
+fn median_spread_f32(values: &[f32]) -> Result<(f32, f32), ArmMeasureError> {
+    if values.is_empty() || values.iter().any(|v| !v.is_finite()) {
+        return Err(ArmMeasureError::InvalidSample);
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let spread = sorted[sorted.len() - 1] - sorted[0];
+    let mid = sorted.len() / 2;
+    let median = if sorted.len() % 2 == 1 {
+        sorted[mid]
+    } else {
+        0.5 * (sorted[mid - 1] + sorted[mid])
+    };
+    Ok((median, spread))
+}
+
+fn aggregate_pose_samples(
+    samples: &[ArmPoseSample],
+) -> Result<(ArmPoseSample, f32), ArmMeasureError> {
+    if samples.is_empty() {
+        return Err(ArmMeasureError::InvalidSample);
+    }
+    let xs: Vec<f32> = samples.iter().map(|s| s.x_outward_m).collect();
+    let ys: Vec<f32> = samples.iter().map(|s| s.y_rel_m).collect();
+    let zs: Vec<f32> = samples.iter().map(|s| s.z_rel_m).collect();
+    let rs: Vec<f32> = samples.iter().map(|s| s.reach_m).collect();
+    let (x, sx) = median_spread_f32(&xs)?;
+    let (y, sy) = median_spread_f32(&ys)?;
+    let (z, sz) = median_spread_f32(&zs)?;
+    let (r, sr) = median_spread_f32(&rs)?;
+    let spread = sx.max(sy).max(sz).max(sr);
+    if spread > ARM_MEASURE_MAX_SPREAD_M + 1e-6 {
+        return Err(ArmMeasureError::SpreadExceeded {
+            spread_metres: spread,
+        });
+    }
+    Ok((
+        ArmPoseSample {
+            x_outward_m: x,
+            y_rel_m: y,
+            z_rel_m: z,
+            reach_m: r,
+        },
+        spread,
+    ))
 }
 
 /// Evaluates 1..N captured single-arm reach samples into median upper/lower arm lengths.
@@ -488,34 +679,155 @@ pub fn evaluate_arm_length_samples(
     {
         return Err(ArmMeasureError::InvalidSample);
     }
-    let mut sorted: Vec<f32> = samples.to_vec();
-    sorted.sort_by(f32::total_cmp);
-    let spread = sorted[sorted.len() - 1] - sorted[0];
+    let (median, spread) = median_spread_f32(samples)?;
     if spread > ARM_MEASURE_MAX_SPREAD_M + 1e-6 {
         return Err(ArmMeasureError::SpreadExceeded {
             spread_metres: spread,
         });
     }
-    let mid = sorted.len() / 2;
-    let median = if sorted.len() % 2 == 1 {
-        sorted[mid]
-    } else {
-        0.5 * (sorted[mid - 1] + sorted[mid])
-    };
     if !(ARM_MEASURE_MIN_REACH_M..=ARM_MEASURE_MAX_REACH_M).contains(&median) {
         return Err(ArmMeasureError::OutOfRange);
     }
     let (total_arm_metres, upper_arm_metres, lower_arm_metres) =
         split_arm_total(median, current_upper, current_lower);
+    let sw = SkeletonProportions::DEFAULT.shoulders_width;
     Ok(ArmMeasureResult {
         total_arm_metres,
         upper_arm_metres,
         lower_arm_metres,
+        shoulders_width_metres: sw,
+        shoulders_measured: false,
+        shoulders_clamped: false,
+        ratio_measured: false,
+        ratio_clamped: false,
         current_upper_metres: current_upper,
         current_lower_metres: current_lower,
+        current_shoulders_width_metres: sw,
         spread_metres: spread,
         spread_warning: spread > ARM_MEASURE_WARN_SPREAD_M + 1e-6,
-        samples: sorted.len(),
+        samples: samples.len(),
+    })
+}
+
+/// Evaluates progressive multi-pose wrist captures (`TPose` required, `ForwardReach` and `BentElbows` optional).
+///
+/// - Step 1 (`tpose`): measures total arm length directly to the wrist target so T-pose arms straighten cleanly.
+/// - Step 2 (`forward`): intersects the T-pose and straight-forward wrist circles to separate `SHOULDERS_WIDTH`
+///   from arm length, then recomputes total arm length against the resolved shoulder pivot to preserve exact T-pose straightening.
+/// - Step 3 (`bent`): uses 90-degree bent-elbow retraction (canceling unknown headset Z-offset and shoulder drop)
+///   to refine the `UPPER_ARM` / `LOWER_ARM` split while conserving total arm length.
+pub fn evaluate_arm_measure_poses(
+    tpose_samples: &[ArmPoseSample],
+    forward_samples: Option<&[ArmPoseSample]>,
+    bent_samples: Option<&[ArmPoseSample]>,
+    props: &SkeletonProportions,
+) -> Result<ArmMeasureResult, ArmMeasureError> {
+    let (tpose, mut max_spread) = aggregate_pose_samples(tpose_samples)?;
+    let mut total_count = tpose_samples.len();
+
+    let forward = match forward_samples.filter(|s| !s.is_empty()) {
+        Some(samples) => {
+            let (agg, sp) = aggregate_pose_samples(samples)?;
+            max_spread = max_spread.max(sp);
+            total_count += samples.len();
+            Some(agg)
+        }
+        None => None,
+    };
+    let bent = match bent_samples.filter(|s| !s.is_empty()) {
+        Some(samples) => {
+            let (agg, sp) = aggregate_pose_samples(samples)?;
+            max_spread = max_spread.max(sp);
+            total_count += samples.len();
+            Some(agg)
+        }
+        None => None,
+    };
+
+    let d = props.shoulders_distance;
+    let default_props = SkeletonProportions::for_eye_height(props.eye_height());
+    let w_ref = default_props.shoulders_width;
+    let w_min = (0.72 * w_ref).clamp(0.22, 0.30);
+    let w_max = (1.28 * w_ref).clamp(0.40, 0.50);
+
+    let (shoulders_width_metres, shoulders_measured, shoulders_clamped, arm_total) =
+        if let Some(fwd) = forward {
+            let dx = tpose.x_outward_m - fwd.x_outward_m;
+            if dx < 0.20 {
+                return Err(ArmMeasureError::OutOfRange);
+            }
+            let r1_sq = tpose.x_outward_m * tpose.x_outward_m
+                + (tpose.y_rel_m + d) * (tpose.y_rel_m + d)
+                + tpose.z_rel_m * tpose.z_rel_m;
+            let r2_sq = fwd.x_outward_m * fwd.x_outward_m
+                + (fwd.y_rel_m + d) * (fwd.y_rel_m + d)
+                + fwd.z_rel_m * fwd.z_rel_m;
+            let w_raw = (r1_sq - r2_sq) / (2.0 * dx);
+            let sw_raw = 2.0 * w_raw;
+            if !sw_raw.is_finite() {
+                return Err(ArmMeasureError::InvalidSample);
+            }
+            let sw = round_mm(sw_raw.clamp(w_min, w_max));
+            let clamped = sw_raw < w_min - 0.005 || sw_raw > w_max + 0.005;
+            let half_sw = 0.5 * sw;
+            // Recompute exact 3D distance from the resolved shoulder pivot to T-pose wrist so T-pose straightens cleanly.
+            let reach = ((tpose.x_outward_m - half_sw).powi(2)
+                + (tpose.y_rel_m + d).powi(2)
+                + tpose.z_rel_m.powi(2))
+            .sqrt();
+            (sw, true, clamped, reach)
+        } else {
+            (round_mm(props.shoulders_width), false, false, tpose.reach_m)
+        };
+
+    if !(ARM_MEASURE_MIN_REACH_M..=ARM_MEASURE_MAX_REACH_M).contains(&arm_total) {
+        return Err(ArmMeasureError::OutOfRange);
+    }
+
+    let total_rounded = round_mm(arm_total);
+    let (upper_arm_metres, lower_arm_metres, ratio_measured, ratio_clamped) = if let Some(b) = bent
+    {
+        let half_sw = 0.5 * shoulders_width_metres;
+        let upper_raw = if let Some(fwd) = forward {
+            // Estimate any residual HMD Z-offset from straight-forward reach, then measure forearm length in bent-elbow pose.
+            let fwd_planar_sq = (fwd.x_outward_m - half_sw).powi(2) + (fwd.y_rel_m + d).powi(2);
+            let fwd_expected_z = -(arm_total * arm_total - fwd_planar_sq).max(0.0).sqrt();
+            let s_z = fwd.z_rel_m - fwd_expected_z;
+            let lower_raw = ((b.x_outward_m - half_sw).powi(2) + (b.z_rel_m - s_z).powi(2)).sqrt();
+            arm_total - lower_raw
+        } else {
+            // Fallback when Step 2 was skipped: vertical drop from T-pose compensated for ~2 cm scapula lowering.
+            (tpose.y_rel_m - b.y_rel_m - 0.02).max(0.05)
+        };
+        if !upper_raw.is_finite() {
+            return Err(ArmMeasureError::InvalidSample);
+        }
+        let ratio_raw = upper_raw / arm_total;
+        let ratio = ratio_raw.clamp(0.42, 0.60);
+        let clamped = !(0.42..=0.60).contains(&ratio_raw);
+        let u = round_mm(total_rounded * ratio).clamp(0.05, 1.50);
+        let l = round_mm((total_rounded - u).max(0.05)).clamp(0.05, 1.50);
+        (u, l, true, clamped)
+    } else {
+        let (_, u, l) = split_arm_total(total_rounded, props.upper_arm, props.lower_arm);
+        (u, l, false, false)
+    };
+
+    Ok(ArmMeasureResult {
+        total_arm_metres: total_rounded,
+        upper_arm_metres,
+        lower_arm_metres,
+        shoulders_width_metres,
+        shoulders_measured,
+        shoulders_clamped,
+        ratio_measured,
+        ratio_clamped,
+        current_upper_metres: props.upper_arm,
+        current_lower_metres: props.lower_arm,
+        current_shoulders_width_metres: props.shoulders_width,
+        spread_metres: max_spread,
+        spread_warning: max_spread > ARM_MEASURE_WARN_SPREAD_M + 1e-6,
+        samples: total_count,
     })
 }
 
@@ -831,5 +1143,144 @@ mod tests {
             evaluate_arm_length_samples(&[0.50, 0.56], 0.26, 0.26),
             Err(ArmMeasureError::SpreadExceeded { .. })
         ));
+    }
+
+    #[test]
+    fn arm_inspection_prefers_wrist_target_over_raw_controller_eliminating_grip_angle_bias() {
+        use dangofbt_domain::{
+            BONE_COUNT, BoneState, GameWrist, MonoTime, PoseTime, ProfileEpoch, Revision,
+            RoomController, TrackerKey,
+        };
+
+        let props = SkeletonProportions::DEFAULT;
+        let head_pos = Point::<WorldSpace>::new(0.0, 1.60, 0.0);
+        let neck_tail = head_pos + props.tail_offset(Bone::Neck).into_space();
+        let left_sh = neck_tail + props.tail_offset(Bone::LeftShoulder).into_space();
+        let right_sh = neck_tail + props.tail_offset(Bone::RightShoulder).into_space();
+
+        let pose = PoseFrame {
+            sequence: 1,
+            profile_epoch: ProfileEpoch(1),
+            topology_revision: Revision(1),
+            solved_at: PoseTime(MonoTime::ZERO),
+            bones: [BoneState::DEFAULT; BONE_COUNT],
+            head_position: Some(head_pos),
+        };
+
+        // True wrist target is 0.56 m from each shoulder, while raw controller tracking center
+        // protrudes +13 cm further outward when controllers are held horizontally outward.
+        let left_wrist = Point::new(left_sh.0[0] - 0.56, left_sh.0[1], left_sh.0[2]);
+        let right_wrist = Point::new(right_sh.0[0] + 0.56, right_sh.0[1], right_sh.0[2]);
+        let make_wrist = |p: Point<WorldSpace>, slot: u32| {
+            Some(GameWrist {
+                position: p,
+                source: TrackerKey {
+                    slot,
+                    generation: std::num::NonZeroU64::new(1).unwrap(),
+                },
+                at: PoseTime(MonoTime::ZERO),
+            })
+        };
+        let meta = FallbackFrameMeta {
+            room_head: true,
+            room_controllers: [
+                Some(RoomController {
+                    position: Point::new(left_wrist.0[0] - 0.13, left_wrist.0[1], left_wrist.0[2]),
+                    rotation: Rotation::IDENTITY,
+                }),
+                Some(RoomController {
+                    position: Point::new(
+                        right_wrist.0[0] + 0.13,
+                        right_wrist.0[1],
+                        right_wrist.0[2],
+                    ),
+                    rotation: Rotation::IDENTITY,
+                }),
+            ],
+            game_wrists: [make_wrist(left_wrist, 1), make_wrist(right_wrist, 2)],
+            ..FallbackFrameMeta::default()
+        };
+
+        let inspected = inspect_arm_pose(&pose, &meta, &props, ArmMeasurePose::TPose);
+        assert!(inspected.ready);
+        assert!(inspected.using_wrist_target);
+        assert!(
+            (inspected.estimated_total_metres.unwrap() - 0.56).abs() < 1e-3,
+            "expected 0.56 m wrist reach (not 0.69 m raw controller), got {:?}",
+            inspected.estimated_total_metres
+        );
+    }
+
+    #[test]
+    fn multi_pose_arm_solver_recovers_shoulder_width_and_upper_lower_split_with_tpose_invariant() {
+        // True user anatomy differs from profile defaults: wider shoulders (40 cm vs 35 cm),
+        // longer upper arm (31 cm) and shorter forearm (25 cm), total single arm 56 cm.
+        let true_w = 0.20_f32; // half of 0.40 m shoulder width
+        let true_u = 0.31_f32;
+        let true_l = 0.25_f32;
+        let true_arm = true_u + true_l; // 0.56 m
+        let d = SkeletonProportions::DEFAULT.shoulders_distance;
+        // Include arbitrary hand separation in ForwardReach (hands narrower at x=0.10)
+        // and BentElbows (forearms slightly inward at x=0.14) to verify geometric invariance.
+        let tpose = ArmPoseSample {
+            x_outward_m: true_w + true_arm,
+            y_rel_m: -d,
+            z_rel_m: 0.0,
+            reach_m: (true_w + true_arm) - 0.5 * SkeletonProportions::DEFAULT.shoulders_width,
+        };
+        let x2 = 0.10_f32;
+        let z2 = -(true_arm * true_arm - (x2 - true_w).powi(2)).sqrt();
+        let forward = ArmPoseSample {
+            x_outward_m: x2,
+            y_rel_m: -d,
+            z_rel_m: z2,
+            reach_m: true_arm,
+        };
+        let x3 = 0.14_f32;
+        let z3 = -(true_l * true_l - (x3 - true_w).powi(2)).sqrt();
+        let bent = ArmPoseSample {
+            x_outward_m: x3,
+            y_rel_m: -d - true_u,
+            z_rel_m: z3,
+            reach_m: 0.40,
+        };
+
+        // Step 1 + Step 2: solves shoulder width + exact total arm length.
+        let two_pose = evaluate_arm_measure_poses(
+            &[tpose, tpose],
+            Some(&[forward, forward]),
+            None,
+            &SkeletonProportions::DEFAULT,
+        )
+        .unwrap();
+        assert!(two_pose.shoulders_measured);
+        assert!(!two_pose.shoulders_clamped);
+        assert!(!two_pose.ratio_measured);
+        assert!((two_pose.shoulders_width_metres - 0.40).abs() < 0.002);
+        assert!((two_pose.total_arm_metres - 0.56).abs() < 0.002);
+
+        // Step 1 + Step 2 + Step 3: also recovers exact upper/lower arm split (0.31 / 0.25).
+        let three_pose = evaluate_arm_measure_poses(
+            &[tpose, tpose],
+            Some(&[forward, forward]),
+            Some(&[bent, bent]),
+            &SkeletonProportions::DEFAULT,
+        )
+        .unwrap();
+        assert!(three_pose.shoulders_measured);
+        assert!(three_pose.ratio_measured);
+        assert!(!three_pose.ratio_clamped);
+        assert!((three_pose.shoulders_width_metres - 0.40).abs() < 0.002);
+        assert!((three_pose.upper_arm_metres - 0.31).abs() < 0.003);
+        assert!((three_pose.lower_arm_metres - 0.25).abs() < 0.003);
+        // Exact T-pose straightening invariant: half_shoulder + upper + lower == tpose.x_outward_m.
+        let solved_half_span = 0.5 * three_pose.shoulders_width_metres
+            + three_pose.upper_arm_metres
+            + three_pose.lower_arm_metres;
+        assert!(
+            (solved_half_span - tpose.x_outward_m).abs() < 0.003,
+            "T-pose invariant violated: {solved_half_span} vs {}",
+            tpose.x_outward_m
+        );
     }
 }

@@ -1,8 +1,11 @@
 import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
+import type { GuideMotion } from "../../components/Viewport3D";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
 import { Badge, Button, Card, StatusDot, Switch, type Status } from "../../ui";
 import type { ProfileEpoch, Translate } from "../../store";
 import { StepMotionGuide } from "./StepMotionGuide";
+
+export type ArmMeasureStep = "tpose" | "forward" | "bent";
 
 export type ArmMeasureIssueCode =
   | "tracking_unavailable"
@@ -11,27 +14,55 @@ export type ArmMeasureIssueCode =
   | "head_tilted"
   | "crossed"
   | "not_outward"
+  | "not_forward"
+  | "not_bent"
   | "asymmetric"
   | "out_of_range"
   | "hands_off_level";
 
-export interface ArmMeasureInspection {
+export interface ArmPoseSample {
+  readonly xOutwardM: number;
+  readonly yRelM: number;
+  readonly zRelM: number;
+  readonly reachM: number;
+}
+
+export interface ArmPoseInspection {
   readonly available: boolean;
   readonly ready: boolean;
   readonly issue: ArmMeasureIssueCode | null;
   readonly mode: "none" | "left" | "right" | "both";
-  readonly leftReachMetres?: number | null;
-  readonly rightReachMetres?: number | null;
+  readonly usingWristTarget?: boolean;
   readonly asymmetryMetres?: number | null;
   readonly asymmetryWarning?: boolean;
   readonly levelOffsetMetres?: number | null;
   readonly levelWarning?: boolean;
   readonly estimatedTotalMetres?: number | null;
+  readonly sample?: ArmPoseSample | null;
+}
+
+export interface ArmMeasureInspection extends ArmPoseInspection {
+  readonly leftReachMetres?: number | null;
+  readonly rightReachMetres?: number | null;
   readonly estimatedUpperMetres?: number | null;
   readonly estimatedLowerMetres?: number | null;
   readonly currentUpperMetres: number;
   readonly currentLowerMetres: number;
+  readonly currentShouldersWidthMetres?: number;
+  readonly poses?: {
+    readonly tpose?: ArmPoseInspection;
+    readonly forward?: ArmPoseInspection;
+    readonly bent?: ArmPoseInspection;
+  };
 }
+
+export type ArmMeasureEvaluationInput =
+  | readonly number[]
+  | {
+      readonly tpose: readonly ArmPoseSample[];
+      readonly forward?: readonly ArmPoseSample[];
+      readonly bent?: readonly ArmPoseSample[];
+    };
 
 export type ArmMeasureEvaluation =
   | {
@@ -39,8 +70,14 @@ export type ArmMeasureEvaluation =
       readonly totalArmMetres: number;
       readonly upperArmMetres: number;
       readonly lowerArmMetres: number;
+      readonly shouldersWidthMetres?: number;
+      readonly shouldersMeasured?: boolean;
+      readonly shouldersClamped?: boolean;
+      readonly ratioMeasured?: boolean;
+      readonly ratioClamped?: boolean;
       readonly currentUpperMetres: number;
       readonly currentLowerMetres: number;
+      readonly currentShouldersWidthMetres?: number;
       readonly spreadMetres: number;
       readonly spreadWarning?: boolean;
       readonly samples: number;
@@ -72,10 +109,11 @@ export interface ArmLengthMeasurePanelProps {
   onVrApplied?: (epoch: ProfileEpoch | null) => void;
   onActiveChange?: (active: boolean) => void;
   onInspect?: () => Promise<ArmMeasureInspection>;
-  onEvaluate?: (samples: readonly number[]) => Promise<ArmMeasureEvaluation>;
+  onEvaluate?: (samples: ArmMeasureEvaluationInput) => Promise<ArmMeasureEvaluation>;
   onApply: (event: {
     upperArmMetres: number;
     lowerArmMetres: number;
+    shouldersWidthMetres?: number;
     epoch: ProfileEpoch | null;
   }) => void | Promise<void>;
   /** Fallback one-shot apply when live inspection is unavailable in minimal test harnesses. */
@@ -87,14 +125,41 @@ const fmtCm = (metres: number) => `${(metres * 100).toFixed(1)} cm`;
 const SAMPLE_WINDOW_MS = 500;
 const SAMPLE_INTERVAL_MS = 90;
 
-/** Expandable guided panel for T-pose arm-length measurement with 3D demonstration, live checks, and VR guidance. */
+function stepMotion(step: ArmMeasureStep): GuideMotion {
+  if (step === "forward") return "MeasureArmsForward";
+  if (step === "bent") return "MeasureArmsBent";
+  return "MeasureArms";
+}
+
+function defaultIssueForStep(step: ArmMeasureStep): ArmMeasureIssueCode {
+  if (step === "forward") return "not_forward";
+  if (step === "bent") return "not_bent";
+  return "not_outward";
+}
+
+function poseStatusForStep(
+  cur: ArmMeasureInspection | null,
+  step: ArmMeasureStep,
+): ArmPoseInspection | null {
+  if (!cur) return null;
+  const nested = cur.poses?.[step];
+  if (nested) return nested;
+  if (step === "tpose") return cur;
+  return cur;
+}
+
+/** Expandable progressive 3-pose panel for wrist-aligned arm length, shoulder width, and upper/lower split calibration. */
 export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
   const sessionToken = allocAssistantToken();
   const vrEnabled = signal(Boolean(props.vrGuidanceAvailable && (props.vrGuidanceDefault ?? true)));
+  const activeStep = signal<ArmMeasureStep>("tpose");
+  const tposeSamples = signal<ArmPoseSample[]>([]);
+  const forwardSamples = signal<ArmPoseSample[]>([]);
+  const bentSamples = signal<ArmPoseSample[]>([]);
   const live = signal<ArmMeasureInspection | null>(null);
   const evaluation = signal<ArmMeasureEvaluation | null>(null);
   const errorText = signal<string | null>(null);
-  const sampling = signal(false);
+  const samplingStep = signal<ArmMeasureStep | null>(null);
   const busy = signal(false);
   const vrCountdown = signal<number | null>(null);
   const vrSampling = signal(false);
@@ -103,7 +168,7 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
 
   const isEpochCurrent = () => !disposed && props.currentEpoch() === props.epoch;
   const canMeasureNow = () => isEpochCurrent() && props.available && !props.locked;
-  const countdown = createResetCountdown<"Arms">(canMeasureNow);
+  const countdown = createResetCountdown<ArmMeasureStep>(canMeasureNow);
 
   function syncActive(nextBusy: boolean, nextCounting: boolean, nextSampling: boolean) {
     props.onActiveChange?.(nextBusy || nextCounting || nextSampling);
@@ -116,6 +181,31 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
     }
   }
 
+  function pushVrSync(patch?: {
+    vrEnabled?: boolean;
+    step?: ArmMeasureStep;
+    tpose?: readonly ArmPoseSample[];
+    forward?: readonly ArmPoseSample[];
+    bent?: readonly ArmPoseSample[];
+    clearPreview?: boolean;
+  }) {
+    if (!props.onMeasurementAssistant || !props.vrGuidanceAvailable) return;
+    if (patch?.vrEnabled === undefined && !vrEnabled()) return;
+    void Promise.resolve(
+      props.onMeasurementAssistant("sync", {
+        delayMs: props.delayMs(),
+        step: patch?.step ?? activeStep(),
+        tpose: patch?.tpose ?? tposeSamples(),
+        forward: patch?.forward ?? forwardSamples(),
+        bent: patch?.bent ?? bentSamples(),
+        ...(patch?.vrEnabled !== undefined ? { vrEnabled: patch.vrEnabled } : {}),
+        ...(patch?.clearPreview ? { clearPreview: true } : {}),
+      }),
+    )
+      .then(trackVrRevision)
+      .catch(() => {});
+  }
+
   // Open synchronized SteamVR panel + 3D room markers on mount, and always close on unmount.
   if (props.onMeasurementAssistant && props.vrGuidanceAvailable) {
     void Promise.resolve(
@@ -124,6 +214,7 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
         kind: "arms",
         vrEnabled: vrEnabled(),
         delayMs: props.delayMs(),
+        step: activeStep(),
       }),
     )
       .then(trackVrRevision)
@@ -170,7 +261,7 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
     return formatIssue(code as ArmMeasureIssueCode);
   }
 
-  // Poll live T-pose posture status (and mirror VR-driven sampling / preview / apply).
+  // Poll live posture status (and mirror VR-driven multi-pose capture / preview / apply).
   effect(() => {
     const inspect = props.onInspect;
     const assist = props.vrGuidanceAvailable ? props.onMeasurementAssistant : undefined;
@@ -189,6 +280,10 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
               vrEnabled?: boolean;
               revision?: number;
               arms?: {
+                step?: ArmMeasureStep;
+                tpose?: ArmPoseSample[];
+                forward?: ArmPoseSample[];
+                bent?: ArmPoseSample[];
                 live?: ArmMeasureInspection | null;
                 sampling?: boolean;
                 countdownSeconds?: number | null;
@@ -201,7 +296,7 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
             if (!active || disposed) return;
             if (raw && raw.kind === "arms" && raw.arms) {
               const rev = typeof raw.revision === "number" ? raw.revision : -1;
-              if (raw.arms.live) live.set(raw.arms.live);
+              if (!inspect && raw.arms.live) live.set(raw.arms.live);
               vrCountdown.set(raw.arms.countdownSeconds ?? null);
               vrSampling.set(Boolean(raw.arms.sampling));
               if (rev !== lastVrRevision) {
@@ -211,11 +306,21 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
                   props.onClose();
                   return;
                 }
-                if (raw.arms.evaluation) {
-                  evaluation.set(raw.arms.evaluation);
-                  errorText.set(
-                    raw.arms.evaluation.ok ? null : formatEvalError(raw.arms.evaluation),
-                  );
+                if (raw.arms.step === "tpose" || raw.arms.step === "forward" || raw.arms.step === "bent") {
+                  activeStep.set(raw.arms.step);
+                }
+                if (Array.isArray(raw.arms.tpose)) tposeSamples.set(raw.arms.tpose);
+                if (Array.isArray(raw.arms.forward)) forwardSamples.set(raw.arms.forward);
+                if (Array.isArray(raw.arms.bent)) bentSamples.set(raw.arms.bent);
+                if (raw.arms.evaluation !== undefined) {
+                  evaluation.set(raw.arms.evaluation ?? null);
+                  if (raw.arms.evaluation && !raw.arms.evaluation.ok) {
+                    errorText.set(formatEvalError(raw.arms.evaluation));
+                  } else if (raw.arms.error) {
+                    errorText.set(formatVrArmError(raw.arms.error, raw.arms.errorValue));
+                  } else {
+                    errorText.set(null);
+                  }
                 } else if (raw.arms.error) {
                   errorText.set(formatVrArmError(raw.arms.error, raw.arms.errorValue));
                 }
@@ -231,7 +336,7 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
               vrEnabled.set(false);
             }
           }
-          if (inspect && !untracked(sampling)) {
+          if (inspect && !untracked(samplingStep)) {
             const inspected = await inspect();
             if (active && !disposed) live.set(inspected);
           }
@@ -250,6 +355,12 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
     };
   });
 
+  function selectStepPreview(step: ArmMeasureStep) {
+    if (samplingStep() || countdown.counting()) return;
+    activeStep.set(step);
+    pushVrSync({ step });
+  }
+
   function toggleVrGuidance(checked: boolean) {
     if (!checked) {
       vrCountdown.set(null);
@@ -263,14 +374,49 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
           kind: "arms",
           vrEnabled: checked,
           delayMs: props.delayMs(),
+          step: activeStep(),
         }),
       )
         .then(trackVrRevision)
         .catch(() => {});
+      if (checked) pushVrSync({ vrEnabled: true });
     }
   }
 
-  async function collectStableSamples() {
+  async function reevaluatePoses(
+    nextTpose: readonly ArmPoseSample[],
+    nextForward: readonly ArmPoseSample[],
+    nextBent: readonly ArmPoseSample[],
+    nextStep: ArmMeasureStep,
+  ) {
+    tposeSamples.set([...nextTpose]);
+    forwardSamples.set([...nextForward]);
+    bentSamples.set([...nextBent]);
+    activeStep.set(nextStep);
+    if (nextTpose.length === 0) {
+      evaluation.set(null);
+      pushVrSync({ tpose: [], forward: nextForward, bent: nextBent, step: nextStep });
+      return;
+    }
+    if (!props.onEvaluate) return;
+    try {
+      const evaluated = await props.onEvaluate({
+        tpose: nextTpose,
+        forward: nextForward.length > 0 ? nextForward : undefined,
+        bent: nextBent.length > 0 ? nextBent : undefined,
+      });
+      if (disposed || !isEpochCurrent()) return;
+      evaluation.set(evaluated);
+      errorText.set(evaluated.ok ? null : formatEvalError(evaluated));
+      pushVrSync({ tpose: nextTpose, forward: nextForward, bent: nextBent, step: nextStep });
+    } catch {
+      if (isEpochCurrent()) {
+        errorText.set(props.t("calibration-arm_measure-issue_tracking_unavailable"));
+      }
+    }
+  }
+
+  async function collectStepSamples(step: ArmMeasureStep) {
     if (!canMeasureNow()) {
       syncActive(false, false, false);
       return;
@@ -298,12 +444,12 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
       return;
     }
 
-    sampling.set(true);
-    evaluation.set(null);
+    samplingStep.set(step);
     errorText.set(null);
     syncActive(false, false, true);
 
-    const collected: number[] = [];
+    const collectedSamples: ArmPoseSample[] = [];
+    const legacyTotals: number[] = [];
     let lastIssue: ArmMeasureIssueCode | null = null;
     const deadline = performance.now() + SAMPLE_WINDOW_MS;
     try {
@@ -311,71 +457,134 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
         const res = await props.onInspect();
         if (disposed || !isEpochCurrent()) return;
         live.set(res);
-        if (res.ready && typeof res.estimatedTotalMetres === "number") {
-          collected.push(res.estimatedTotalMetres);
-        } else if (res.issue) {
-          lastIssue = res.issue;
+        const pose = poseStatusForStep(res, step);
+        if (pose && pose.ready) {
+          if (pose.sample) {
+            collectedSamples.push(pose.sample);
+          } else if (step === "tpose" && typeof pose.estimatedTotalMetres === "number") {
+            legacyTotals.push(pose.estimatedTotalMetres);
+          }
+        } else if (pose?.issue) {
+          lastIssue = pose.issue;
         }
-        if (performance.now() >= deadline && (collected.length >= 4 || collected.length > 0)) {
-          break;
-        }
+        const count = Math.max(collectedSamples.length, legacyTotals.length);
+        if (performance.now() >= deadline && count >= 1) break;
         if (performance.now() >= deadline + 200) break;
         await new Promise((resolve) => setTimeout(resolve, SAMPLE_INTERVAL_MS));
       }
       if (disposed || !isEpochCurrent()) return;
-      if (collected.length === 0) {
-        errorText.set(formatIssue(lastIssue ?? "not_outward"));
+      if (collectedSamples.length === 0 && legacyTotals.length === 0) {
+        errorText.set(formatIssue(lastIssue ?? defaultIssueForStep(step)));
         return;
       }
-      const evaluated = await props.onEvaluate(collected);
+
+      if (collectedSamples.length === 0) {
+        // Minimal fixture compatibility path without structured ArmPoseSample vectors.
+        const evaluated = await props.onEvaluate(legacyTotals);
+        if (disposed || !isEpochCurrent()) return;
+        evaluation.set(evaluated);
+        errorText.set(evaluated.ok ? null : formatEvalError(evaluated));
+        return;
+      }
+
+      const nextTpose = step === "tpose" ? collectedSamples : tposeSamples();
+      const nextForward = step === "forward" ? collectedSamples : forwardSamples();
+      const nextBent = step === "bent" ? collectedSamples : bentSamples();
+      if (nextTpose.length === 0) {
+        tposeSamples.set([...nextTpose]);
+        forwardSamples.set([...nextForward]);
+        bentSamples.set([...nextBent]);
+        activeStep.set("tpose");
+        pushVrSync({ tpose: nextTpose, forward: nextForward, bent: nextBent, step: "tpose" });
+        return;
+      }
+
+      const evaluated = await props.onEvaluate({
+        tpose: nextTpose,
+        forward: nextForward.length > 0 ? nextForward : undefined,
+        bent: nextBent.length > 0 ? nextBent : undefined,
+      });
       if (disposed || !isEpochCurrent()) return;
+
+      if (!evaluated.ok) {
+        // Keep prior valid Step 1 capture intact if optional Step 2 or Step 3 failed validation.
+        errorText.set(formatEvalError(evaluated));
+        if (tposeSamples().length === 0) {
+          evaluation.set(evaluated);
+        }
+        return;
+      }
+
+      const nextStep: ArmMeasureStep =
+        step === "tpose"
+          ? (nextForward.length === 0 ? "forward" : nextBent.length === 0 ? "bent" : "tpose")
+          : step === "forward"
+            ? (nextBent.length === 0 ? "bent" : "forward")
+            : "bent";
+      tposeSamples.set([...nextTpose]);
+      forwardSamples.set([...nextForward]);
+      bentSamples.set([...nextBent]);
+      activeStep.set(nextStep);
       evaluation.set(evaluated);
-      errorText.set(evaluated.ok ? null : formatEvalError(evaluated));
+      errorText.set(null);
+      pushVrSync({ tpose: nextTpose, forward: nextForward, bent: nextBent, step: nextStep });
     } catch {
       if (isEpochCurrent()) {
         errorText.set(props.t("calibration-arm_measure-issue_tracking_unavailable"));
       }
     } finally {
       if (!disposed) {
-        sampling.set(false);
+        samplingStep.set(null);
         syncActive(busy(), !!countdown.counting(), false);
       }
     }
   }
 
-  function startMeasurement() {
-    if (countdown.counting()) {
+  function startStepCapture(step: ArmMeasureStep) {
+    const active = countdown.counting();
+    if (active) {
       countdown.cancel();
-      syncActive(busy(), false, sampling());
-      return;
+      syncActive(busy(), false, !!samplingStep());
+      if (active.kind === step) return;
     }
-    if (props.locked || busy() || sampling() || !props.available) return;
+    if (props.locked || busy() || samplingStep() || !props.available) return;
+    activeStep.set(step);
     errorText.set(null);
-    evaluation.set(null);
-    if (props.onMeasurementAssistant && props.vrGuidanceAvailable && vrEnabled()) {
-      void Promise.resolve(
-        props.onMeasurementAssistant("sync", { clearPreview: true, delayMs: props.delayMs() }),
-      )
-        .then(trackVrRevision)
-        .catch(() => {});
-    }
+    pushVrSync({ step });
     syncActive(busy(), true, false);
     countdown.start(
-      "Arms",
+      step,
       props.delayMs(),
       () => {
-        void collectStableSamples();
+        void collectStepSamples(step);
       },
       { audio: props.audio, soundType: "mounting" },
     );
     if (!countdown.counting()) {
-      syncActive(busy(), false, sampling());
+      syncActive(busy(), false, !!samplingStep());
+    }
+  }
+
+  function clearStep(step: ArmMeasureStep) {
+    if (busy() || samplingStep() || countdown.counting() || props.locked) return;
+    errorText.set(null);
+    if (step === "tpose") {
+      tposeSamples.set([]);
+      forwardSamples.set([]);
+      bentSamples.set([]);
+      evaluation.set(null);
+      activeStep.set("tpose");
+      pushVrSync({ clearPreview: true, step: "tpose", tpose: [], forward: [], bent: [] });
+    } else if (step === "forward") {
+      void reevaluatePoses(tposeSamples(), [], bentSamples(), "forward");
+    } else {
+      void reevaluatePoses(tposeSamples(), forwardSamples(), [], "bent");
     }
   }
 
   async function applyMeasured() {
     const res = evaluation();
-    if (!res || !res.ok || busy() || sampling() || countdown.counting() || props.locked || !isEpochCurrent()) {
+    if (!res || !res.ok || busy() || samplingStep() || countdown.counting() || props.locked || !isEpochCurrent()) {
       return;
     }
     busy.set(true);
@@ -385,6 +594,7 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
       await props.onApply({
         upperArmMetres: res.upperArmMetres,
         lowerArmMetres: res.lowerArmMetres,
+        shouldersWidthMetres: res.shouldersMeasured ? res.shouldersWidthMetres : undefined,
         epoch: props.epoch,
       });
       if (isEpochCurrent()) {
@@ -409,8 +619,11 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
     return res && res.ok ? res : null;
   });
 
+  const step1Done = computed(() => tposeSamples().length > 0 || readyPreview() !== null);
+
   const liveStatus = computed<{ tone: Status; text: string; detail: string }>(() => {
-    const cur = live();
+    const step = activeStep();
+    const cur = poseStatusForStep(live(), step);
     if (!props.available) {
       return {
         tone: "warning",
@@ -427,7 +640,7 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
     }
     const modeLabel = props.t(`calibration-arm_measure-mode_${cur.mode}`);
     const metrics: string[] = [];
-    if (typeof cur.estimatedTotalMetres === "number") {
+    if (step !== "bent" && typeof cur.estimatedTotalMetres === "number") {
       metrics.push(
         props.t("calibration-arm_measure-live_reach", {
           armCm: (cur.estimatedTotalMetres * 100).toFixed(1),
@@ -446,7 +659,7 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
       const tone: Status = cur.issue === "crossed" || cur.issue === "out_of_range" ? "error" : "warning";
       return {
         tone,
-        text: formatIssue(cur.issue ?? "not_outward"),
+        text: formatIssue(cur.issue ?? defaultIssueForStep(step)),
         detail,
       };
     }
@@ -461,13 +674,47 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
     }
     return {
       tone: "ok",
-      text: props.t("calibration-arm_measure-status_ready"),
+      text: props.t(step === "bent" ? "calibration-arm_measure-vr_ready_bent" : "calibration-arm_measure-status_ready"),
       detail,
     };
   });
 
-  const activeCountdown = () => countdown.counting()?.secondsLeft ?? vrCountdown();
-  const isSamplingNow = () => sampling() || vrSampling();
+  const activeTipKey = computed(() => {
+    const step = activeStep();
+    if (step === "forward") return "calibration-arm_measure-step_forward_hint";
+    if (step === "bent") return "calibration-arm_measure-step_bent_hint";
+    return "calibration-arm_measure-step_tpose_hint";
+  });
+
+  const stepLabel = (step: ArmMeasureStep) =>
+    props.t(
+      step === "forward"
+        ? "calibration-arm_measure-step_forward"
+        : step === "bent"
+          ? "calibration-arm_measure-step_bent"
+          : "calibration-arm_measure-step_tpose",
+    );
+
+  const isSamplingNow = () => samplingStep() !== null || vrSampling();
+  const controlsDisabled = () => props.locked || busy() || isSamplingNow() || !props.available;
+
+  const stepButtonLabel = (step: ArmMeasureStep, captured: boolean) => {
+    if (samplingStep() === step || (vrSampling() && activeStep() === step)) {
+      return props.t("calibration-arm_measure-sampling");
+    }
+    const active = countdown.counting();
+    if (active && active.kind === step) {
+      return props.t("calibration-arm_measure-countdown_cancel", { seconds: String(active.secondsLeft) });
+    }
+    const vrSecs = vrCountdown();
+    if (vrSecs !== null && activeStep() === step) {
+      return props.t("calibration-arm_measure-countdown_cancel", { seconds: String(vrSecs) });
+    }
+    if (captured) return props.t("calibration-arm_measure-remeasure");
+    if (step === "forward") return props.t("calibration-arm_measure-capture_forward");
+    if (step === "bent") return props.t("calibration-arm_measure-capture_bent");
+    return props.t("calibration-arm_measure-start");
+  };
 
   return (
     <Card testID="arm-measure-panel" class="gap-3 border-primary/40">
@@ -494,28 +741,45 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
         />
       </View>
 
-      {/* 3D T-Pose Demonstration + Structured Posture Checklist */}
+      {/* Step-Synced 3D Posture Demonstration + Key Points */}
       <View testID="arm-measure-guide" class="gap-3 sm:flex-row sm:items-start">
         <View class="w-full sm:w-52 sm:shrink-0">
           <StepMotionGuide
             t={props.t}
-            motion="MeasureArms"
-            label={props.t("calibration-arm_measure-guide_a11y")}
+            motion={stepMotion(activeStep())}
+            label={`${stepLabel(activeStep())}: ${props.t(activeTipKey())}`}
           />
         </View>
         <View class="min-w-0 flex-1 gap-2">
-          <Text class="text-(length:--type-xs) font-semibold text-foreground">
-            {props.t("calibration-arm_measure-checklist_title")}
-          </Text>
+          <View class="flex-row flex-wrap items-center gap-1.5">
+            <Button
+              testID="arm-measure-preview-tpose"
+              size="sm"
+              variant={activeStep() === "tpose" ? "primary" : "ghost"}
+              label={props.t("calibration-arm_measure-step_tpose")}
+              onPress={() => selectStepPreview("tpose")}
+            />
+            <Button
+              testID="arm-measure-preview-forward"
+              size="sm"
+              variant={activeStep() === "forward" ? "primary" : "ghost"}
+              label={props.t("calibration-arm_measure-step_forward")}
+              onPress={() => selectStepPreview("forward")}
+            />
+            <Button
+              testID="arm-measure-preview-bent"
+              size="sm"
+              variant={activeStep() === "bent" ? "primary" : "ghost"}
+              label={props.t("calibration-arm_measure-step_bent")}
+              onPress={() => selectStepPreview("bent")}
+            />
+          </View>
           <View class="gap-1.5">
             <Text class="text-(length:--type-xs) leading-relaxed text-foreground">
-              {props.t("calibration-arm_measure-tip_stance")}
-            </Text>
-            <Text class="text-(length:--type-xs) leading-relaxed text-foreground">
-              {props.t("calibration-arm_measure-tip_extend")}
+              {props.t(activeTipKey())}
             </Text>
             <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
-              {props.t("calibration-arm_measure-tip_grip")}
+              {props.t("calibration-arm_measure-tip_wrist_target")}
             </Text>
           </View>
           <If when={props.vrGuidanceAvailable && props.onMeasurementAssistant}>
@@ -556,27 +820,116 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
         </View>
       </View>
 
-      {/* Primary Action Row */}
-      <View class="flex-row flex-wrap items-center gap-2">
-        <Button
-          testID="arm-measure-start"
-          size="sm"
-          variant={readyPreview() ? "secondary" : "primary"}
-          class={`rounded-lg pointer-coarse:min-h-12 ${activeCountdown() !== null ? "border border-ring" : ""}`.trim()}
-          disabled={props.locked || busy() || isSamplingNow() || (!countdown.counting() && !props.available)}
-          busy={isSamplingNow()}
-          label={
-            isSamplingNow()
-              ? props.t("calibration-arm_measure-sampling")
-              : activeCountdown() !== null
-                ? props.t("calibration-arm_measure-countdown_cancel", { seconds: String(activeCountdown()) })
-                : props.t(readyPreview() ? "calibration-arm_measure-remeasure" : "calibration-arm_measure-start")
-          }
-          onPress={startMeasurement}
-        />
-        <Text class="min-w-0 flex-1 text-(length:--type-xs) text-muted-foreground">
-          {props.t("calibration-quick_measure-arms_only_note")}
+      {/* Step 1: T-Pose (Required — immediately applicable) */}
+      <View class={`gap-1.5 rounded-lg bg-secondary/50 p-2.5 ${activeStep() === "tpose" ? "border border-primary/40" : ""}`.trim()}>
+        <View class="flex-row flex-wrap items-center justify-between gap-2">
+          <Text class="text-(length:--type-sm) font-medium text-foreground">
+            {props.t("calibration-arm_measure-step_tpose")}
+          </Text>
+          <If when={step1Done()}>
+            <Badge status="ok" label={props.t("calibration-arm_measure-captured_badge")} />
+          </If>
+        </View>
+        <Text class="text-(length:--type-xs) text-muted-foreground">
+          {props.t("calibration-arm_measure-step_tpose_hint")}
         </Text>
+        <View class="flex-row flex-wrap gap-2">
+          <Button
+            testID="arm-measure-start"
+            size="sm"
+            variant={step1Done() ? "secondary" : "primary"}
+            busy={samplingStep() === "tpose"}
+            disabled={controlsDisabled() && !(countdown.counting()?.kind === "tpose")}
+            label={stepButtonLabel("tpose", step1Done())}
+            onPress={() => startStepCapture("tpose")}
+          />
+          <If when={step1Done()}>
+            <Button
+              testID="arm-measure-tpose-clear"
+              size="sm"
+              variant="ghost"
+              disabled={busy() || isSamplingNow() || !!countdown.counting() || props.locked}
+              label={props.t("calibration-quick_measure-clear_step")}
+              onPress={() => clearStep("tpose")}
+            />
+          </If>
+        </View>
+      </View>
+
+      {/* Step 2: Arms Straight Forward (Optional — resolves shoulder width) */}
+      <View class={`gap-1.5 rounded-lg bg-secondary/50 p-2.5 ${activeStep() === "forward" ? "border border-primary/40" : ""}`.trim()}>
+        <View class="flex-row flex-wrap items-center justify-between gap-2">
+          <Text class="text-(length:--type-sm) font-medium text-foreground">
+            {props.t("calibration-arm_measure-step_forward")}
+          </Text>
+          <If when={forwardSamples().length > 0} else={(
+            <Badge status="info" label={props.t("calibration-arm_measure-optional_badge")} />
+          )}>
+            <Badge status="ok" label={props.t("calibration-arm_measure-captured_badge")} />
+          </If>
+        </View>
+        <Text class="text-(length:--type-xs) text-muted-foreground">
+          {props.t("calibration-arm_measure-step_forward_hint")}
+        </Text>
+        <View class="flex-row flex-wrap gap-2">
+          <Button
+            testID="arm-measure-forward"
+            size="sm"
+            variant={step1Done() && forwardSamples().length === 0 ? "primary" : "secondary"}
+            busy={samplingStep() === "forward"}
+            disabled={(!step1Done() || controlsDisabled()) && !(countdown.counting()?.kind === "forward")}
+            label={stepButtonLabel("forward", forwardSamples().length > 0)}
+            onPress={() => startStepCapture("forward")}
+          />
+          <If when={forwardSamples().length > 0}>
+            <Button
+              testID="arm-measure-forward-clear"
+              size="sm"
+              variant="ghost"
+              disabled={busy() || isSamplingNow() || !!countdown.counting() || props.locked}
+              label={props.t("calibration-quick_measure-clear_step")}
+              onPress={() => clearStep("forward")}
+            />
+          </If>
+        </View>
+      </View>
+
+      {/* Step 3: 90° Bent Elbows (Optional — refines upper/lower arm split) */}
+      <View class={`gap-1.5 rounded-lg bg-secondary/50 p-2.5 ${activeStep() === "bent" ? "border border-primary/40" : ""}`.trim()}>
+        <View class="flex-row flex-wrap items-center justify-between gap-2">
+          <Text class="text-(length:--type-sm) font-medium text-foreground">
+            {props.t("calibration-arm_measure-step_bent")}
+          </Text>
+          <If when={bentSamples().length > 0} else={(
+            <Badge status="info" label={props.t("calibration-arm_measure-optional_badge")} />
+          )}>
+            <Badge status="ok" label={props.t("calibration-arm_measure-captured_badge")} />
+          </If>
+        </View>
+        <Text class="text-(length:--type-xs) text-muted-foreground">
+          {props.t("calibration-arm_measure-step_bent_hint")}
+        </Text>
+        <View class="flex-row flex-wrap gap-2">
+          <Button
+            testID="arm-measure-bent"
+            size="sm"
+            variant={step1Done() && forwardSamples().length > 0 && bentSamples().length === 0 ? "primary" : "secondary"}
+            busy={samplingStep() === "bent"}
+            disabled={(!step1Done() || controlsDisabled()) && !(countdown.counting()?.kind === "bent")}
+            label={stepButtonLabel("bent", bentSamples().length > 0)}
+            onPress={() => startStepCapture("bent")}
+          />
+          <If when={bentSamples().length > 0}>
+            <Button
+              testID="arm-measure-bent-clear"
+              size="sm"
+              variant="ghost"
+              disabled={busy() || isSamplingNow() || !!countdown.counting() || props.locked}
+              label={props.t("calibration-quick_measure-clear_step")}
+              onPress={() => clearStep("bent")}
+            />
+          </If>
+        </View>
       </View>
 
       <If when={errorText()}>
@@ -599,7 +952,7 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
               <Text class="text-(length:--type-xs) font-semibold text-foreground">
                 {props.t("calibration-arm_measure-preview_title")}
               </Text>
-              <If when={preview().spreadWarning}>
+              <If when={preview().spreadWarning || preview().shouldersClamped || preview().ratioClamped}>
                 <Badge status="warning" label={props.t("calibration-quick_measure-soft_warn_badge")} />
               </If>
             </View>
@@ -619,6 +972,16 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
                 {`${fmtCm(preview().currentLowerMetres)} → ${fmtCm(preview().lowerArmMetres)}`}
               </Text>
             </View>
+            <If when={preview().shouldersMeasured && typeof preview().shouldersWidthMetres === "number"}>
+              <View testID="arm-measure-preview-shoulders" class="flex-row items-center justify-between gap-2">
+                <Text class="text-(length:--type-xs) text-muted-foreground">
+                  {props.t("skeleton_bone-SHOULDERS_WIDTH")}
+                </Text>
+                <Text class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
+                  {`${fmtCm(preview().currentShouldersWidthMetres ?? preview().shouldersWidthMetres!)} → ${fmtCm(preview().shouldersWidthMetres!)}`}
+                </Text>
+              </View>
+            </If>
             <View class="flex-row items-center justify-between gap-2">
               <Text class="text-(length:--type-xs) text-muted-foreground">
                 {props.t("calibration-arm_measure-total_single_arm")}
@@ -634,12 +997,26 @@ export function ArmLengthMeasurePanel(props: ArmLengthMeasurePanelProps) {
                 })}
               </Text>
             </If>
+            <If when={preview().shouldersClamped}>
+              <Text testID="arm-measure-shoulders-warning" class="text-(length:--type-xs) text-warning-text">
+                {props.t("calibration-arm_measure-warn_shoulders_clamped")}
+              </Text>
+            </If>
+            <If when={preview().ratioClamped}>
+              <Text testID="arm-measure-ratio-warning" class="text-(length:--type-xs) text-warning-text">
+                {props.t("calibration-arm_measure-warn_ratio_clamped")}
+              </Text>
+            </If>
             <Button
               testID="arm-measure-apply"
               variant="primary"
               busy={busy()}
               disabled={busy() || isSamplingNow() || !!countdown.counting() || props.locked}
-              label={props.t("calibration-arm_measure-apply")}
+              label={props.t(
+                preview().shouldersMeasured
+                  ? "calibration-arm_measure-apply_with_shoulders"
+                  : "calibration-arm_measure-apply",
+              )}
               onPress={() => {
                 void applyMeasured();
               }}

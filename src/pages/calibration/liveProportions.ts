@@ -12,7 +12,7 @@ import type {
 } from "./BodyProportionsManualPage";
 import type { EyeHeightSource, HeightCalibrationState, MacroProportions, SaveHeightEvent, SetMacroProportionsEvent } from "./BodyProportionsScaledPage";
 import type { QuickMeasureEvaluation, QuickMeasureSample, QuickMeasureSampleResponse } from "./QuickLegMeasurePanel";
-import type { ArmMeasureEvaluation, ArmMeasureInspection } from "./ArmLengthMeasurePanel";
+import type { ArmMeasureEvaluation, ArmMeasureEvaluationInput, ArmMeasureInspection } from "./ArmLengthMeasurePanel";
 import { isStepApplied, type StepIssue, type StepMotion, type StepMountingState } from "./StepMountingPage";
 import type { MountingAvailability } from "./CalibrationLayout";
 
@@ -145,7 +145,7 @@ export interface NativeProportionsAdapter {
     hip: readonly QuickMeasureSample[],
   ): unknown;
   inspectArmLength?(): unknown;
-  evaluateArmLengthMeasure?(samples: readonly number[]): unknown;
+  evaluateArmLengthMeasure?(samples: ArmMeasureEvaluationInput): unknown;
   importProportions?(json: string, epoch: number): unknown;
   setBoneProportions(updates: Readonly<Record<string, number>>, resetToDefaults: boolean, epoch: number): unknown;
   cancelHeightCalibration(): unknown;
@@ -178,7 +178,7 @@ export interface LiveProportionsHandle {
     hip: readonly QuickMeasureSample[],
   ) => Promise<QuickMeasureEvaluation>;
   onInspectArmLength?: () => Promise<ArmMeasureInspection>;
-  onEvaluateArmLength?: (samples: readonly number[]) => Promise<ArmMeasureEvaluation>;
+  onEvaluateArmLength?: (samples: ArmMeasureEvaluationInput) => Promise<ArmMeasureEvaluation>;
   skeletonStandingHeightMetres: () => number | null;
   customProportions: () => boolean;
   armFromControllersAvailable: () => boolean;
@@ -526,6 +526,9 @@ export function resolveProportionUpdate(
     return {
       ...resolveProportionUpdate(measurements, { kind: "length", bone: "UPPER_ARM", metres: update.upperArmMetres }),
       ...resolveProportionUpdate(measurements, { kind: "length", bone: "LOWER_ARM", metres: update.lowerArmMetres }),
+      ...(typeof update.shouldersWidthMetres === "number"
+        ? resolveProportionUpdate(measurements, { kind: "length", bone: "SHOULDERS_WIDTH", metres: update.shouldersWidthMetres })
+        : {}),
     };
   }
   if (update.kind === "measuredHeights") {

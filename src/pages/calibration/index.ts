@@ -43,8 +43,12 @@ export { ArmLengthMeasurePanel } from "./ArmLengthMeasurePanel";
 export type {
   ArmLengthMeasurePanelProps,
   ArmMeasureEvaluation,
+  ArmMeasureEvaluationInput,
   ArmMeasureInspection,
   ArmMeasureIssueCode,
+  ArmMeasureStep,
+  ArmPoseInspection,
+  ArmPoseSample,
   MeasurementAssistantRequest,
 } from "./ArmLengthMeasurePanel";
 export { BodyProportionsManualPage } from "./BodyProportionsManualPage";

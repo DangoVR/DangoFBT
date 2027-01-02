@@ -9,10 +9,10 @@ use dangofbt_domain::{
 use dangofbt_host::LogLevel;
 use dangofbt_native_core::ui_prefs::BONE_DISPLAY_ORDER;
 use dangofbt_solver::{
-    ArmMeasureError, ArmMeasureIssue, ArmMeasureMode, QUICK_MEASURE_MAX_TILT_DEG,
-    QUICK_MEASURE_WARN_TILT_DEG, QuickMeasureError, QuickMeasureSample,
-    evaluate_arm_length_samples, evaluate_quick_leg_measure, inspect_arm_length_from_pose,
-    quick_measure_tilt_deg,
+    ArmMeasureError, ArmMeasureInspection, ArmMeasureIssue, ArmMeasureMode, ArmMeasurePose,
+    ArmPoseSample, QUICK_MEASURE_MAX_TILT_DEG, QUICK_MEASURE_WARN_TILT_DEG, QuickMeasureError,
+    QuickMeasureSample, evaluate_arm_length_samples, evaluate_arm_measure_poses,
+    evaluate_quick_leg_measure, inspect_arm_pose, quick_measure_tilt_deg,
 };
 use dangofbt_state::{BodyProportionsFormat, export_body_proportions};
 use nsh_core::JsonValue;
@@ -511,76 +511,69 @@ impl DangoFbtEngineSession {
     pub(super) fn inspect_arm_length_impl(&self) -> Result<JsonValue, String> {
         let snapshot = self.config_snapshot()?;
         let props = snapshot.user().skeleton_proportions();
-        let overview = self.overview.borrow();
-        let Some(engine) = overview.bridge.engine() else {
-            return Ok(wire_object([
+        let unavailable = || {
+            wire_object([
                 ("available", false.into()),
                 ("ready", false.into()),
                 ("issue", "tracking_unavailable".into()),
                 ("mode", "none".into()),
+                ("usingWristTarget", false.into()),
                 ("currentUpperMetres", json!(props.upper_arm)),
                 ("currentLowerMetres", json!(props.lower_arm)),
-            ]));
+                ("currentShouldersWidthMetres", json!(props.shoulders_width)),
+            ])
+        };
+        let overview = self.overview.borrow();
+        let Some(engine) = overview.bridge.engine() else {
+            return Ok(unavailable());
         };
         if engine
             .latest_pose_age()
             .is_none_or(|age| age >= Duration::from_millis(500))
         {
-            return Ok(wire_object([
-                ("available", false.into()),
-                ("ready", false.into()),
-                ("issue", "tracking_unavailable".into()),
-                ("mode", "none".into()),
-                ("currentUpperMetres", json!(props.upper_arm)),
-                ("currentLowerMetres", json!(props.lower_arm)),
-            ]));
+            return Ok(unavailable());
         }
         let inspected = engine.with_latest_pose_and_fallback(|pair| {
             let (pose, meta) = pair?;
-            Some(inspect_arm_length_from_pose(pose, meta, &props))
+            Some((
+                inspect_arm_pose(pose, meta, &props, ArmMeasurePose::TPose),
+                inspect_arm_pose(pose, meta, &props, ArmMeasurePose::ForwardReach),
+                inspect_arm_pose(pose, meta, &props, ArmMeasurePose::BentElbows),
+            ))
         });
-        let Some(res) = inspected else {
-            return Ok(wire_object([
-                ("available", false.into()),
-                ("ready", false.into()),
-                ("issue", "tracking_unavailable".into()),
-                ("mode", "none".into()),
-                ("currentUpperMetres", json!(props.upper_arm)),
-                ("currentLowerMetres", json!(props.lower_arm)),
-            ]));
+        let Some((tpose, forward, bent)) = inspected else {
+            return Ok(unavailable());
         };
-        let mode = match res.mode {
-            ArmMeasureMode::None => "none",
-            ArmMeasureMode::Left => "left",
-            ArmMeasureMode::Right => "right",
-            ArmMeasureMode::Both => "both",
-        };
-        let issue = res.issue.map(|i| match i {
-            ArmMeasureIssue::NoHead => "no_head",
-            ArmMeasureIssue::NoController => "no_controller",
-            ArmMeasureIssue::HeadTilted => "head_tilted",
-            ArmMeasureIssue::Crossed => "crossed",
-            ArmMeasureIssue::NotOutward => "not_outward",
-            ArmMeasureIssue::Asymmetric => "asymmetric",
-            ArmMeasureIssue::OutOfRange => "out_of_range",
-            ArmMeasureIssue::HandsOffLevel => "hands_off_level",
-        });
         Ok(wire_object([
-            ("available", res.available.into()),
-            ("ready", res.ready.into()),
-            ("issue", json!(issue)),
-            ("mode", mode.into()),
-            ("leftReachMetres", json!(res.left_reach_metres)),
-            ("rightReachMetres", json!(res.right_reach_metres)),
-            ("asymmetryMetres", json!(res.asymmetry_metres)),
-            ("asymmetryWarning", res.asymmetry_warning.into()),
-            ("levelOffsetMetres", json!(res.level_offset_metres)),
-            ("levelWarning", res.level_warning.into()),
-            ("estimatedTotalMetres", json!(res.estimated_total_metres)),
-            ("estimatedUpperMetres", json!(res.estimated_upper_metres)),
-            ("estimatedLowerMetres", json!(res.estimated_lower_metres)),
-            ("currentUpperMetres", json!(res.current_upper_metres)),
-            ("currentLowerMetres", json!(res.current_lower_metres)),
+            ("available", tpose.available.into()),
+            ("ready", tpose.ready.into()),
+            ("issue", json!(tpose.issue.map(arm_issue_str))),
+            ("mode", arm_mode_str(tpose.mode).into()),
+            ("usingWristTarget", tpose.using_wrist_target.into()),
+            ("leftReachMetres", json!(tpose.left_reach_metres)),
+            ("rightReachMetres", json!(tpose.right_reach_metres)),
+            ("asymmetryMetres", json!(tpose.asymmetry_metres)),
+            ("asymmetryWarning", tpose.asymmetry_warning.into()),
+            ("levelOffsetMetres", json!(tpose.level_offset_metres)),
+            ("levelWarning", tpose.level_warning.into()),
+            ("estimatedTotalMetres", json!(tpose.estimated_total_metres)),
+            ("estimatedUpperMetres", json!(tpose.estimated_upper_metres)),
+            ("estimatedLowerMetres", json!(tpose.estimated_lower_metres)),
+            ("sample", tpose.sample.map(arm_sample_json).into()),
+            ("currentUpperMetres", json!(tpose.current_upper_metres)),
+            ("currentLowerMetres", json!(tpose.current_lower_metres)),
+            (
+                "currentShouldersWidthMetres",
+                json!(tpose.current_shoulders_width_metres),
+            ),
+            (
+                "poses",
+                wire_object([
+                    ("tpose", arm_pose_status_json(tpose)),
+                    ("forward", arm_pose_status_json(forward)),
+                    ("bent", arm_pose_status_json(bent)),
+                ]),
+            ),
         ]))
     }
 
@@ -588,26 +581,64 @@ impl DangoFbtEngineSession {
         &self,
         samples: JsonValue,
     ) -> Result<JsonValue, String> {
-        let arr = samples
-            .as_array()
-            .ok_or_else(|| "arm samples must be an array".to_owned())?;
-        let mut parsed = Vec::with_capacity(arr.len());
-        for value in arr {
-            let num = value
-                .as_f64()
-                .ok_or_else(|| "arm sample must be a number".to_owned())?;
-            parsed.push(num as f32);
-        }
         let snapshot = self.config_snapshot()?;
         let props = snapshot.user().skeleton_proportions();
-        match evaluate_arm_length_samples(&parsed, props.upper_arm, props.lower_arm) {
+        let evaluated = match samples {
+            JsonValue::Array(arr) => {
+                let mut parsed = Vec::with_capacity(arr.len());
+                for value in arr {
+                    let num = value
+                        .as_f64()
+                        .ok_or_else(|| "arm sample must be a number".to_owned())?;
+                    parsed.push(num as f32);
+                }
+                evaluate_arm_length_samples(&parsed, props.upper_arm, props.lower_arm).map(
+                    |mut res| {
+                        res.shoulders_width_metres = props.shoulders_width;
+                        res.current_shoulders_width_metres = props.shoulders_width;
+                        res
+                    },
+                )
+            }
+            JsonValue::Object(map) => {
+                let tpose = map
+                    .get("tpose")
+                    .ok_or_else(|| "missing tpose samples".to_owned())
+                    .and_then(parse_arm_pose_samples)?;
+                let forward = match map.get("forward") {
+                    Some(JsonValue::Null) | None => Vec::new(),
+                    Some(v) => parse_arm_pose_samples(v)?,
+                };
+                let bent = match map.get("bent") {
+                    Some(JsonValue::Null) | None => Vec::new(),
+                    Some(v) => parse_arm_pose_samples(v)?,
+                };
+                evaluate_arm_measure_poses(
+                    &tpose,
+                    (!forward.is_empty()).then_some(forward.as_slice()),
+                    (!bent.is_empty()).then_some(bent.as_slice()),
+                    &props,
+                )
+            }
+            _ => return Err("arm samples must be an array or multi-pose object".to_owned()),
+        };
+        match evaluated {
             Ok(res) => Ok(wire_object([
                 ("ok", true.into()),
                 ("totalArmMetres", json!(res.total_arm_metres)),
                 ("upperArmMetres", json!(res.upper_arm_metres)),
                 ("lowerArmMetres", json!(res.lower_arm_metres)),
+                ("shouldersWidthMetres", json!(res.shoulders_width_metres)),
+                ("shouldersMeasured", res.shoulders_measured.into()),
+                ("shouldersClamped", res.shoulders_clamped.into()),
+                ("ratioMeasured", res.ratio_measured.into()),
+                ("ratioClamped", res.ratio_clamped.into()),
                 ("currentUpperMetres", json!(res.current_upper_metres)),
                 ("currentLowerMetres", json!(res.current_lower_metres)),
+                (
+                    "currentShouldersWidthMetres",
+                    json!(res.current_shoulders_width_metres),
+                ),
                 ("spreadMetres", json!(res.spread_metres)),
                 ("spreadWarning", res.spread_warning.into()),
                 ("samples", json!(res.samples)),
@@ -819,4 +850,78 @@ fn parse_quick_measure_samples(value: &JsonValue) -> Result<Vec<QuickMeasureSamp
         .as_array()
         .ok_or_else(|| "expected sample array".to_owned())?;
     arr.iter().map(parse_quick_measure_sample).collect()
+}
+
+fn arm_mode_str(mode: ArmMeasureMode) -> &'static str {
+    match mode {
+        ArmMeasureMode::None => "none",
+        ArmMeasureMode::Left => "left",
+        ArmMeasureMode::Right => "right",
+        ArmMeasureMode::Both => "both",
+    }
+}
+
+fn arm_issue_str(issue: ArmMeasureIssue) -> &'static str {
+    match issue {
+        ArmMeasureIssue::NoHead => "no_head",
+        ArmMeasureIssue::NoController => "no_controller",
+        ArmMeasureIssue::HeadTilted => "head_tilted",
+        ArmMeasureIssue::Crossed => "crossed",
+        ArmMeasureIssue::NotOutward => "not_outward",
+        ArmMeasureIssue::NotForward => "not_forward",
+        ArmMeasureIssue::NotBent => "not_bent",
+        ArmMeasureIssue::Asymmetric => "asymmetric",
+        ArmMeasureIssue::OutOfRange => "out_of_range",
+        ArmMeasureIssue::HandsOffLevel => "hands_off_level",
+    }
+}
+
+fn arm_sample_json(sample: ArmPoseSample) -> JsonValue {
+    wire_object([
+        ("xOutwardM", json!(sample.x_outward_m)),
+        ("yRelM", json!(sample.y_rel_m)),
+        ("zRelM", json!(sample.z_rel_m)),
+        ("reachM", json!(sample.reach_m)),
+    ])
+}
+
+fn arm_pose_status_json(res: ArmMeasureInspection) -> JsonValue {
+    wire_object([
+        ("available", res.available.into()),
+        ("ready", res.ready.into()),
+        ("issue", json!(res.issue.map(arm_issue_str))),
+        ("mode", arm_mode_str(res.mode).into()),
+        ("usingWristTarget", res.using_wrist_target.into()),
+        ("asymmetryMetres", json!(res.asymmetry_metres)),
+        ("asymmetryWarning", res.asymmetry_warning.into()),
+        ("levelOffsetMetres", json!(res.level_offset_metres)),
+        ("levelWarning", res.level_warning.into()),
+        ("estimatedTotalMetres", json!(res.estimated_total_metres)),
+        ("sample", res.sample.map(arm_sample_json).into()),
+    ])
+}
+
+fn parse_arm_pose_sample(value: &JsonValue) -> Result<ArmPoseSample, String> {
+    let obj = value
+        .as_object()
+        .ok_or_else(|| "invalid arm pose sample".to_owned())?;
+    let field = |name: &str| {
+        obj.get(name)
+            .and_then(JsonValue::as_f64)
+            .map(|v| v as f32)
+            .ok_or_else(|| format!("missing {name}"))
+    };
+    Ok(ArmPoseSample {
+        x_outward_m: field("xOutwardM")?,
+        y_rel_m: field("yRelM")?,
+        z_rel_m: field("zRelM")?,
+        reach_m: field("reachM")?,
+    })
+}
+
+fn parse_arm_pose_samples(value: &JsonValue) -> Result<Vec<ArmPoseSample>, String> {
+    let arr = value
+        .as_array()
+        .ok_or_else(|| "expected arm pose sample array".to_owned())?;
+    arr.iter().map(parse_arm_pose_sample).collect()
 }

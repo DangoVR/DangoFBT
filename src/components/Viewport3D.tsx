@@ -7,7 +7,8 @@ export type GuideMotion =
   | "Stand" | "Step" | "Bend" | "Heels" | "Arms" | "Lean" | "HingeShift"
   | "ReachLeft" | "ReachRight"
   | "PoseFeet" | `Pose${"Down" | "Back" | "Forward" | "Side"}${"" | "Tiptoe"}`
-  | "MeasureLegFloor" | "MeasureLegKnee" | "MeasureLegHip" | "MeasureArms";
+  | "MeasureLegFloor" | "MeasureLegKnee" | "MeasureLegHip"
+  | "MeasureArms" | "MeasureArmsForward" | "MeasureArmsBent";
 
 type Availability = { backend: "gpu" | "projected-fallback" };
 export type ArmStatus = "neutral" | "adjusted" | "missing" | "ambiguous" | { gapCm: number };

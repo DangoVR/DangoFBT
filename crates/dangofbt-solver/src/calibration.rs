@@ -17,10 +17,11 @@ pub use quick_measure::{
     ARM_MEASURE_MAX_ASYMMETRY_M, ARM_MEASURE_MAX_REACH_M, ARM_MEASURE_MAX_SPREAD_M,
     ARM_MEASURE_MIN_REACH_M, ARM_MEASURE_WARN_ASYMMETRY_M, ARM_MEASURE_WARN_LEVEL_M,
     ARM_MEASURE_WARN_SPREAD_M, ArmMeasureError, ArmMeasureInspection, ArmMeasureIssue,
-    ArmMeasureMode, ArmMeasureResult, QUICK_MEASURE_MAX_SPREAD_M, QUICK_MEASURE_MAX_TILT_DEG,
-    QUICK_MEASURE_WARN_SPREAD_M, QUICK_MEASURE_WARN_TILT_DEG, QuickMeasureError,
-    QuickMeasureResult, QuickMeasureSample, evaluate_arm_length_samples,
-    evaluate_quick_leg_measure, inspect_arm_length_from_pose, quick_measure_tilt_deg,
+    ArmMeasureMode, ArmMeasurePose, ArmMeasureResult, ArmPoseSample, QUICK_MEASURE_MAX_SPREAD_M,
+    QUICK_MEASURE_MAX_TILT_DEG, QUICK_MEASURE_WARN_SPREAD_M, QUICK_MEASURE_WARN_TILT_DEG,
+    QuickMeasureError, QuickMeasureResult, QuickMeasureSample, evaluate_arm_length_samples,
+    evaluate_arm_measure_poses, evaluate_quick_leg_measure, inspect_arm_length_from_pose,
+    inspect_arm_pose, quick_measure_tilt_deg,
 };
 use window::{Movement, StepPose};
 

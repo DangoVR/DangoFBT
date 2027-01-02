@@ -5,10 +5,10 @@ use dangofbt_host::EngineHandle;
 use dangofbt_native_core::i18n::{FluentValue::Number, I18N_STORE};
 use dangofbt_overlay::{BodyFrame, Motion, Placement, ProbeStatus, Prompt, Surface, WorldRing};
 use dangofbt_solver::{
-    ArmMeasureError, ArmMeasureInspection, ArmMeasureIssue, ArmMeasureMode, ArmMeasureResult,
-    QUICK_MEASURE_MAX_TILT_DEG, QUICK_MEASURE_WARN_TILT_DEG, QuickMeasureError, QuickMeasureResult,
-    QuickMeasureSample, evaluate_arm_length_samples, evaluate_quick_leg_measure,
-    inspect_arm_length_from_pose, quick_measure_tilt_deg,
+    ArmMeasureError, ArmMeasureInspection, ArmMeasureIssue, ArmMeasureMode, ArmMeasurePose,
+    ArmMeasureResult, ArmPoseSample, QUICK_MEASURE_MAX_TILT_DEG, QUICK_MEASURE_WARN_TILT_DEG,
+    QuickMeasureError, QuickMeasureResult, QuickMeasureSample, evaluate_arm_measure_poses,
+    evaluate_quick_leg_measure, inspect_arm_pose, quick_measure_tilt_deg,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -429,18 +429,94 @@ impl LegSession {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ArmStep {
+    TPose,
+    Forward,
+    Bent,
+}
+
+impl ArmStep {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::TPose => "tpose",
+            Self::Forward => "forward",
+            Self::Bent => "bent",
+        }
+    }
+
+    const fn pose(self) -> ArmMeasurePose {
+        match self {
+            Self::TPose => ArmMeasurePose::TPose,
+            Self::Forward => ArmMeasurePose::ForwardReach,
+            Self::Bent => ArmMeasurePose::BentElbows,
+        }
+    }
+
+    const fn motion(self) -> Motion {
+        match self {
+            Self::TPose => Motion::MeasureArms,
+            Self::Forward => Motion::MeasureArmsForward,
+            Self::Bent => Motion::MeasureArmsBent,
+        }
+    }
+
+    const fn default_issue(self) -> &'static str {
+        match self {
+            Self::TPose => "not_outward",
+            Self::Forward => "not_forward",
+            Self::Bent => "not_bent",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireArmSample {
+    x_outward_m: f32,
+    y_rel_m: f32,
+    z_rel_m: f32,
+    reach_m: f32,
+}
+
+impl From<WireArmSample> for ArmPoseSample {
+    fn from(s: WireArmSample) -> Self {
+        Self {
+            x_outward_m: s.x_outward_m,
+            y_rel_m: s.y_rel_m,
+            z_rel_m: s.z_rel_m,
+            reach_m: s.reach_m,
+        }
+    }
+}
+
+fn arm_sample_json(s: ArmPoseSample) -> Value {
+    json!({
+        "xOutwardM": s.x_outward_m,
+        "yRelM": s.y_rel_m,
+        "zRelM": s.z_rel_m,
+        "reachM": s.reach_m,
+    })
+}
+
 #[derive(Debug)]
 struct ArmSampleWindow {
+    step: ArmStep,
     started: Instant,
-    samples: Vec<f32>,
+    samples: Vec<ArmPoseSample>,
 }
 
 #[derive(Debug)]
 struct ArmSession {
     epoch: ProfileEpoch,
+    step: ArmStep,
     countdown_deadline: Option<Instant>,
     delay_ms: u64,
     sampling: Option<ArmSampleWindow>,
+    tpose: Vec<ArmPoseSample>,
+    forward: Vec<ArmPoseSample>,
+    bent: Vec<ArmPoseSample>,
     live: Option<ArmMeasureInspection>,
     evaluation: Option<Result<ArmMeasureResult, ArmMeasureError>>,
     error_code: Option<&'static str>,
@@ -449,12 +525,16 @@ struct ArmSession {
 }
 
 impl ArmSession {
-    fn new(epoch: ProfileEpoch, delay_ms: u64) -> Self {
+    fn new(epoch: ProfileEpoch, delay_ms: u64, step: Option<ArmStep>) -> Self {
         Self {
             epoch,
+            step: step.unwrap_or(ArmStep::TPose),
             countdown_deadline: None,
             delay_ms: delay_ms.min(10_000),
             sampling: None,
+            tpose: Vec::new(),
+            forward: Vec::new(),
+            bent: Vec::new(),
             live: None,
             evaluation: None,
             error_code: None,
@@ -463,13 +543,58 @@ impl ArmSession {
         }
     }
 
+    fn has_any_samples(&self) -> bool {
+        !self.tpose.is_empty() || !self.forward.is_empty() || !self.bent.is_empty()
+    }
+
+    fn reevaluate(&mut self, props: &SkeletonProportions) {
+        if self.tpose.is_empty() {
+            self.evaluation = None;
+            return;
+        }
+        let fwd = (!self.forward.is_empty()).then_some(self.forward.as_slice());
+        let bent = (!self.bent.is_empty()).then_some(self.bent.as_slice());
+        match evaluate_arm_measure_poses(&self.tpose, fwd, bent, props) {
+            Ok(ok) => {
+                self.error_code = None;
+                self.error_value = None;
+                self.evaluation = Some(Ok(ok));
+            }
+            Err(err) => {
+                let (code, val) = arm_error_code(err);
+                self.error_code = Some(code);
+                self.error_value = val;
+                self.evaluation = Some(Err(err));
+            }
+        }
+    }
+
+    fn undo_last(&mut self, props: &SkeletonProportions) {
+        self.countdown_deadline = None;
+        self.sampling = None;
+        self.error_code = None;
+        self.error_value = None;
+        self.applied = false;
+        if !self.bent.is_empty() {
+            self.bent.clear();
+            self.step = ArmStep::Bent;
+        } else if !self.forward.is_empty() {
+            self.forward.clear();
+            self.step = ArmStep::Forward;
+        } else if !self.tpose.is_empty() {
+            self.tpose.clear();
+            self.step = ArmStep::TPose;
+        }
+        self.reevaluate(props);
+    }
+
     fn start_sampling(&mut self, now: Instant) {
         self.countdown_deadline = None;
         self.error_code = None;
         self.error_value = None;
-        self.evaluation = None;
         self.applied = false;
         self.sampling = Some(ArmSampleWindow {
+            step: self.step,
             started: now,
             samples: Vec::with_capacity(20),
         });
@@ -484,27 +609,66 @@ impl ArmSession {
                 .live
                 .and_then(|l| l.issue)
                 .map(issue_str)
-                .or(Some("not_outward"));
+                .or_else(|| Some(window.step.default_issue()));
             self.error_value = None;
             return;
         }
-        match evaluate_arm_length_samples(&window.samples, props.upper_arm, props.lower_arm) {
+        let cand_tpose = match window.step {
+            ArmStep::TPose => window.samples.as_slice(),
+            _ => self.tpose.as_slice(),
+        };
+        let cand_forward = match window.step {
+            ArmStep::Forward => Some(window.samples.as_slice()),
+            _ => (!self.forward.is_empty()).then_some(self.forward.as_slice()),
+        };
+        let cand_bent = match window.step {
+            ArmStep::Bent => Some(window.samples.as_slice()),
+            _ => (!self.bent.is_empty()).then_some(self.bent.as_slice()),
+        };
+        if cand_tpose.is_empty() {
+            // Optional step captured before Step 1; store it and prompt Step 1 next.
+            match window.step {
+                ArmStep::Forward => self.forward = window.samples,
+                ArmStep::Bent => self.bent = window.samples,
+                ArmStep::TPose => {}
+            }
+            self.step = ArmStep::TPose;
+            self.error_code = None;
+            self.error_value = None;
+            return;
+        }
+        match evaluate_arm_measure_poses(cand_tpose, cand_forward, cand_bent, props) {
             Ok(ok) => {
+                match window.step {
+                    ArmStep::TPose => {
+                        self.tpose = window.samples;
+                        if self.forward.is_empty() {
+                            self.step = ArmStep::Forward;
+                        } else if self.bent.is_empty() {
+                            self.step = ArmStep::Bent;
+                        }
+                    }
+                    ArmStep::Forward => {
+                        self.forward = window.samples;
+                        if self.bent.is_empty() {
+                            self.step = ArmStep::Bent;
+                        }
+                    }
+                    ArmStep::Bent => {
+                        self.bent = window.samples;
+                    }
+                }
                 self.error_code = None;
                 self.error_value = None;
                 self.evaluation = Some(Ok(ok));
             }
             Err(err) => {
-                let (code, val) = match err {
-                    ArmMeasureError::SpreadExceeded { spread_metres } => {
-                        ("spread", Some(spread_metres))
-                    }
-                    ArmMeasureError::OutOfRange => ("out_of_range", None),
-                    ArmMeasureError::InvalidSample => ("invalid", None),
-                };
+                let (code, val) = arm_error_code(err);
                 self.error_code = Some(code);
                 self.error_value = val;
-                self.evaluation = Some(Err(err));
+                if self.tpose.is_empty() {
+                    self.evaluation = Some(Err(err));
+                }
             }
         }
     }
@@ -512,10 +676,12 @@ impl ArmSession {
     fn to_json(&self) -> Value {
         let live_json = self.live.map(|res| {
             json!({
+                "pose": self.step.as_str(),
                 "available": res.available,
                 "ready": res.ready,
                 "issue": res.issue.map(issue_str),
                 "mode": mode_str(res.mode),
+                "usingWristTarget": res.using_wrist_target,
                 "leftReachMetres": res.left_reach_metres,
                 "rightReachMetres": res.right_reach_metres,
                 "asymmetryMetres": res.asymmetry_metres,
@@ -525,8 +691,10 @@ impl ArmSession {
                 "estimatedTotalMetres": res.estimated_total_metres,
                 "estimatedUpperMetres": res.estimated_upper_metres,
                 "estimatedLowerMetres": res.estimated_lower_metres,
+                "sample": res.sample.map(arm_sample_json),
                 "currentUpperMetres": res.current_upper_metres,
                 "currentLowerMetres": res.current_lower_metres,
+                "currentShouldersWidthMetres": res.current_shoulders_width_metres,
             })
         });
         let eval_json = match self.evaluation {
@@ -535,8 +703,14 @@ impl ArmSession {
                 "totalArmMetres": ok.total_arm_metres,
                 "upperArmMetres": ok.upper_arm_metres,
                 "lowerArmMetres": ok.lower_arm_metres,
+                "shouldersWidthMetres": ok.shoulders_width_metres,
+                "shouldersMeasured": ok.shoulders_measured,
+                "shouldersClamped": ok.shoulders_clamped,
+                "ratioMeasured": ok.ratio_measured,
+                "ratioClamped": ok.ratio_clamped,
                 "currentUpperMetres": ok.current_upper_metres,
                 "currentLowerMetres": ok.current_lower_metres,
+                "currentShouldersWidthMetres": ok.current_shoulders_width_metres,
                 "spreadMetres": ok.spread_metres,
                 "spreadWarning": ok.spread_warning,
                 "samples": ok.samples,
@@ -549,6 +723,10 @@ impl ArmSession {
             None => Value::Null,
         };
         json!({
+            "step": self.step.as_str(),
+            "tpose": self.tpose.iter().copied().map(arm_sample_json).collect::<Vec<_>>(),
+            "forward": self.forward.iter().copied().map(arm_sample_json).collect::<Vec<_>>(),
+            "bent": self.bent.iter().copied().map(arm_sample_json).collect::<Vec<_>>(),
             "live": live_json,
             "sampling": self.sampling.is_some(),
             "countdownSeconds": self.countdown_deadline.map(|d| (d.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u32).max(1)),
@@ -557,6 +735,14 @@ impl ArmSession {
             "errorValue": self.error_value,
             "applied": self.applied,
         })
+    }
+}
+
+fn arm_error_code(err: ArmMeasureError) -> (&'static str, Option<f32>) {
+    match err {
+        ArmMeasureError::SpreadExceeded { spread_metres } => ("spread", Some(spread_metres)),
+        ArmMeasureError::OutOfRange => ("out_of_range", None),
+        ArmMeasureError::InvalidSample => ("invalid", None),
     }
 }
 
@@ -576,6 +762,8 @@ fn issue_str(issue: ArmMeasureIssue) -> &'static str {
         ArmMeasureIssue::HeadTilted => "head_tilted",
         ArmMeasureIssue::Crossed => "crossed",
         ArmMeasureIssue::NotOutward => "not_outward",
+        ArmMeasureIssue::NotForward => "not_forward",
+        ArmMeasureIssue::NotBent => "not_bent",
         ArmMeasureIssue::Asymmetric => "asymmetric",
         ArmMeasureIssue::OutOfRange => "out_of_range",
         ArmMeasureIssue::HandsOffLevel => "hands_off_level",
@@ -674,7 +862,12 @@ impl MeasurementAssistant {
                 self.vr_enabled = vr_enabled;
                 self.state = if vr_enabled { "waiting" } else { "off" };
                 self.mode = Some(match kind {
-                    "arms" => Mode::Arms(ArmSession::new(overview.profile_epoch, delay_ms)),
+                    "arms" => {
+                        let step = options
+                            .get("step")
+                            .and_then(|v| serde_json::from_value::<ArmStep>(v.clone()).ok());
+                        Mode::Arms(ArmSession::new(overview.profile_epoch, delay_ms, step))
+                    }
                     _ => {
                         let use_room_floor = options
                             .get("useRoomFloor")
@@ -762,15 +955,61 @@ impl MeasurementAssistant {
                         if let Some(delay) = options.get("delayMs").and_then(Value::as_u64) {
                             arms.delay_ms = delay.min(10_000);
                         }
+                        if let Some(step) = options
+                            .get("step")
+                            .and_then(|v| serde_json::from_value::<ArmStep>(v.clone()).ok())
+                        {
+                            arms.step = step;
+                        }
+                        let mut samples_changed = false;
+                        if let Some(arr) = options.get("tpose").and_then(Value::as_array) {
+                            arms.tpose = arr
+                                .iter()
+                                .filter_map(|v| {
+                                    serde_json::from_value::<WireArmSample>(v.clone()).ok()
+                                })
+                                .map(ArmPoseSample::from)
+                                .collect();
+                            samples_changed = true;
+                        }
+                        if let Some(arr) = options.get("forward").and_then(Value::as_array) {
+                            arms.forward = arr
+                                .iter()
+                                .filter_map(|v| {
+                                    serde_json::from_value::<WireArmSample>(v.clone()).ok()
+                                })
+                                .map(ArmPoseSample::from)
+                                .collect();
+                            samples_changed = true;
+                        }
+                        if let Some(arr) = options.get("bent").and_then(Value::as_array) {
+                            arms.bent = arr
+                                .iter()
+                                .filter_map(|v| {
+                                    serde_json::from_value::<WireArmSample>(v.clone()).ok()
+                                })
+                                .map(ArmPoseSample::from)
+                                .collect();
+                            samples_changed = true;
+                        }
                         if options
                             .get("clearPreview")
                             .and_then(Value::as_bool)
                             .unwrap_or(false)
                         {
+                            arms.tpose.clear();
+                            arms.forward.clear();
+                            arms.bent.clear();
+                            arms.step = ArmStep::TPose;
                             arms.evaluation = None;
                             arms.error_code = None;
                             arms.error_value = None;
                             arms.applied = false;
+                        } else if samples_changed {
+                            arms.error_code = None;
+                            arms.error_value = None;
+                            arms.applied = false;
+                            arms.reevaluate(&props);
                         }
                         self.revision += 1;
                     }
@@ -903,26 +1142,24 @@ impl MeasurementAssistant {
                 } else {
                     arms.error_code = None;
                     arms.error_value = None;
-                    arms.evaluation = None;
                     arms.applied = false;
                     arms.countdown_deadline = Some(now + Duration::from_millis(arms.delay_ms));
                 }
             }
             (Mode::Arms(arms), Action::AssistUndo) => {
-                arms.countdown_deadline = None;
-                arms.sampling = None;
-                arms.evaluation = None;
-                arms.error_code = None;
-                arms.error_value = None;
+                arms.undo_last(&props);
             }
             (Mode::Arms(arms), Action::AssistApply) => {
                 if let Some(Ok(res)) = arms.evaluation {
-                    let updates = Box::new([
+                    let mut updates: Vec<(Box<str>, f32)> = vec![
                         ("UPPER_ARM".into(), res.upper_arm_metres),
                         ("LOWER_ARM".into(), res.lower_arm_metres),
-                    ]);
+                    ];
+                    if res.shoulders_measured {
+                        updates.push(("SHOULDERS_WIDTH".into(), res.shoulders_width_metres));
+                    }
                     let cmd = Command::SetBoneProportions {
-                        updates,
+                        updates: updates.into_boxed_slice(),
                         reset_to_defaults: false,
                         epoch: arms.epoch,
                     };
@@ -991,11 +1228,12 @@ impl MeasurementAssistant {
                     arms.start_sampling(now);
                     self.revision += 1;
                 }
+                let target_pose = arms.sampling.as_ref().map_or(arms.step, |w| w.step).pose();
                 let fresh = engine.latest_pose_age().is_some_and(|age| age < FRESH);
                 arms.live = if fresh {
                     engine.with_latest_pose_and_fallback(|pair| {
                         let (pose, meta) = pair?;
-                        Some(inspect_arm_length_from_pose(pose, meta, &props))
+                        Some(inspect_arm_pose(pose, meta, &props, target_pose))
                     })
                 } else {
                     None
@@ -1003,9 +1241,9 @@ impl MeasurementAssistant {
                 if let Some(window) = &mut arms.sampling {
                     if let Some(live) = arms.live
                         && live.ready
-                        && let Some(total) = live.estimated_total_metres
+                        && let Some(sample) = live.sample
                     {
-                        window.samples.push(total);
+                        window.samples.push(sample);
                     }
                     if now.duration_since(window.started) >= ARM_SAMPLE_WINDOW
                         && (window.samples.len() >= ARM_MIN_SAMPLES
@@ -1347,15 +1585,46 @@ fn build_arms_body(live: Option<ArmMeasureInspection>, sample_id: u64) -> Option
         let dir = Vector::<WorldSpace>::new(r_sh[0] - l_sh[0], 0.0, r_sh[2] - l_sh[2])
             .normalize_or_zero();
         if dir.length_sq() > 0.25 {
-            let reach = live
-                .estimated_total_metres
-                .unwrap_or(0.55)
-                .clamp(0.35, 0.85);
-            let half = 0.5 * ((r_sh[0] - l_sh[0]).hypot(r_sh[2] - l_sh[2])) + reach;
-            let a = [mid[0] - dir.0[0] * half, mid[1], mid[2] - dir.0[2] * half];
-            let b = [mid[0] + dir.0[0] * half, mid[1], mid[2] + dir.0[2] * half];
-            // Horizontal dashed shoulder-level T-pose guide bar.
-            frame.game.push([mm(a), mm(b)]);
+            match live.pose {
+                ArmMeasurePose::TPose => {
+                    let reach = live
+                        .estimated_total_metres
+                        .unwrap_or(0.55)
+                        .clamp(0.35, 0.85);
+                    let half = 0.5 * ((r_sh[0] - l_sh[0]).hypot(r_sh[2] - l_sh[2])) + reach;
+                    let a = [mid[0] - dir.0[0] * half, mid[1], mid[2] - dir.0[2] * half];
+                    let b = [mid[0] + dir.0[0] * half, mid[1], mid[2] + dir.0[2] * half];
+                    // Horizontal dashed shoulder-level T-pose guide bar.
+                    frame.game.push([mm(a), mm(b)]);
+                }
+                ArmMeasurePose::ForwardReach => {
+                    let fwd = [dir.0[2], 0.0, -dir.0[0]];
+                    let reach = live
+                        .estimated_total_metres
+                        .unwrap_or(0.55)
+                        .clamp(0.35, 0.85);
+                    frame.game.push([mm(l_sh), mm(r_sh)]);
+                    for sh in [l_sh, r_sh] {
+                        let tip = [sh[0] + fwd[0] * reach, sh[1], sh[2] + fwd[2] * reach];
+                        frame.game.push([mm(sh), mm(tip)]);
+                    }
+                }
+                ArmMeasurePose::BentElbows => {
+                    let fwd = [dir.0[2], 0.0, -dir.0[0]];
+                    let upper = live.current_upper_metres.clamp(0.18, 0.42);
+                    let lower = live.current_lower_metres.clamp(0.18, 0.42);
+                    for sh in [l_sh, r_sh] {
+                        let elbow = [sh[0], sh[1] - upper, sh[2]];
+                        let wrist = [
+                            elbow[0] + fwd[0] * lower,
+                            elbow[1],
+                            elbow[2] + fwd[2] * lower,
+                        ];
+                        frame.game.push([mm(sh), mm(elbow)]);
+                        frame.game.push([mm(elbow), mm(wrist)]);
+                    }
+                }
+            }
         }
         if let Some(lc) = live.left_controller {
             frame.segments.push([mm(l_sh), mm(lc)]);
@@ -1368,11 +1637,14 @@ fn build_arms_body(live: Option<ArmMeasureInspection>, sample_id: u64) -> Option
             } else {
                 frame.probe = Some(mm(rc));
             }
-            if let Some(total) = live.estimated_total_metres {
+            if live.pose != ArmMeasurePose::BentElbows
+                && let Some(total) = live.estimated_total_metres
+            {
                 frame.tape = Some([mm(r_sh), mm(rc)]);
                 frame.tape_mm = Some((total * 1000.0).round() as i32);
             }
-        } else if let (Some(lc), Some(total)) = (live.left_controller, live.estimated_total_metres)
+        } else if live.pose != ArmMeasurePose::BentElbows
+            && let (Some(lc), Some(total)) = (live.left_controller, live.estimated_total_metres)
         {
             frame.tape = Some([mm(l_sh), mm(lc)]);
             frame.tape_mm = Some((total * 1000.0).round() as i32);
@@ -1398,17 +1670,12 @@ fn build_arms_panel(
         )
     } else if arms.sampling.is_some() {
         t(locale, "calibration-arm_measure-vr_sampling")
-    } else if let Some(Ok(res)) = arms.evaluation {
-        t_str(
-            locale,
-            "calibration-arm_measure-vr_preview_title",
-            &[
-                ("upperCm", &format!("{:.1}", res.upper_arm_metres * 100.0)),
-                ("lowerCm", &format!("{:.1}", res.lower_arm_metres * 100.0)),
-            ],
-        )
     } else {
-        t(locale, "calibration-arm_measure-title")
+        match arms.step {
+            ArmStep::TPose => t(locale, "calibration-arm_measure-vr_step_tpose_title"),
+            ArmStep::Forward => t(locale, "calibration-arm_measure-vr_step_forward_title"),
+            ArmStep::Bent => t(locale, "calibration-arm_measure-vr_step_bent_title"),
+        }
     };
 
     let mut lines = Vec::new();
@@ -1429,6 +1696,8 @@ fn build_arms_panel(
             "no_head" => t(locale, "calibration-arm_measure-issue_no_head"),
             "no_controller" => t(locale, "calibration-arm_measure-issue_no_controller"),
             "hands_off_level" => t(locale, "calibration-arm_measure-issue_hands_off_level"),
+            "not_forward" => t(locale, "calibration-arm_measure-issue_not_forward"),
+            "not_bent" => t(locale, "calibration-arm_measure-issue_not_bent"),
             "invalid" => t(locale, "calibration-arm_measure-error_invalid"),
             "save_failed" => t(locale, "calibration-proportions-save_error"),
             _ => t(locale, "calibration-arm_measure-issue_not_outward"),
@@ -1440,6 +1709,8 @@ fn build_arms_panel(
                 locale,
                 &format!("calibration-arm_measure-issue_{}", issue_str(issue)),
             ));
+        } else if arms.step == ArmStep::Bent {
+            lines.push(t(locale, "calibration-arm_measure-vr_ready_bent"));
         } else if let Some(total) = live.estimated_total_metres {
             let cm = format!("{:.1}", (total * 200.0).round() * 0.5);
             lines.push(t_str(
@@ -1452,26 +1723,75 @@ fn build_arms_panel(
         lines.push(t(locale, "calibration-arm_measure-issue_no_controller"));
     }
 
+    if let Some(Ok(res)) = arms.evaluation {
+        if res.shoulders_measured {
+            lines.push(t_str(
+                locale,
+                "calibration-arm_measure-vr_preview_with_shoulders",
+                &[
+                    ("upperCm", &format!("{:.1}", res.upper_arm_metres * 100.0)),
+                    ("lowerCm", &format!("{:.1}", res.lower_arm_metres * 100.0)),
+                    (
+                        "shouldersCm",
+                        &format!("{:.1}", res.shoulders_width_metres * 100.0),
+                    ),
+                ],
+            ));
+        } else {
+            lines.push(t_str(
+                locale,
+                "calibration-arm_measure-vr_preview_title",
+                &[
+                    ("upperCm", &format!("{:.1}", res.upper_arm_metres * 100.0)),
+                    ("lowerCm", &format!("{:.1}", res.lower_arm_metres * 100.0)),
+                ],
+            ));
+        }
+    }
+
     if arms.countdown_deadline.is_none() && arms.sampling.is_none() {
         lines.push(t(locale, "calibration-arm_measure-vr_trigger_hint"));
     }
 
-    let tools = Vec::new();
+    let mut tools = Vec::new();
+    if arms.countdown_deadline.is_none() && arms.sampling.is_none() && arms.has_any_samples() {
+        tools.push(Button {
+            action: Action::AssistUndo,
+            label: t(locale, "calibration-quick_measure-vr_undo"),
+        });
+    }
 
     let buttons = if arms.countdown_deadline.is_some() || arms.sampling.is_some() {
         vec![Button {
             action: Action::Cancel,
             label: t(locale, "step_mounting-cancel"),
         }]
-    } else if matches!(arms.evaluation, Some(Ok(_))) {
+    } else if let Some(Ok(res)) = arms.evaluation {
+        let apply_label = t(
+            locale,
+            if res.shoulders_measured {
+                "calibration-arm_measure-apply_with_shoulders"
+            } else {
+                "calibration-arm_measure-apply"
+            },
+        );
+        let capture_label = match arms.step {
+            ArmStep::Forward if arms.forward.is_empty() => {
+                t(locale, "calibration-arm_measure-capture_forward")
+            }
+            ArmStep::Bent if arms.bent.is_empty() => {
+                t(locale, "calibration-arm_measure-capture_bent")
+            }
+            _ => t(locale, "calibration-arm_measure-remeasure"),
+        };
         vec![
             Button {
                 action: Action::AssistApply,
-                label: t(locale, "calibration-arm_measure-apply"),
+                label: apply_label,
             },
             Button {
                 action: Action::AssistCapture,
-                label: t(locale, "calibration-arm_measure-remeasure"),
+                label: capture_label,
             },
             Button {
                 action: Action::Exit,
@@ -1496,7 +1816,7 @@ fn build_arms_panel(
             title,
             detail: lines.join("\n"),
         },
-        motion: Some(Motion::MeasureArms),
+        motion: Some(arms.step.motion()),
         buttons,
         tools,
         placement,
@@ -1515,10 +1835,12 @@ mod tests {
     #[test]
     fn arms_body_renders_shoulder_lines_level_bar_and_dual_probes() {
         let live = ArmMeasureInspection {
+            pose: ArmMeasurePose::TPose,
             available: true,
             ready: true,
             issue: None,
             mode: ArmMeasureMode::Both,
+            using_wrist_target: true,
             left_shoulder: Some([-0.18, 1.35, 0.0]),
             right_shoulder: Some([0.18, 1.35, 0.0]),
             left_controller: Some([-0.74, 1.35, 0.0]),
@@ -1532,8 +1854,15 @@ mod tests {
             estimated_total_metres: Some(0.56),
             estimated_upper_metres: Some(0.28),
             estimated_lower_metres: Some(0.28),
+            sample: Some(ArmPoseSample {
+                x_outward_m: 0.74,
+                y_rel_m: -0.08,
+                z_rel_m: 0.0,
+                reach_m: 0.56,
+            }),
             current_upper_metres: 0.26,
             current_lower_metres: 0.26,
+            current_shoulders_width_metres: 0.36,
         };
         let frame = build_arms_body(Some(live), 42).unwrap();
         assert!(frame.allow_with_panel);
@@ -1545,6 +1874,22 @@ mod tests {
         assert_eq!(frame.extra_probes, vec![[740, 1350, 0]]);
         assert_eq!(frame.tape_mm, Some(560));
 
+        // Forward reach emits shoulder bar + two parallel forward guide rails.
+        let forward = ArmMeasureInspection {
+            pose: ArmMeasurePose::ForwardReach,
+            ..live
+        };
+        assert_eq!(build_arms_body(Some(forward), 44).unwrap().game.len(), 3);
+
+        // Bent elbows emits vertical upper + horizontal forearm L-guides on both sides without diagonal reach tape.
+        let bent = ArmMeasureInspection {
+            pose: ArmMeasurePose::BentElbows,
+            ..live
+        };
+        let bent_frame = build_arms_body(Some(bent), 45).unwrap();
+        assert_eq!(bent_frame.game.len(), 4);
+        assert_eq!(bent_frame.tape_mm, None);
+
         let crossed = ArmMeasureInspection {
             ready: false,
             issue: Some(ArmMeasureIssue::Crossed),
@@ -1554,6 +1899,64 @@ mod tests {
             build_arms_body(Some(crossed), 43).unwrap().probe_status,
             ProbeStatus::Error
         );
+    }
+
+    #[test]
+    fn arm_session_progresses_three_steps_and_undoes_without_losing_step_one() {
+        let props = SkeletonProportions::DEFAULT;
+        let now = Instant::now();
+        let mut arms = ArmSession::new(ProfileEpoch(1), 0, None);
+        assert_eq!(arms.step, ArmStep::TPose);
+
+        // Step 1: T-pose capture immediately yields an applicable evaluation and advances to Forward.
+        arms.start_sampling(now);
+        arms.sampling.as_mut().unwrap().samples.push(ArmPoseSample {
+            x_outward_m: 0.78,
+            y_rel_m: -props.shoulders_distance,
+            z_rel_m: 0.0,
+            reach_m: 0.60,
+        });
+        arms.finish_sampling(&props);
+        let step1 = arms.evaluation.unwrap().unwrap();
+        assert!(!step1.shoulders_measured);
+        assert_eq!(arms.step, ArmStep::Forward);
+
+        // Step 2: Forward reach resolves wider shoulders and advances to Bent.
+        arms.start_sampling(now);
+        arms.sampling.as_mut().unwrap().samples.push(ArmPoseSample {
+            x_outward_m: 0.21,
+            y_rel_m: -props.shoulders_distance,
+            z_rel_m: -0.57,
+            reach_m: 0.57,
+        });
+        arms.finish_sampling(&props);
+        let step2 = arms.evaluation.unwrap().unwrap();
+        assert!(step2.shoulders_measured);
+        assert!((step2.shoulders_width_metres - 0.42).abs() < 0.005);
+        assert!((step2.total_arm_metres - 0.57).abs() < 0.005);
+        assert_eq!(arms.step, ArmStep::Bent);
+
+        // Step 3: Bent elbows refines upper/lower split while conserving total arm length.
+        arms.start_sampling(now);
+        arms.sampling.as_mut().unwrap().samples.push(ArmPoseSample {
+            x_outward_m: 0.21,
+            y_rel_m: -props.shoulders_distance - 0.30,
+            z_rel_m: -0.27,
+            reach_m: 0.40,
+        });
+        arms.finish_sampling(&props);
+        let step3 = arms.evaluation.unwrap().unwrap();
+        assert!(step3.ratio_measured);
+        assert!((step3.upper_arm_metres - 0.30).abs() < 0.005);
+        assert!((step3.lower_arm_metres - 0.27).abs() < 0.005);
+
+        // Undo removes Step 3 first while preserving Step 2 + Step 1.
+        arms.undo_last(&props);
+        assert!(arms.bent.is_empty());
+        assert!(!arms.forward.is_empty());
+        assert_eq!(arms.step, ArmStep::Bent);
+        assert!(arms.evaluation.unwrap().unwrap().shoulders_measured);
+        assert!(!arms.evaluation.unwrap().unwrap().ratio_measured);
     }
 
     #[test]
@@ -1577,7 +1980,7 @@ mod tests {
             opacity_percent: 85,
             pinned: true,
         };
-        let mut arms = ArmSession::new(ProfileEpoch(1), 0);
+        let mut arms = ArmSession::new(ProfileEpoch(1), 0, None);
         assert_eq!(arms.delay_ms, 0);
         arms.error_code = Some("save_failed");
         let panel = build_arms_panel(&arms, "en", placement, Instant::now(), None);
@@ -1608,7 +2011,7 @@ mod tests {
     fn suspend_for_app_cancels_in_flight_timers_and_close_respects_owner_kind() {
         let now = Instant::now();
         let mut assistant = MeasurementAssistant {
-            mode: Some(Mode::Arms(ArmSession::new(ProfileEpoch(1), 3000))),
+            mode: Some(Mode::Arms(ArmSession::new(ProfileEpoch(1), 3000, None))),
             owner_token: 2,
             vr_enabled: true,
             revision: 1,
