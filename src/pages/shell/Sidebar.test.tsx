@@ -134,19 +134,27 @@ test("liveSettingsBackend persists homeSidebarVisible and clamps pane widths", a
   });
 
   expect(backend.values?.()?.homeSidebarVisible).toBe(true);
+  expect(backend.values?.()?.homeSidebarLayout).toBe("split");
+  expect(backend.values?.()?.skeletonPreviewHeightVisible).toBe(true);
   expect(backend.values?.()?.homeSidebarWidth).toBe(SIDEBAR_MIN_WIDTH);
   expect(backend.values?.()?.settingsSidebarWidth).toBe(SETTINGS_SIDEBAR_MIN_WIDTH);
   expect(backend.values?.()?.proportionsPreviewWidth).toBe(PROPORTIONS_PREVIEW_MIN_WIDTH);
 
   await backend.set!("homeSidebarVisible", false, 1);
+  await backend.set!("homeSidebarLayout", "full", 1);
+  await backend.set!("skeletonPreviewHeightVisible", false, 1);
   await backend.set!("homeSidebarWidth", 460, 1);
   await backend.set!("settingsSidebarWidth", 300, 1);
   await backend.set!("proportionsPreviewWidth", 510, 1);
   expect(backend.values?.()?.homeSidebarVisible).toBe(false);
+  expect(backend.values?.()?.homeSidebarLayout).toBe("full");
+  expect(backend.values?.()?.skeletonPreviewHeightVisible).toBe(false);
   expect(backend.values?.()?.homeSidebarWidth).toBe(460);
   expect(backend.values?.()?.settingsSidebarWidth).toBe(300);
   expect(backend.values?.()?.proportionsPreviewWidth).toBe(510);
   expect(storedPrefs.homeSidebarVisible).toBe(false);
+  expect(storedPrefs.homeSidebarLayout).toBe("full");
+  expect(storedPrefs.skeletonPreviewHeightVisible).toBe(false);
   expect(storedPrefs.homeSidebarWidth).toBe(460);
   expect(storedPrefs.settingsSidebarWidth).toBe(300);
   expect(storedPrefs.proportionsPreviewWidth).toBe(510);
@@ -161,4 +169,58 @@ test("liveSettingsBackend persists homeSidebarVisible and clamps pane widths", a
   expect(storedPrefs.settingsSidebarWidth).toBe(SETTINGS_SIDEBAR_MAX_WIDTH);
   expect(storedPrefs.proportionsPreviewWidth).toBe(PROPORTIONS_PREVIEW_MAX_WIDTH);
   store.dispose();
+});
+
+test("Home sidebar layout switches between 50/50 split and full-panel mode, and preview height badge toggles cleanly", async () => {
+  const app = await open("../../test/fixtures/configuredApp.tsx", {
+    width: 1280,
+    height: 800,
+    platform: "linux",
+    reducedMotion: true,
+    host: { params: { uiLocale: "en" } },
+  });
+  await app.waitFor("id:sidebar");
+  await app.waitFor("id:checklist-sidebar");
+  await app.waitFor("id:sidebar-skeleton-panel");
+  await app.waitFor("id:sidebar-height-pill");
+
+  // Default 50/50 split shows both expanded checklist and 3D preview side-by-side vertically.
+  const splitSidebar = app.layout("id:sidebar")!;
+  const splitChecklist = app.layout("id:checklist-sidebar")!;
+  const splitPreview = app.layout("id:sidebar-skeleton-panel")!;
+  expect(splitChecklist.height).toBeLessThanOrEqual(splitSidebar.height * 0.55);
+  expect(splitPreview.height).toBeGreaterThan(200);
+
+  // Open Home Display Settings, switch to full-panel mode and hide the 3D preview height badge.
+  await app.press("id:home-display-settings");
+  await app.waitFor("label:Right panel layout");
+  await app.press("label:Right panel layout");
+  await app.press("Full panel (expand active)");
+  await app.press("label:Show height in 3D preview");
+  await app.press("id:home-settings-close");
+
+  // In full-panel mode with expanded checklist, checklist takes full height and 3D preview unmounts.
+  await app.waitUntil(() => !app.shows("id:sidebar-skeleton-panel"));
+  const fullChecklist = app.layout("id:checklist-sidebar")!;
+  expect(fullChecklist.height).toBeGreaterThan(splitSidebar.height * 0.8);
+
+  // Collapsing the checklist reveals the full-height 3D preview without the height pill, keeping top-right controls aligned right.
+  await app.press("id:checklist-toggle");
+  await app.waitFor("id:sidebar-skeleton-panel");
+  const fullPreview = app.layout("id:sidebar-skeleton-panel")!;
+  expect(fullPreview.height).toBeGreaterThan(splitPreview.height + 150);
+  expect(app.shows("id:sidebar-height-pill")).toBe(false);
+  const togglePreviewBtn = app.layout("id:sidebar-toggle-preview")!;
+  expect(togglePreviewBtn.x + togglePreviewBtn.width).toBeGreaterThan(fullPreview.x + fullPreview.width - 32);
+
+  // Switch back to 50/50 split and re-enable preview height badge.
+  await app.press("id:home-display-settings");
+  await app.waitFor("label:Right panel layout");
+  await app.press("label:Right panel layout");
+  await app.press("Split (50/50)");
+  await app.press("label:Show height in 3D preview");
+  await app.press("id:home-settings-close");
+  await app.press("id:checklist-toggle");
+  await app.waitFor("id:sidebar-skeleton-panel");
+  await app.waitFor("id:sidebar-height-pill");
 });

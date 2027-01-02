@@ -1341,6 +1341,12 @@ settings-home-tracker_display-numeric_signal = 信号強度の数値表示
 settings-home-tracker_display-status_details = トラッカーの状態の詳細
 settings-home-sidebar = 右パネルを表示
 settings-home-sidebar-desc = デスクトップのホーム画面にトラッキングチェックリストと 3D スケルトンプレビューのパネルを表示します。
+settings-home-sidebar_layout = 右パネルのレイアウト
+settings-home-sidebar_layout-desc = トラッキングチェックリストと 3D プレビューを上下半分ずつ表示するか、展開時にパネル全体を使うかを選びます。
+settings-home-sidebar_layout-split = 上下分割（50/50）
+settings-home-sidebar_layout-full = 全画面切り替え（展開時）
+settings-home-preview_height = 3D プレビューに身長を表示
+settings-home-preview_height-desc = 3D スケルトンプレビューの左上に推定身長または立位身長のバッジを表示します。
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = 有効なステップ

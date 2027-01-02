@@ -214,7 +214,11 @@ function buildSettingsMessages(
       [
         "settings-home-list-layout",
         "settings-home-table_columns",
-        ...(!caps.isMobile ? ["settings-home-sidebar"] : []),
+        ...(!caps.isMobile ? [
+          "settings-home-sidebar",
+          "settings-home-sidebar_layout",
+          "settings-home-preview_height",
+        ] : []),
         "settings-interface-behavior-skeleton_mesh",
         "settings-home-trackers",
         "settings-home-tracker_display",

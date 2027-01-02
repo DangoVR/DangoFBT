@@ -1405,6 +1405,12 @@ settings-home-tracker_display-numeric_signal = Liczbowa siła sygnału
 settings-home-tracker_display-status_details = Szczegóły stanu trackera
 settings-home-sidebar = Pokaż prawy panel
 settings-home-sidebar-desc = Pokaż panel listy kontrolnej i podglądu szkieletu 3D na komputerowym ekranie głównym.
+settings-home-sidebar_layout = Układ prawego panelu
+settings-home-sidebar_layout-desc = Wybierz, czy lista kontrolna i podgląd 3D dzielą panel po równo, czy na zmianę wypełniają cały obszar.
+settings-home-sidebar_layout-split = Podzielony (50/50)
+settings-home-sidebar_layout-full = Pełny panel (rozwijaj aktywny)
+settings-home-preview_height = Pokaż wzrost w podglądzie 3D
+settings-home-preview_height-desc = Wyświetla etykietę szacowanego lub zmierzonego wzrostu w lewym górnym rogu podglądu szkieletu 3D.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Aktywne kroki

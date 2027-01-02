@@ -1388,6 +1388,12 @@ settings-home-tracker_display-numeric_signal = Intensité numérique du signal
 settings-home-tracker_display-status_details = Détails de l’état du capteur
 settings-home-sidebar = Afficher le panneau droit
 settings-home-sidebar-desc = Afficher le panneau de la checklist de suivi et de l’aperçu du squelette 3D sur l’écran d’accueil de bureau.
+settings-home-sidebar_layout = Disposition du panneau droit
+settings-home-sidebar_layout-desc = Choisissez si la liste de vérification et l'aperçu 3D partagent le panneau à parts égales ou occupent chacun tout l'espace tour à tour.
+settings-home-sidebar_layout-split = Partagé (50/50)
+settings-home-sidebar_layout-full = Panneau complet (élément actif)
+settings-home-preview_height = Afficher la taille dans l'aperçu 3D
+settings-home-preview_height-desc = Affiche le badge de taille estimée ou mesurée en haut à gauche de l'aperçu du squelette 3D.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Étapes actives

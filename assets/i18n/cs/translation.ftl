@@ -1410,6 +1410,12 @@ settings-home-tracker_display-numeric_signal = Číselná síla signálu
 settings-home-tracker_display-status_details = Podrobnosti o stavu trackeru
 settings-home-sidebar = Zobrazit pravý panel
 settings-home-sidebar-desc = Zobrazit panel s přehledem trackování a 3D náhledem kostry na domovské obrazovce pro počítač.
+settings-home-sidebar_layout = Rozložení pravého panelu
+settings-home-sidebar_layout-desc = Zvolte, zda kontrolní seznam a 3D náhled rozdělí panel napůl, nebo jej po jednom zcela vyplní.
+settings-home-sidebar_layout-split = Rozděleno (50/50)
+settings-home-sidebar_layout-full = Celý panel (rozbalit aktivní)
+settings-home-preview_height = Zobrazit výšku ve 3D náhledu
+settings-home-preview_height-desc = Zobrazí štítek s odhadovanou nebo změřenou výškou v levém horním rohu 3D náhledu kostry.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Aktivní kroky

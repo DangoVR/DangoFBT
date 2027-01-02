@@ -7,10 +7,10 @@ import { TopBar, type TopBarProps } from "./TopBar";
 
 export interface MainLayoutProps extends Pick<
     SidebarProps,
-    "skeletonSlot" | "checklistSlot" | "checklistCollapsed" | "onChecklistCollapsedChange"
+    "sidebarLayout" | "skeletonSlot" | "checklistSlot" | "checklistCollapsed" | "onChecklistCollapsedChange"
     | "userHeightMeters" | "hasStandingHeight" | "skeletonMesh" | "skeletonPreviewVisible"
-    | "onResetCamera" | "onToggleSkeletonMesh" | "onToggleSkeletonPreview" | "chooseBvhPath"
-    | "defaultBvhDirectory"
+    | "skeletonPreviewHeightVisible" | "onResetCamera" | "onToggleSkeletonMesh" | "onToggleSkeletonPreview"
+    | "chooseBvhPath" | "defaultBvhDirectory"
   >,
   Pick<TopBarProps, "onWizardHome" | "onLocaleChange" | "localIp" | "settingsProfiles" | "userProfiles" | "updateBanner" | "buildInfo" | "updateIsSwitch" | "availableUpdateVersion" | "onOpenUpdatePrompt" | "announcements" | "dateFormat" | "serialBackground" | "onDisconnectSerial" | "developerMode"> {
   store: EngineStore;
@@ -109,6 +109,7 @@ export function MainLayout(props: MainLayoutProps) {
             />
             <Sidebar
               width={effectiveSidebarWidth()}
+              sidebarLayout={props.sidebarLayout}
               store={props.store}
               router={props.router}
               skeletonSlot={props.skeletonSlot}
@@ -119,6 +120,7 @@ export function MainLayout(props: MainLayoutProps) {
               hasStandingHeight={props.hasStandingHeight}
               skeletonMesh={props.skeletonMesh}
               skeletonPreviewVisible={props.skeletonPreviewVisible}
+              skeletonPreviewHeightVisible={props.skeletonPreviewHeightVisible}
               onResetCamera={props.onResetCamera}
               onToggleSkeletonMesh={props.onToggleSkeletonMesh}
               onToggleSkeletonPreview={props.onToggleSkeletonPreview}

@@ -1354,6 +1354,12 @@ settings-home-tracker_display-numeric_signal = ความแรงสัญญ
 settings-home-tracker_display-status_details = รายละเอียดสถานะของแทร็กเกอร์
 settings-home-sidebar = แสดงแผงด้านขวา
 settings-home-sidebar-desc = แสดงแผงรายการเตรียมความพร้อมแทร็กเกอร์และตัวอย่างโครงกระดูก 3 มิติบนหน้าหลักเวอร์ชันเดสก์ท็อป
+settings-home-sidebar_layout = เลย์เอาต์แผงด้านขวา
+settings-home-sidebar_layout-desc = เลือกว่าจะแบ่งรายการตรวจสอบและตัวอย่าง 3 มิติครึ่งต่อครึ่ง หรือขยายเต็มแผงทีละส่วน
+settings-home-sidebar_layout-split = แบ่งครึ่ง (50/50)
+settings-home-sidebar_layout-full = เต็มแผง (ขยายส่วนที่เปิด)
+settings-home-preview_height = แสดงความสูงในตัวอย่าง 3 มิติ
+settings-home-preview_height-desc = แสดงป้ายความสูงโดยประมาณหรือความสูงยืนที่มุมบนซ้ายของตัวอย่างโครงกระดูก 3 มิติ
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = ขั้นตอนที่เปิดใช้งาน

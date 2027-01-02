@@ -1388,6 +1388,12 @@ settings-home-tracker_display-numeric_signal = Αριθμητική ισχύς �
 settings-home-tracker_display-status_details = Λεπτομέρειες κατάστασης ανιχνευτή
 settings-home-sidebar = Εμφάνιση δεξιού πλαισίου
 settings-home-sidebar-desc = Εμφάνιση του πλαισίου με τη λίστα ελέγχου παρακολούθησης και την προεπισκόπηση 3D σκελετού στην αρχική οθόνη υπολογιστή.
+settings-home-sidebar_layout = Διάταξη δεξιού πίνακα
+settings-home-sidebar_layout-desc = Επιλέξτε αν η λίστα ελέγχου και η προεπισκόπηση 3D μοιράζονται εξίσου τον πίνακα ή τον γεμίζουν μία κάθε φορά.
+settings-home-sidebar_layout-split = Διαχωρισμός (50/50)
+settings-home-sidebar_layout-full = Πλήρης πίνακας (ανάπτυξη ενεργού)
+settings-home-preview_height = Εμφάνιση ύψους στην προεπισκόπηση 3D
+settings-home-preview_height-desc = Εμφανίζει την ένδειξη εκτιμώμενου ή μετρημένου ύψους επάνω αριστερά στην προεπισκόπηση 3D σκελετού.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Ενεργά βήματα

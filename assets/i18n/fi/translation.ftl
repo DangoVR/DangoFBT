@@ -1388,6 +1388,12 @@ settings-home-tracker_display-numeric_signal = Numeerinen signaalinvoimakkuus
 settings-home-tracker_display-status_details = Seurantalaitteen tilatiedot
 settings-home-sidebar = Näytä oikea paneeli
 settings-home-sidebar-desc = Näytä jäljityksen tarkistuslistan ja 3D-luurangon esikatselun paneeli työpöydän aloitusnäytössä.
+settings-home-sidebar_layout = Oikean paneelin asettelu
+settings-home-sidebar_layout-desc = Valitse, jakavatko tarkistuslista ja 3D-esikatselu paneelin puoliksi vai täyttävätkö ne paneelin yksi kerrallaan.
+settings-home-sidebar_layout-split = Jaettu (50/50)
+settings-home-sidebar_layout-full = Koko paneeli (laajenna aktiivinen)
+settings-home-preview_height = Näytä pituus 3D-esikatselussa
+settings-home-preview_height-desc = Näyttää arvioidun tai mitatun pituuden tunnisteen 3D-luurankoesikatselun vasemmassa yläkulmassa.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Käytössä olevat vaiheet

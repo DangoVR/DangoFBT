@@ -1383,6 +1383,12 @@ settings-home-tracker_display-numeric_signal = Sayısal sinyal gücü
 settings-home-tracker_display-status_details = Takipçi durumu ayrıntıları
 settings-home-sidebar = Sağ paneli göster
 settings-home-sidebar-desc = Masaüstü ana ekranında takip kontrol listesi ve 3D iskelet önizleme panelini göster.
+settings-home-sidebar_layout = Sağ panel düzeni
+settings-home-sidebar_layout-desc = Takip kontrol listesi ve 3B önizlemenin paneli yarı yarıya mı paylaşacağını yoksa sırayla tam alan mı kaplayacağını seçin.
+settings-home-sidebar_layout-split = Bölünmüş (50/50)
+settings-home-sidebar_layout-full = Tam panel (etkini genişlet)
+settings-home-preview_height = 3B önizlemede boyu göster
+settings-home-preview_height-desc = 3B iskelet önizlemesinin sol üst köşesinde tahmini veya ayakta boy rozetini gösterir.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Etkin adımlar

@@ -963,6 +963,10 @@ export function BehaviorSettings(
   );
 }
 
+const sidebarLayouts = [
+  { value: "split", label: "settings-home-sidebar_layout-split" },
+  { value: "full", label: "settings-home-sidebar_layout-full" },
+] as const;
 const trackerDisplays = [{ value: "assigned", label: "settings-home-trackers-assigned" }, { value: "all", label: "settings-home-trackers-all" }] as const;
 const TRACKER_INFO_SETTINGS = [
   { key: "showBatteryVoltage", label: "settings-home-tracker_display-battery_voltage", defaultValue: true },
@@ -1170,6 +1174,21 @@ export function HomeSettings(props: SettingsFormProps) {
             defaultValue={true}
             label={t("settings-home-sidebar")}
             description={t("settings-home-sidebar-desc")}
+          />
+          <SettingSelect
+            form={form}
+            name="homeSidebarLayout"
+            defaultValue="split"
+            label={t("settings-home-sidebar_layout")}
+            description={t("settings-home-sidebar_layout-desc")}
+            items={sidebarLayouts.map(({ value, label }) => ({ value, title: t(label) }))}
+          />
+          <SettingSwitch
+            form={form}
+            name="skeletonPreviewHeightVisible"
+            defaultValue={true}
+            label={t("settings-home-preview_height")}
+            description={t("settings-home-preview_height-desc")}
           />
         </If>
         <SettingsField

@@ -1386,6 +1386,12 @@ settings-home-tracker_display-numeric_signal = Numerisk signalstyrka
 settings-home-tracker_display-status_details = Detaljer om spårarens status
 settings-home-sidebar = Visa höger panel
 settings-home-sidebar-desc = Visa panelen med checklista för spårning och 3D-skelettförhandsvisning på startsidan på skrivbordet.
+settings-home-sidebar_layout = Layout för högerpanelen
+settings-home-sidebar_layout-desc = Välj om checklistan och 3D-förhandsvisningen delar panelen jämnt eller fyller hela panelen en i taget.
+settings-home-sidebar_layout-split = Delad (50/50)
+settings-home-sidebar_layout-full = Hela panelen (expandera aktiv)
+settings-home-preview_height = Visa längd i 3D-förhandsvisning
+settings-home-preview_height-desc = Visar märket med uppskattad eller stående längd uppe till vänster i 3D-skelettvisningen.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Aktiva steg

@@ -1388,6 +1388,12 @@ settings-home-tracker_display-numeric_signal = Signaalitugevus numbriliselt
 settings-home-tracker_display-status_details = Jälgija oleku üksikasjad
 settings-home-sidebar = Näita parempoolset paneeli
 settings-home-sidebar-desc = Näita töölaua avakuval jälgimise kontroll-loendi ja 3D-skeleti eelvaate paneeli.
+settings-home-sidebar_layout = Parempoolse paneeli paigutus
+settings-home-sidebar_layout-desc = Vali, kas kontrollnimekiri ja 3D-eelvaade jagavad paneeli pooleks või täidavad selle kordamööda täielikult.
+settings-home-sidebar_layout-split = Jaotatud (50/50)
+settings-home-sidebar_layout-full = Täispaneel (laienda aktiivne)
+settings-home-preview_height = Kuva pikkus 3D-eelvaates
+settings-home-preview_height-desc = Kuvab hinnangulise või mõõdetud pikkuse märgi 3D-skeleti eelvaate vasakus ülanurgas.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Aktiivsed sammud

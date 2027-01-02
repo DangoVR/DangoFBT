@@ -1387,6 +1387,12 @@ settings-home-tracker_display-numeric_signal = Intensidade numérica do sinal
 settings-home-tracker_display-status_details = Detalhes do status do rastreador
 settings-home-sidebar = Mostrar painel direito
 settings-home-sidebar-desc = Mostra o painel com o checklist do rastreamento e a pré-visualização do esqueleto 3D na tela inicial do desktop.
+settings-home-sidebar_layout = Layout do painel direito
+settings-home-sidebar_layout-desc = Escolha se a lista de verificação e a visualização 3D dividem o painel igualmente ou ocupam todo o espaço uma de cada vez.
+settings-home-sidebar_layout-split = Dividido (50/50)
+settings-home-sidebar_layout-full = Painel inteiro (expandir ativo)
+settings-home-preview_height = Mostrar altura na visualização 3D
+settings-home-preview_height-desc = Mostra o indicador de altura estimada ou em pé no canto superior esquerdo da visualização do esqueleto 3D.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Etapas ativas

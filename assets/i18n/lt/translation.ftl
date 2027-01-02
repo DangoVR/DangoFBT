@@ -1406,6 +1406,12 @@ settings-home-tracker_display-numeric_signal = Skaitinis signalo stiprumas
 settings-home-tracker_display-status_details = Išsami sekiklio būsenos informacija
 settings-home-sidebar = Rodyti dešinįjį skydelį
 settings-home-sidebar-desc = Darbalaukio pagrindiniame ekrane rodyti sekimo kontrolinio sąrašo ir 3D skeleto peržiūros skydelį.
+settings-home-sidebar_layout = Dešiniojo skydelio išdėstymas
+settings-home-sidebar_layout-desc = Pasirinkite, ar kontrolinis sąrašas ir 3D peržiūra dalijasi skydeliu po lygiai, ar pakaitomis užima visą plotą.
+settings-home-sidebar_layout-split = Padalintas (50/50)
+settings-home-sidebar_layout-full = Visas skydelis (išskleisti aktyvų)
+settings-home-preview_height = Rodyti ūgį 3D peržiūroje
+settings-home-preview_height-desc = Rodo numatomo arba išmatuoto ūgio žymę 3D skeleto peržiūros viršutiniame kairiajame kampe.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Aktyvūs veiksmai

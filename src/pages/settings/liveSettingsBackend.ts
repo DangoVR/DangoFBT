@@ -379,11 +379,13 @@ const defaults = {
   bvhDirectory: "",
   homeLayout: "table" as SettingValues["homeLayout"],
   homeSidebarVisible: true,
+  homeSidebarLayout: "split" as SettingValues["homeSidebarLayout"],
   homeSidebarWidth: 320,
   settingsSidebarWidth: SETTINGS_SIDEBAR_DEFAULT_WIDTH,
   proportionsPreviewWidth: PROPORTIONS_PREVIEW_DEFAULT_WIDTH,
   skeletonMesh: true,
   skeletonPreviewVisible: true,
+  skeletonPreviewHeightVisible: true,
   trackerDisplay: "all" as SettingValues["trackerDisplay"],
   colType: false,
   colBattery: true,
@@ -549,6 +551,8 @@ function readPreferences(json: unknown): UiPreferences {
       if (typeof value === "string" && Object.hasOwn(DANGOFBT_FONTS, value)) merged.font = value as DangoFbtFontId;
     } else if (key === "homeLayout") {
       if (value === "cards" || value === "table") merged.homeLayout = value;
+    } else if (key === "homeSidebarLayout") {
+      if (value === "split" || value === "full") merged.homeSidebarLayout = value;
     } else if (key === "trackerDisplay") {
       if (value === "assigned" || value === "all") merged.trackerDisplay = value;
     } else if (key === "logSortOrder") {

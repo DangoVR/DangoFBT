@@ -226,6 +226,10 @@ test("getSettingsSearchDestinations filters platform-specific routes and keyword
 
   expect(desktop.some((d) => d.id === "/settings/home#settings-home-sidebar")).toBe(true);
   expect(android.some((d) => d.id === "/settings/home#settings-home-sidebar")).toBe(false);
+  expect(desktop.some((d) => d.id === "/settings/home#settings-home-sidebar_layout")).toBe(true);
+  expect(android.some((d) => d.id === "/settings/home#settings-home-sidebar_layout")).toBe(false);
+  expect(desktop.some((d) => d.id === "/settings/home#settings-home-preview_height")).toBe(true);
+  expect(android.some((d) => d.id === "/settings/home#settings-home-preview_height")).toBe(false);
   expect(desktop.some((d) => d.id === "/settings/remote-receivers#hid-forward-battery")).toBe(false);
   expect(android.some((d) => d.id === "/settings/remote-receivers#hid-forward-battery")).toBe(true);
   expect(desktop.some((d) => d.id === "/settings/behavior#settings-interface-behavior-close_behavior")).toBe(true);

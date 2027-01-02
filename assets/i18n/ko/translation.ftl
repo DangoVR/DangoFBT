@@ -1359,6 +1359,12 @@ settings-home-tracker_display-numeric_signal = 신호 강도 수치
 settings-home-tracker_display-status_details = 트래커 상태 세부 정보
 settings-home-sidebar = 오른쪽 패널 표시
 settings-home-sidebar-desc = 데스크톱 홈 화면에 트래킹 체크리스트 및 3D 스켈레톤 미리보기 패널을 표시합니다.
+settings-home-sidebar_layout = 오른쪽 패널 레이아웃
+settings-home-sidebar_layout-desc = 트래킹 체크리스트와 3D 미리보기를 패널에 반반씩 나누어 표시할지, 하나씩 가득 채워 전환할지 선택합니다.
+settings-home-sidebar_layout-split = 분할 (50/50)
+settings-home-sidebar_layout-full = 전체 채우기 (활성 항목 확장)
+settings-home-preview_height = 3D 미리보기에 키 표시
+settings-home-preview_height-desc = 3D 스켈레톤 미리보기 왼쪽 상단에 추정 키 또는 서 있는 키 배지를 표시합니다.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = 활성화된 단계

@@ -52,11 +52,15 @@ export function SidebarResizeHandle(props: SidebarResizeHandleProps) {
 type Action = "pause" | "bvh" | "recenter";
 type Slot = JSX.Element | (() => JSX.Element);
 
+export type HomeSidebarLayout = "split" | "full";
+
 export interface SidebarProps {
   store: EngineStore;
   router: AppRouter;
   /** Rendered width in logical pixels (defaults to `SIDEBAR_DEFAULT_WIDTH`). */
   width?: number;
+  /** Whether the checklist and 3D preview split 50/50 (`"split"`) or fill the panel one at a time (`"full"`). */
+  sidebarLayout?: HomeSidebarLayout;
   /** Native 3D skeleton preview canvas. */
   skeletonSlot?: Slot;
   /** Optional custom checklist widget; receives reactive collapsed getter when provided as a function. */
@@ -70,6 +74,8 @@ export interface SidebarProps {
   skeletonMesh?: boolean;
   /** Whether the 3D skeleton preview is enabled. */
   skeletonPreviewVisible?: boolean;
+  /** Whether the estimated/standing height pill is shown over the 3D preview (defaults to true). */
+  skeletonPreviewHeightVisible?: boolean;
   onResetCamera?: () => void;
   onToggleSkeletonMesh?: () => void;
   onToggleSkeletonPreview?: () => void;
@@ -96,9 +102,11 @@ export function Sidebar(props: SidebarProps) {
       animateSidebar,
     );
   const checklistCollapsed = () => (props.checklistCollapsed ? props.checklistCollapsed() : localChecklistCollapse!.collapsed());
+  const sidebarLayout = (): HomeSidebarLayout => props.sidebarLayout ?? "split";
   const initialChecking = () => !checklistCollapsed() && props.store.checklistBits() === 0 && (
     props.store.acceptedRevision() === null || props.store.checklistChecking?.() === true
   );
+  const showSkeletonPanel = () => (sidebarLayout() === "full" ? checklistCollapsed() : !initialChecking());
   const localPreviewVisible = signal<boolean | null>(null);
   const action = signal<Action | null>(null);
   const error = signal<string | null>(null);
@@ -168,16 +176,16 @@ export function Sidebar(props: SidebarProps) {
     >
       <View class={checklistCollapsed()
         ? "shrink-0 overflow-hidden rounded-(--radius) border border-border bg-background p-4"
-        : initialChecking()
+        : sidebarLayout() === "full" || initialChecking()
           ? "min-h-0 flex-1 overflow-hidden rounded-(--radius) border border-border bg-background p-4"
           : "max-h-[50%] min-h-32 flex-1 overflow-hidden rounded-(--radius) border border-border bg-background p-3.5"}
       >
         {checklistNode}
       </View>
-      <If when={!initialChecking()}>
+      <If when={showSkeletonPanel()}>
         <View
           testID="sidebar-skeleton-panel"
-          class={`relative min-h-32 flex-1 overflow-hidden rounded-(--radius) border border-border ${previewVisible() ? "bg-viewport" : "bg-background"}`}
+          class={`relative ${sidebarLayout() === "full" ? "min-h-0" : "min-h-32"} flex-1 overflow-hidden rounded-(--radius) border border-border ${previewVisible() ? "bg-viewport" : "bg-background"}`}
         >
           <If when={previewVisible()} else={(
             <Button
@@ -201,15 +209,17 @@ export function Sidebar(props: SidebarProps) {
             </View>
           </If>
           <View class="absolute left-3 top-3 right-3 flex-row items-center justify-between gap-2">
-            <Button
-              testID="sidebar-height-pill"
-              role="link" variant="secondary" size="sm"
-              class="h-8 rounded-lg bg-secondary/90 px-2.5"
-              accessibilityLabel={`${props.store.t(props.hasStandingHeight ? "calibration-height-standing" : "onboarding-manual_proportions-estimated_height")}: ${height()}`}
-              onPress={() => props.router.navigate("/onboarding/body-proportions/scaled")}
-            >
-              <Text class="text-(length:--type-xs) font-semibold tabular-nums text-foreground">{height()}</Text>
-            </Button>
+            <If when={props.skeletonPreviewHeightVisible !== false} else={<View />}>
+              <Button
+                testID="sidebar-height-pill"
+                role="link" variant="secondary" size="sm"
+                class="h-8 rounded-lg bg-secondary/90 px-2.5"
+                accessibilityLabel={`${props.store.t(props.hasStandingHeight ? "calibration-height-standing" : "onboarding-manual_proportions-estimated_height")}: ${height()}`}
+                onPress={() => props.router.navigate("/onboarding/body-proportions/scaled")}
+              >
+                <Text class="text-(length:--type-xs) font-semibold tabular-nums text-foreground">{height()}</Text>
+              </Button>
+            </If>
             <View class="flex-row items-center gap-1">
               <If when={props.onResetCamera && previewVisible()}>
                 <IconButton

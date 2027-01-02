@@ -1387,6 +1387,12 @@ settings-home-tracker_display-numeric_signal = Intensità del segnale numerica
 settings-home-tracker_display-status_details = Dettagli sullo stato del tracker
 settings-home-sidebar = Mostra pannello destro
 settings-home-sidebar-desc = Mostra il pannello della lista di controllo tracciamento e dell’anteprima dello scheletro 3D nella schermata iniziale desktop.
+settings-home-sidebar_layout = Layout del pannello destro
+settings-home-sidebar_layout-desc = Scegli se la checklist e l'anteprima 3D dividono il pannello a metà o lo riempiono una alla volta.
+settings-home-sidebar_layout-split = Diviso (50/50)
+settings-home-sidebar_layout-full = Pannello intero (espandi attivo)
+settings-home-preview_height = Mostra altezza nell'anteprima 3D
+settings-home-preview_height-desc = Mostra il badge dell'altezza stimata o misurata in alto a sinistra nell'anteprima dello scheletro 3D.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Passaggi attivi

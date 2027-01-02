@@ -61,12 +61,14 @@ export function App(props: AppProps) {
           : proportions?.skeletonStandingHeightMetres() ?? proportions?.standingHeightMetres()) ?? null}
         hasStandingHeight={proportions?.hasStandingHeight()}
         sidebarVisible={settings?.values?.()?.homeSidebarVisible !== false}
+        sidebarLayout={settings?.values?.()?.homeSidebarLayout ?? "split"}
         sidebarWidth={settings?.values?.()?.homeSidebarWidth ?? SIDEBAR_DEFAULT_WIDTH}
         onSidebarWidthChange={settings?.set
           ? (width) => { void settings.set!("homeSidebarWidth", width, store.profileEpoch()); }
           : undefined}
         skeletonMesh={settings?.values?.()?.skeletonMesh !== false}
         skeletonPreviewVisible={settings?.values?.()?.skeletonPreviewVisible !== false}
+        skeletonPreviewHeightVisible={settings?.values?.()?.skeletonPreviewHeightVisible !== false}
         onResetCamera={() => runtime.sidebarCameraReset.set(runtime.sidebarCameraReset() + 1)}
         onToggleSkeletonMesh={runtime.toggleSkeletonMesh}
         onToggleSkeletonPreview={runtime.toggleSkeletonPreview}

@@ -1386,6 +1386,12 @@ settings-home-tracker_display-numeric_signal = Numerieke signaalsterkte
 settings-home-tracker_display-status_details = Details over de trackerstatus
 settings-home-sidebar = Rechterpaneel tonen
 settings-home-sidebar-desc = Toon het paneel met de tracking checklist en 3D-skeletvoorvertoning op het startscherm op de desktop.
+settings-home-sidebar_layout = Indeling van rechterpaneel
+settings-home-sidebar_layout-desc = Kies of de controlelijst en de 3D-voorvertoning het paneel gelijk verdelen of elk afzonderlijk volledig vullen.
+settings-home-sidebar_layout-split = Gesplitst (50/50)
+settings-home-sidebar_layout-full = Volledig paneel (actief uitklappen)
+settings-home-preview_height = Lengte tonen in 3D-voorvertoning
+settings-home-preview_height-desc = Toont de geschatte of gemeten lengte linksboven in de 3D-skeletvoorvertoning.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Actieve stappen

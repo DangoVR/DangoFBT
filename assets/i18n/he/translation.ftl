@@ -1389,6 +1389,12 @@ settings-home-tracker_display-numeric_signal = עוצמת אות מספרית
 settings-home-tracker_display-status_details = פרטי מצב הגשש
 settings-home-sidebar = הצגת החלונית הימנית
 settings-home-sidebar-desc = הצגת חלונית רשימת בדיקות המעקב והתצוגה המקדימה של השלד התלת-ממדי במסך הבית במחשב.
+settings-home-sidebar_layout = פריסת החלונית הימנית
+settings-home-sidebar_layout-desc = בחר אם רשימת הבדיקה והתצוגה התלת-ממדית יחלקו את החלונית שווה בשווה או ימלאו את כולה אחת בכל פעם.
+settings-home-sidebar_layout-split = מפוצל (50/50)
+settings-home-sidebar_layout-full = חלונית מלאה (הרחבת הפעיל)
+settings-home-preview_height = הצג גובה בתצוגה התלת-ממדית
+settings-home-preview_height-desc = מציג את תג הגובה המשוער או הנמדד בפינה השמאלית העליונה של תצוגת השלד התלת-ממדי.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = שלבים פעילים

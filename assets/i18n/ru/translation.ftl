@@ -1412,6 +1412,12 @@ settings-home-tracker_display-numeric_signal = Числовой уровень �
 settings-home-tracker_display-status_details = Подробности о состоянии трекера
 settings-home-sidebar = Показать правую панель
 settings-home-sidebar-desc = Показывать панель с чек-листом отслеживания и 3D-предпросмотром скелета на главном экране ПК.
+settings-home-sidebar_layout = Макет правой панели
+settings-home-sidebar_layout-desc = Выберите, делят ли чек-лист и 3D-предпросмотр панель пополам или поочерёдно занимают всю область.
+settings-home-sidebar_layout-split = Пополам (50/50)
+settings-home-sidebar_layout-full = Во всю панель (поочерёдно)
+settings-home-preview_height = Показывать рост в 3D-предпросмотре
+settings-home-preview_height-desc = Показывать значок расчётного или измеренного роста в левом верхнем углу 3D-предпросмотра скелета.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Активные шаги

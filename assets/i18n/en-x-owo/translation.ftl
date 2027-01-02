@@ -1390,6 +1390,12 @@ settings-home-tracker_display-numeric_signal = Nyumewic signyaw stwength
 settings-home-tracker_display-status_details = Twackew status detaiws
 settings-home-sidebar = Show wight panew
 settings-home-sidebar-desc = Show the twacking checkwist and 3D skeweton pweview panew on the desktop home scween.
+settings-home-sidebar_layout = Wight panew wayout
+settings-home-sidebar_layout-desc = Choose whethew the twacking checkwist and 3D pweview spwit the panew evenwy ow expand to fiww the panew one at a time.
+settings-home-sidebar_layout-split = Spwit (50/50)
+settings-home-sidebar_layout-full = Fuww panew (expand active)
+settings-home-preview_height = Show height in 3D pweview
+settings-home-preview_height-desc = Show the estimated ow standing height badge in the top-weft cownew of the 3D skeweton pweview.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Active steps

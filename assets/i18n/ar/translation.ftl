@@ -1423,6 +1423,12 @@ settings-home-tracker_display-numeric_signal = قوة الإشارة الرقم�
 settings-home-tracker_display-status_details = تفاصيل حالة جهاز التعقب
 settings-home-sidebar = إظهار اللوحة اليمنى
 settings-home-sidebar-desc = إظهار لوحة قائمة التحقق من التتبع ومعاينة الهيكل العظمي ثلاثي الأبعاد على الشاشة الرئيسية لسطح المكتب.
+settings-home-sidebar_layout = تخطيط اللوحة اليمنى
+settings-home-sidebar_layout-desc = اختر ما إذا كانت قائمة التحقق والمعاينة ثلاثية الأبعاد تقسمان اللوحة بالتساوي أم تملأ كل منهما اللوحة على حدة.
+settings-home-sidebar_layout-split = مقسم (50/50)
+settings-home-sidebar_layout-full = لوحة كاملة (توسيع النشط)
+settings-home-preview_height = إظهار الطول في المعاينة ثلاثية الأبعاد
+settings-home-preview_height-desc = يعرض شارة الطول المقدر أو المقاس في الزاوية العلوية اليسرى من معاينة الهيكل ثلاثي الأبعاد.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = الخطوات النشطة

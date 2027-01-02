@@ -1356,6 +1356,12 @@ settings-home-tracker_display-numeric_signal = 数值化信号强度
 settings-home-tracker_display-status_details = 追踪器状态详情
 settings-home-sidebar = 显示右侧栏
 settings-home-sidebar-desc = 在桌面端主界面右侧显示追踪检查清单和 3D 骨架预览区域。
+settings-home-sidebar_layout = 右侧栏布局
+settings-home-sidebar_layout-desc = 选择追踪检查清单和 3D 预览在右侧栏中上下平分显示，还是展开时各自占满区域。
+settings-home-sidebar_layout-split = 上下平分（50/50）
+settings-home-sidebar_layout-full = 占满区域（展开切换）
+settings-home-preview_height = 在 3D 预览中显示身高
+settings-home-preview_height-desc = 在 3D 骨架预览左上角显示估算身高或站立身高标签。
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = 启用的检查项

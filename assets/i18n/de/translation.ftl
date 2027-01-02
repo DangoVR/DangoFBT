@@ -1386,6 +1386,12 @@ settings-home-tracker_display-numeric_signal = Numerische Signalstärke
 settings-home-tracker_display-status_details = Details zum Trackerstatus
 settings-home-sidebar = Rechtes Panel anzeigen
 settings-home-sidebar-desc = Das Panel mit Tracking-Checkliste und 3D-Skelettvorschau auf dem Desktop-Startbildschirm anzeigen.
+settings-home-sidebar_layout = Layout des rechten Bereichs
+settings-home-sidebar_layout-desc = Wähle, ob Checkliste und 3D-Vorschau den Bereich gleichmäßig teilen oder jeweils vollständig ausfüllen.
+settings-home-sidebar_layout-split = Geteilt (50/50)
+settings-home-sidebar_layout-full = Volle Höhe (aktiv erweitern)
+settings-home-preview_height = Körpergröße in 3D-Vorschau anzeigen
+settings-home-preview_height-desc = Zeigt die geschätzte oder gemessene Körpergröße oben links in der 3D-Skelettvorschau an.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Aktive Schritte

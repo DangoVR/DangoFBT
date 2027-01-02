@@ -1423,6 +1423,12 @@ settings-home-tracker_display-numeric_signal = Numeric signal strength
 settings-home-tracker_display-status_details = Tracker status details
 settings-home-sidebar = Show right panel
 settings-home-sidebar-desc = Show the tracking checklist and 3D skeleton preview panel on the desktop home screen.
+settings-home-sidebar_layout = Right panel layout
+settings-home-sidebar_layout-desc = Choose whether the tracking checklist and 3D preview split the panel evenly or expand to fill the panel one at a time.
+settings-home-sidebar_layout-split = Split (50/50)
+settings-home-sidebar_layout-full = Full panel (expand active)
+settings-home-preview_height = Show height in 3D preview
+settings-home-preview_height-desc = Show the estimated or standing height badge in the top-left corner of the 3D skeleton preview.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Active steps

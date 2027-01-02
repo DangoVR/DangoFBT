@@ -1396,6 +1396,12 @@ settings-home-tracker_display-numeric_signal = Numerička jačina signala
 settings-home-tracker_display-status_details = Pojedinosti o stanju trackera
 settings-home-sidebar = Prikaži desnu ploču
 settings-home-sidebar-desc = Prikaži ploču s kontrolnim popisom praćenja i 3D pregledom kostura na početnom zaslonu radne površine.
+settings-home-sidebar_layout = Raspored desne ploče
+settings-home-sidebar_layout-desc = Odaberite dijele li kontrolni popis i 3D pregled ploču ravnomjerno ili je ispunjavaju jedno po jedno.
+settings-home-sidebar_layout-split = Podijeljeno (50/50)
+settings-home-sidebar_layout-full = Cijela ploča (proširi aktivno)
+settings-home-preview_height = Prikaži visinu u 3D pregledu
+settings-home-preview_height-desc = Prikazuje oznaku procijenjene ili izmjerene visine u gornjem lijevom kutu 3D pregleda kostura.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Aktivni koraci

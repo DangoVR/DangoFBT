@@ -1362,6 +1362,12 @@ settings-home-tracker_display-numeric_signal = Cường độ tín hiệu dạng
 settings-home-tracker_display-status_details = Chi tiết trạng thái bộ theo dõi
 settings-home-sidebar = Hiện bảng bên phải
 settings-home-sidebar-desc = Hiển thị bảng danh sách kiểm tra theo dõi và xem trước khung xương 3D trên màn hình chính máy tính.
+settings-home-sidebar_layout = Bố cục bảng bên phải
+settings-home-sidebar_layout-desc = Chọn chia đều bảng cho danh sách kiểm tra và xem trước 3D hay mở rộng đầy bảng từng mục một.
+settings-home-sidebar_layout-split = Chia đôi (50/50)
+settings-home-sidebar_layout-full = Đầy bảng (mở rộng mục đang chọn)
+settings-home-preview_height = Hiển thị chiều cao trong xem trước 3D
+settings-home-preview_height-desc = Hiển thị nhãn chiều cao ước tính hoặc chiều cao đứng ở góc trên bên trái của khung xem trước khung xương 3D.
 
 ## Tracking Checklist
 settings-tracking_checklist-active_steps = Các bước đang bật

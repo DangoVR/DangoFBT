@@ -83,11 +83,13 @@ export interface SettingValues {
   errorReportingConsent: boolean;
   homeLayout: "cards" | "table";
   homeSidebarVisible: boolean;
+  homeSidebarLayout: "split" | "full";
   homeSidebarWidth: number;
   settingsSidebarWidth: number;
   proportionsPreviewWidth: number;
   skeletonMesh: boolean;
   skeletonPreviewVisible: boolean;
+  skeletonPreviewHeightVisible: boolean;
   trackerDisplay: "assigned" | "all";
   colType: boolean;
   colBattery: boolean;
