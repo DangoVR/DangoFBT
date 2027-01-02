@@ -3,7 +3,7 @@
 [package]
 name = "dangofbt-native"
 description = "Native Shell bridge for the DangoFBT engine and Fluent localization."
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 

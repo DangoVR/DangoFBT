@@ -3,37 +3,37 @@
   "packages": [
     {
       "name": "dangofbt-desktop-nshm",
-      "version": "27.1.0-beta.10",
+      "version": "27.1.0-beta.11",
       "path": "ext/dangofbt-desktop-nshm",
       "module": "dangofbt-desktop-nshm"
     },
     {
       "name": "dangofbt-devices-nshm",
-      "version": "27.1.0-beta.10",
+      "version": "27.1.0-beta.11",
       "path": "ext/dangofbt-devices-nshm",
       "module": "dangofbt-devices-nshm"
     },
     {
       "name": "dangofbt-devtools-nshm",
-      "version": "27.1.0-beta.10",
+      "version": "27.1.0-beta.11",
       "path": "ext/dangofbt-devtools-nshm",
       "module": "dangofbt-devtools-nshm"
     },
     {
       "name": "dangofbt-native",
-      "version": "27.1.0-beta.10",
+      "version": "27.1.0-beta.11",
       "path": "ext/dangofbt-native",
       "module": "dangofbt-native"
     },
     {
       "name": "dangofbt-steamvr-nshm",
-      "version": "27.1.0-beta.10",
+      "version": "27.1.0-beta.11",
       "path": "ext/dangofbt-steamvr-nshm",
       "module": "dangofbt-steamvr-nshm"
     },
     {
       "name": "dangofbt-viewport-nshm",
-      "version": "27.1.0-beta.10",
+      "version": "27.1.0-beta.11",
       "path": "ext/dangofbt-viewport-nshm",
       "module": "dangofbt-viewport-nshm"
     }

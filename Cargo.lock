@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-bindings-provider"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "openvr-actions",
  "serde_json",
@@ -643,7 +643,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-bridge-osc"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "dangofbt-domain",
  "dangofbt-host-core",
@@ -655,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-bridge-solarxr"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "dangofbt-domain",
  "dangofbt-engine",
@@ -667,7 +667,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-bridge-vmc"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "dangofbt-domain",
  "dangofbt-host-core",
@@ -677,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-device-tools"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "cc",
  "core-foundation",
@@ -704,14 +704,14 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-domain"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "bincode",
 ]
 
 [[package]]
 name = "dangofbt-engine"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "bincode",
  "dangofbt-domain",
@@ -721,7 +721,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-firmware-image"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "crc32fast",
  "serde",
@@ -732,7 +732,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-host"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "dangofbt-bridge-osc",
  "dangofbt-bridge-solarxr",
@@ -753,7 +753,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-host-core"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "bincode",
  "cc",
@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-native-core"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "dangofbt-domain",
  "dangofbt-engine",
@@ -803,7 +803,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-overlay"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "dangofbt-domain",
  "dangofbt-viewport",
@@ -831,7 +831,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-slimenrf-recording"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "cc",
  "csv",
@@ -844,7 +844,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-solver"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "bincode",
  "dangofbt-domain",
@@ -852,7 +852,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-state"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "bincode",
  "dangofbt-domain",
@@ -860,7 +860,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-steamvr"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "dangofbt-bindings-provider",
  "dangofbt-domain",
@@ -872,7 +872,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-transport-hid-forward"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -894,7 +894,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-transport-slimenrf"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "dangofbt-domain",
  "dangofbt-engine",
@@ -909,7 +909,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-transport-udp"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "dangofbt-domain",
  "dangofbt-host-core",
@@ -918,7 +918,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-viewport"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "dangofbt-domain",
  "gltf",
@@ -2548,7 +2548,7 @@ dependencies = [
 
 [[package]]
 name = "openvr-chaperone"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 
 [[package]]
 name = "openvr-desktop-mirror"

@@ -1,7 +1,7 @@
 {
   "id": "dev.dangovr.dangofbt.slimenrf",
   "name": "SlimeNRF Manager",
-  "version": "27.1.0-beta.10",
-  "build": 26,
+  "version": "27.1.0-beta.11",
+  "build": 32,
   "entry": "index.tsx"
 }

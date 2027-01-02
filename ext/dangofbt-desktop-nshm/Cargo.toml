@@ -3,7 +3,7 @@
 [package]
 name = "dangofbt-desktop-nshm"
 description = "Native Shell desktop integrations (Discord Rich Presence, gamepad navigation, OS shell openers) for DangoFBT."
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 

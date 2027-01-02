@@ -415,7 +415,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-device-tools"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "cc",
  "core-foundation",
@@ -441,7 +441,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-devices-nshm"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "dangofbt-host",
  "dangofbt-native-core",
@@ -453,14 +453,14 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-domain"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "bincode",
 ]
 
 [[package]]
 name = "dangofbt-engine"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "bincode",
  "dangofbt-domain",
@@ -470,7 +470,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-firmware-image"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "crc32fast",
  "serde",
@@ -481,7 +481,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-host"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "dangofbt-device-tools",
  "dangofbt-domain",
@@ -496,7 +496,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-host-core"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "bincode",
  "cc",
@@ -515,7 +515,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-native-core"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "dangofbt-domain",
  "dangofbt-engine",
@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-slimenrf-recording"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "cc",
  "csv",
@@ -552,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-solver"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "bincode",
  "dangofbt-domain",
@@ -560,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-state"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "bincode",
  "dangofbt-domain",
@@ -568,7 +568,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-transport-hid-forward"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -590,7 +590,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-transport-slimenrf"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "dangofbt-domain",
  "dangofbt-host-core",
@@ -602,7 +602,7 @@ dependencies = [
 
 [[package]]
 name = "dangofbt-viewport"
-version = "27.1.0-beta.10"
+version = "27.1.0-beta.11"
 dependencies = [
  "dangofbt-domain",
 ]
