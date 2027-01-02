@@ -217,6 +217,11 @@ impl DangoFbtEngineSession {
         crate::runtime_singleton::body_check(&action, options)
     }
 
+    /// Controls SteamVR guidance and room-space markers for quick leg and arm measurement assistants.
+    pub fn measurement_assistant(&self, action: String, options: JsonValue) -> JsonValue {
+        crate::runtime_singleton::measurement_assistant(&action, options)
+    }
+
     /// Returns the saved UI preferences with launch and display defaults applied.
     pub fn get_preferences(&self) -> JsonValue {
         self.get_preferences_impl()
@@ -624,6 +629,16 @@ impl DangoFbtEngineSession {
         hip: JsonValue,
     ) -> Result<JsonValue, String> {
         self.evaluate_quick_leg_measure_impl(floor, knee, hip)
+    }
+
+    /// Read-only live inspection of T-pose arm reach, symmetry, and level readiness from active controllers.
+    pub fn inspect_arm_length(&self) -> Result<JsonValue, String> {
+        self.inspect_arm_length_impl()
+    }
+
+    /// Evaluates 1..N captured single-arm reach samples into median upper/lower arm lengths for preview.
+    pub fn evaluate_arm_length_measure(&self, samples: JsonValue) -> Result<JsonValue, String> {
+        self.evaluate_arm_length_measure_impl(samples)
     }
 
     /// Cancels an active VR height calibration session.

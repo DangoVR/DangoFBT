@@ -46,6 +46,41 @@ pub(super) static MEASURED: LazyLock<WorldTexture> = LazyLock::new(|| {
 });
 pub(super) static PROBE: LazyLock<WorldTexture> =
     LazyLock::new(|| image(48, 48, |x, y| outlined(x.hypot(y) - 17.0, 5.0, [255; 3])));
+pub(super) static PROBE_OK: LazyLock<WorldTexture> = LazyLock::new(|| {
+    image(48, 48, |x, y| {
+        outlined(x.hypot(y) - 17.0, 5.0, [66, 232, 148])
+    })
+});
+pub(super) static PROBE_WARN: LazyLock<WorldTexture> = LazyLock::new(|| {
+    image(48, 48, |x, y| {
+        outlined(x.hypot(y) - 17.0, 5.0, [255, 209, 71])
+    })
+});
+pub(super) static PROBE_ERROR: LazyLock<WorldTexture> = LazyLock::new(|| {
+    image(48, 48, |x, y| {
+        outlined(x.hypot(y) - 17.0, 5.0, [255, 107, 139])
+    })
+});
+pub(super) static RING_TARGET: LazyLock<WorldTexture> = LazyLock::new(|| {
+    image(128, 128, |x, y| {
+        outlined((x.hypot(y) - 54.0).abs() - 3.5, 2.5, CYAN)
+    })
+});
+pub(super) static RING_OK: LazyLock<WorldTexture> = LazyLock::new(|| {
+    image(128, 128, |x, y| {
+        outlined((x.hypot(y) - 54.0).abs() - 3.5, 2.5, [66, 232, 148])
+    })
+});
+pub(super) static RING_WARN: LazyLock<WorldTexture> = LazyLock::new(|| {
+    image(128, 128, |x, y| {
+        outlined((x.hypot(y) - 54.0).abs() - 3.5, 2.5, [255, 209, 71])
+    })
+});
+pub(super) static RING_ERROR: LazyLock<WorldTexture> = LazyLock::new(|| {
+    image(128, 128, |x, y| {
+        outlined((x.hypot(y) - 54.0).abs() - 3.5, 2.5, [255, 107, 139])
+    })
+});
 pub(super) static TARGET: LazyLock<WorldTexture> = LazyLock::new(|| {
     image(64, 64, |x, y| {
         outlined((x.hypot(y) - 26.0).abs() - 2.5, 2.0, CYAN)
@@ -233,16 +268,13 @@ fn glyph_5x7(ch: char) -> (usize, [u8; 7]) {
     }
 }
 
-/// Renders a high-contrast rounded pill label such as `"38.4 cm"` for the VR tape midpoint.
-pub(super) fn tape_label(mm: i32) -> WorldTexture {
-    let clamped = mm.clamp(0, 9999);
-    let text = format!("{}.{} cm", clamped / 10, clamped % 10);
+static TAPE_LABEL_BG: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let w = TAPE_LABEL_WIDTH;
     let h = TAPE_LABEL_HEIGHT;
     let half_w = w as f32 * 0.5 - 2.0;
     let half_h = h as f32 * 0.5 - 2.0;
     let radius = 14.0_f32;
-    let mut tex = image(w, h, |x, y| {
+    image(w, h, |x, y| {
         let qx = (x.abs() - (half_w - radius)).max(0.0);
         let qy = (y.abs() - (half_h - radius)).max(0.0);
         let dist = qx.hypot(qy) - radius;
@@ -255,7 +287,21 @@ pub(super) fn tape_label(mm: i32) -> WorldTexture {
         } else {
             [INK[0], INK[1], INK[2], (edge_alpha * 232.0) as u8]
         }
-    });
+    })
+    .rgba
+});
+
+/// Renders a high-contrast rounded pill label such as `"38.4 cm"` for the VR tape midpoint.
+pub(super) fn tape_label(mm: i32) -> WorldTexture {
+    let clamped = mm.clamp(0, 9999);
+    let text = format!("{}.{} cm", clamped / 10, clamped % 10);
+    let w = TAPE_LABEL_WIDTH;
+    let h = TAPE_LABEL_HEIGHT;
+    let mut tex = WorldTexture {
+        width: w,
+        height: h,
+        rgba: TAPE_LABEL_BG.clone(),
+    };
 
     const SCALE: usize = 4;
     const GAP: usize = 4;

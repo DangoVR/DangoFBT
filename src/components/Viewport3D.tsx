@@ -6,7 +6,8 @@ import type { Bone, Translate } from "../store/types";
 export type GuideMotion =
   | "Stand" | "Step" | "Bend" | "Heels" | "Arms" | "Lean" | "HingeShift"
   | "ReachLeft" | "ReachRight"
-  | "PoseFeet" | `Pose${"Down" | "Back" | "Forward" | "Side"}${"" | "Tiptoe"}`;
+  | "PoseFeet" | `Pose${"Down" | "Back" | "Forward" | "Side"}${"" | "Tiptoe"}`
+  | "MeasureLegFloor" | "MeasureLegKnee" | "MeasureLegHip" | "MeasureArms";
 
 type Availability = { backend: "gpu" | "projected-fallback" };
 export type ArmStatus = "neutral" | "adjusted" | "missing" | "ambiguous" | { gapCm: number };

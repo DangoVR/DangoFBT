@@ -8,6 +8,7 @@ use dangofbt_domain::BONE_COUNT;
 use crate::assets::{MeshPrimitive, ViewportAssets, imu_index};
 use crate::camera::OrbitCamera;
 use crate::frame::ViewportTargetSpec;
+use crate::guide::{GUIDE_STROKES, GuideFrame, bone_highlight, emit_cues};
 use crate::imu_scene::{
     ImuTelemetryView, build_imu_grid_into, build_imu_shaft_lines_into, imu_view_projection_matrix,
 };
@@ -22,7 +23,7 @@ pub const MESH_VERTEX_BYTES: usize = 32;
 pub const MESH_INSTANCE_BYTES: usize = 132;
 pub const LINE_INSTANCE_BYTES: usize = 60;
 pub const LINE_BUFFER_BYTES: usize =
-    LINE_INSTANCE_BYTES * (BONE_COUNT * (1 + MAX_MOUNT_PRIMITIVES) + GAME_STROKES);
+    LINE_INSTANCE_BYTES * (BONE_COUNT * (1 + MAX_MOUNT_PRIMITIVES) + GAME_STROKES + GUIDE_STROKES);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Winding {
@@ -186,10 +187,30 @@ impl SceneBuffers {
         style: SkeletonStyle,
         eye: Vec3,
     ) {
+        self.skeleton_with_guide(geometry, pose, user_height_m, style, eye, None);
+    }
+
+    pub fn skeleton_with_guide(
+        &mut self,
+        geometry: &Geometry,
+        pose: &StagedSkeletonPose,
+        user_height_m: f32,
+        style: SkeletonStyle,
+        eye: Vec3,
+        guide: Option<GuideFrame>,
+    ) {
         self.clear();
         match style {
             SkeletonStyle::RigidMesh => {
                 build_skeleton_instances_into(pose, user_height_m, &mut self.parts);
+                if let Some(frame) = guide {
+                    for part in &mut self.parts {
+                        if let Some((base, emissive)) = bone_highlight(frame, part.bone) {
+                            part.base_rgba = base;
+                            part.emissive_rgba = emissive;
+                        }
+                    }
+                }
                 for part in &self.parts {
                     let primitives = geometry
                         .body
@@ -224,6 +245,11 @@ impl SceneBuffers {
             MountPrimitive::Case(kind, matrix) => self.append_tracker(geometry, kind, &matrix),
             MountPrimitive::Stroke(points, radius, color) => self.stroke(points, radius, color),
         });
+        if let Some(frame) = guide {
+            emit_cues(frame, pose, |points, radius, color| {
+                self.stroke(points, radius, color);
+            });
+        }
     }
 
     pub fn game_overlay(

@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 const fixture = "./StepMotionGuide.harness.tsx";
 
-test("reduced motion keeps keyframes still until explicit replay and returns to keyframes", async () => {
+test("reduced motion keeps keyframes still until explicit replay and supports pause/resume toggle", async () => {
   const app = await open(fixture, { width: 320, height: 480, platform: "linux", reducedMotion: true });
   await app.waitFor("id:motion-guide-keyframes-Step");
   expect(app.shows("id:motion-guide-playback-Step")).toBe(false);
@@ -15,10 +15,22 @@ test("reduced motion keeps keyframes still until explicit replay and returns to 
   expect(guide!.clipped).toBe(false);
   await app.press("id:replay-motion-guide-Step");
   await app.waitFor("id:motion-guide-playback-Step");
-  await app.waitFor("id:motion-guide-keyframes-Step", { timeout: 7_000 });
-}, 12_000);
+  await app.press("id:toggle-motion-guide-Step");
+  await app.waitFor("id:motion-guide-keyframes-Step");
+  await app.press("id:toggle-motion-guide-Step");
+  await app.waitFor("id:motion-guide-playback-Step");
+});
 
-test("changing movement cancels playback and does not carry explicit replay into the next example", async () => {
+test("normal motion loops smoothly without an early cutoff and can be paused or replayed", async () => {
+  const app = await open(fixture, { width: 480, height: 480, platform: "linux", reducedMotion: false });
+  await app.waitFor("id:motion-guide-playback-Step");
+  await app.press("id:toggle-motion-guide-Step");
+  await app.waitFor("id:motion-guide-keyframes-Step");
+  await app.press("id:replay-motion-guide-Step");
+  await app.waitFor("id:motion-guide-playback-Step");
+});
+
+test("changing movement cancels playback under reduced motion and hides controls for Stand", async () => {
   const app = await open(fixture, { width: 480, height: 480, platform: "linux", reducedMotion: true });
   await app.waitFor("id:motion-guide-keyframes-Step");
   await app.press("id:replay-motion-guide-Step");
@@ -30,5 +42,6 @@ test("changing movement cancels playback and does not carry explicit replay into
   await app.press("Stand");
   await app.waitFor("id:motion-guide-keyframes-Stand");
   expect(app.shows("id:replay-motion-guide-Stand")).toBe(false);
+  expect(app.shows("id:toggle-motion-guide-Stand")).toBe(false);
   expect(app.shows("id:replay-motion-guide-Lean")).toBe(false);
 });

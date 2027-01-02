@@ -65,14 +65,37 @@ impl OrbitCamera {
     /// Keeps the framing fixed as the demonstrator moves.
     #[must_use]
     pub fn new_guide(view: GuideView) -> Self {
+        Self::new_guide_for_motion(view, None)
+    }
+
+    /// Keeps the framing fixed, tuning camera distance for wide T-pose or lower-body measurement demos.
+    #[must_use]
+    pub fn new_guide_for_motion(
+        view: GuideView,
+        motion: Option<crate::guide::GuideMotion>,
+    ) -> Self {
+        use crate::guide::GuideMotion;
+
         let height = crate::guide::HEIGHT_M;
         let mut camera = Self::new(CameraPreset::CompletionDefault, height);
-        let (target, offset) = match view {
-            GuideView::ThreeQuarter => ([0.0, height * 0.48, -0.15], [4.2, 1.25, -2.75]),
-            GuideView::Front => ([0.0, 0.89, 0.0], [0.0, 0.0, -5.2]),
-            GuideView::Side => ([0.0, 0.89, -0.12], [5.05, 0.32, -1.25]),
+        let (target, offset) = match (view, motion) {
+            (GuideView::ThreeQuarter, Some(GuideMotion::MeasureArms)) => {
+                // Keep full bilateral T-pose span + controllers inside narrow VR and card viewports.
+                ([0.0, height * 0.54, 0.0], [1.05, 0.35, -6.4])
+            }
+            (
+                GuideView::ThreeQuarter,
+                Some(
+                    GuideMotion::MeasureLegFloor
+                    | GuideMotion::MeasureLegKnee
+                    | GuideMotion::MeasureLegHip,
+                ),
+            ) => ([0.08, height * 0.44, -0.04], [3.65, 0.92, -2.55]),
+            (GuideView::ThreeQuarter, _) => ([0.0, height * 0.48, -0.15], [4.2, 1.25, -2.75]),
+            (GuideView::Front, _) => ([0.0, 0.89, 0.0], [0.0, 0.0, -5.2]),
+            (GuideView::Side, _) => ([0.0, 0.89, -0.12], [5.05, 0.32, -1.25]),
             // Look from behind the ankles so the toes don't hide heel lift.
-            GuideView::Feet => ([0.0, 0.15, -0.05], [1.02, 0.42, 0.94]),
+            (GuideView::Feet, _) => ([0.0, 0.15, -0.05], [1.02, 0.42, 0.94]),
         };
         camera.target = target;
         camera.eye = math::add(target, offset);
@@ -359,6 +382,34 @@ fn framing(preset: CameraPreset, height_m: f32) -> (Vec3, f32) {
 mod tests {
     use super::*;
     use crate::math::{Mat4, assert_near, mul_vec4};
+
+    #[test]
+    fn measurement_guide_views_keep_full_t_pose_and_controller_in_frame() {
+        use crate::guide::GuideMotion::*;
+
+        for motion in [MeasureLegFloor, MeasureLegKnee, MeasureLegHip, MeasureArms] {
+            let camera = OrbitCamera::new_guide_for_motion(GuideView::ThreeQuarter, Some(motion));
+            // Verify both desktop card aspect (1.35) and narrow VR overlay slot aspect (266/360).
+            for aspect in [1.35_f32, 266.0 / 360.0] {
+                let clip = camera.view_projection_matrix(aspect);
+                let pose = motion.sample(motion.key_phase());
+                for bone in Bone::ALL {
+                    for pt in [
+                        pose.bones[bone.index()].head.0,
+                        pose.bones[bone.index()].tail.0,
+                    ] {
+                        let [cx, cy, cz, w] = mul_vec4(&clip, [pt[0], pt[1], pt[2], 1.0]);
+                        assert!(
+                            (0.0..w).contains(&cz) && cx.abs().max(cy.abs()) < 0.98 * w,
+                            "{motion:?} aspect={aspect:.2} {bone:?} clipped: ndc=({}, {})",
+                            cx / w,
+                            cy / w
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn mounting_views_keep_the_pose_and_heel_lift_in_frame() {

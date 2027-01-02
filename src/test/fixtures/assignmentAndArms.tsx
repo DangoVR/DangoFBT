@@ -5,6 +5,7 @@ import { BodyAssignmentPage, type TapSetupEvent } from "../../pages/assignment/B
 import { BodyProportionsManualPage, type ProportionsUpdate } from "../../pages/calibration/BodyProportionsManualPage";
 import { BodyProportionsScaledPage, type EyeHeightSource, type HeightCalibrationState } from "../../pages/calibration/BodyProportionsScaledPage";
 import type { QuickMeasureEvaluation, QuickMeasureSampleResponse } from "../../pages/calibration/QuickLegMeasurePanel";
+import type { ArmMeasureEvaluation, ArmMeasureInspection } from "../../pages/calibration/ArmLengthMeasurePanel";
 import { createEngineStore, createRouter, trackerKeyId, type Bone, type OverviewDelta, type DangoFbtNativeBridge, type TrackerSummary } from "../../store";
 import { Button } from "../../ui";
 
@@ -170,7 +171,7 @@ function AssignmentAndArmsFixture() {
   const tab = signal<"assign" | "manual" | "scaled">("assign");
 
   const handleChangeProportions = async (event: { update: ProportionsUpdate }) => {
-    if (event.update.kind === "armFromControllers") {
+    if (event.update.kind === "armFromControllers" || event.update.kind === "armLengths") {
       armUpdates.update((c) => c + 1);
     }
   };
@@ -281,6 +282,39 @@ function AssignmentAndArmsFixture() {
           onCancelHeightCalibration={() => { calibration.set({ status: "None" }); }}
           armFromControllersAvailable={armAvailable()}
           quickMeasureAvailable={armAvailable()}
+          onInspectArmLength={async (): Promise<ArmMeasureInspection> => ({
+            available: armAvailable(),
+            ready: armAvailable(),
+            issue: armAvailable() ? null : "no_controller",
+            mode: armAvailable() ? "both" : "none",
+            leftReachMetres: armAvailable() ? 0.56 : null,
+            rightReachMetres: armAvailable() ? 0.565 : null,
+            asymmetryMetres: armAvailable() ? 0.005 : null,
+            asymmetryWarning: false,
+            levelOffsetMetres: 0.02,
+            levelWarning: false,
+            estimatedTotalMetres: armAvailable() ? 0.5625 : null,
+            estimatedUpperMetres: armAvailable() ? 0.281 : null,
+            estimatedLowerMetres: armAvailable() ? 0.281 : null,
+            currentUpperMetres: 0.26,
+            currentLowerMetres: 0.26,
+          })}
+          onEvaluateArmLength={async (samples): Promise<ArmMeasureEvaluation> => {
+            const sorted = [...samples].sort((a, b) => a - b);
+            const med = sorted[sorted.length >> 1] ?? 0.56;
+            const spread = (sorted[sorted.length - 1] ?? med) - (sorted[0] ?? med);
+            return {
+              ok: true,
+              totalArmMetres: med,
+              upperArmMetres: Math.round(med * 500) / 1000,
+              lowerArmMetres: Math.round(med * 500) / 1000,
+              currentUpperMetres: 0.26,
+              currentLowerMetres: 0.26,
+              spreadMetres: spread,
+              spreadWarning: spread > 0.015,
+              samples: sorted.length,
+            };
+          }}
           onChangeProportions={handleChangeProportions}
           fullResetDelayMs={() => delayMs()}
         />

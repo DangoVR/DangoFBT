@@ -76,6 +76,8 @@ export function createAppDomainAdapters(options: CreateAppDomainAdaptersOptions)
       session.sampleControllerHeight(preferredSide, referenceGravity),
     evaluateQuickLegMeasure: (floor, knee, hip) =>
       session.evaluateQuickLegMeasure(floor, knee, hip),
+    inspectArmLength: () => session.inspectArmLength(),
+    evaluateArmLengthMeasure: (samples) => session.evaluateArmLengthMeasure(samples),
     importProportions: (json, epoch) => session.importProportions(json, epoch),
     cancelHeightCalibration: () => session.cancelHeightCalibration(),
     cancelStepMounting: () => session.cancelStepMounting(),

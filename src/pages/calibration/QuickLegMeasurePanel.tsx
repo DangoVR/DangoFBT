@@ -1,7 +1,10 @@
 import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
+import type { GuideMotion } from "../../components/Viewport3D";
 import { Badge, Button, Card, StatusDot, Switch, type Status } from "../../ui";
-import type { ProfileEpoch } from "../../store";
+import type { ProfileEpoch, Translate } from "../../store";
+import { StepMotionGuide } from "./StepMotionGuide";
+import { allocAssistantToken, type MeasurementAssistantRequest } from "./ArmLengthMeasurePanel";
 
 export interface QuickMeasureSample {
   readonly side: "left" | "right";
@@ -43,7 +46,7 @@ export type QuickMeasureEvaluation =
     };
 
 export interface QuickLegMeasurePanelProps {
-  t: (key: string, args?: Record<string, string>) => string;
+  t: Translate;
   /** Profile epoch bound when this wizard mounted. */
   epoch: ProfileEpoch | null;
   /** Live reactive profile epoch used to reject stale async completions. */
@@ -52,6 +55,10 @@ export interface QuickLegMeasurePanelProps {
   locked: boolean;
   delayMs: () => number;
   audio?: ResetCountdownAudio;
+  vrGuidanceAvailable?: boolean;
+  vrGuidanceDefault?: boolean;
+  onMeasurementAssistant?: MeasurementAssistantRequest;
+  onVrApplied?: (epoch: ProfileEpoch | null) => void;
   onActiveChange?: (active: boolean) => void;
   onSample: (
     preferredSide: "left" | "right" | null,
@@ -74,40 +81,105 @@ export interface QuickLegMeasurePanelProps {
 type CaptureStep = "floor" | "knee" | "hip";
 const fmtCm = (metres: number) => `${(metres * 100).toFixed(1)} cm`;
 
-/** In-page controller leg quick-measure wizard (3-point Floor -> Knee -> Hip, or Room Floor -> Knee -> Hip). */
+function stepMotion(step: CaptureStep): GuideMotion {
+  if (step === "floor") return "MeasureLegFloor";
+  if (step === "knee") return "MeasureLegKnee";
+  return "MeasureLegHip";
+}
+
+/** In-page controller leg quick-measure wizard with step-synced 3D demonstrations and SteamVR room markers. */
 export function QuickLegMeasurePanel(props: QuickLegMeasurePanelProps) {
+  const sessionToken = allocAssistantToken();
+  const vrEnabled = signal(Boolean(props.vrGuidanceAvailable && (props.vrGuidanceDefault ?? true)));
   const useRoomFloor = signal(false);
+  const activeStep = signal<CaptureStep>("floor");
   const floor = signal<QuickMeasureSample | null>(null);
   const kneeSamples = signal<readonly QuickMeasureSample[]>([]);
   const hipSamples = signal<readonly QuickMeasureSample[]>([]);
   const evaluation = signal<QuickMeasureEvaluation | null>(null);
   const errorText = signal<string | null>(null);
   const liveTilt = signal<{ deg: number; ok: boolean; warn: boolean } | null>(null);
+  const liveHeightM = signal<number | null>(null);
+  const vrCountdown = signal<number | null>(null);
   const busy = signal(false);
   let disposed = false;
+  let lastVrRevision = -1;
 
   const isEpochCurrent = () => !disposed && props.currentEpoch() === props.epoch;
   const canSampleNow = () => isEpochCurrent() && props.available && !props.locked;
   const countdown = createResetCountdown<CaptureStep>(canSampleNow);
 
+  function trackVrRevision(raw: unknown) {
+    if (raw && typeof raw === "object" && "revision" in raw) {
+      const rev = (raw as { revision?: unknown }).revision;
+      if (typeof rev === "number") lastVrRevision = rev;
+    }
+  }
+
+  function pushVrSync(
+    overrides?: Partial<{
+      vrEnabled: boolean;
+      step: CaptureStep;
+      useRoomFloor: boolean;
+      floor: QuickMeasureSample | null;
+      knee: readonly QuickMeasureSample[];
+      hip: readonly QuickMeasureSample[];
+    }>,
+  ) {
+    if (!props.onMeasurementAssistant || !props.vrGuidanceAvailable) return;
+    void Promise.resolve(
+      props.onMeasurementAssistant("sync", {
+        vrEnabled: overrides?.vrEnabled ?? vrEnabled(),
+        step: overrides?.step ?? activeStep(),
+        useRoomFloor: overrides?.useRoomFloor ?? useRoomFloor(),
+        floor: overrides && "floor" in overrides ? overrides.floor : floor(),
+        knee: overrides?.knee ?? kneeSamples(),
+        hip: overrides?.hip ?? hipSamples(),
+        delayMs: props.delayMs(),
+      }),
+    )
+      .then(trackVrRevision)
+      .catch(() => {});
+  }
+
+  if (props.onMeasurementAssistant && props.vrGuidanceAvailable) {
+    void Promise.resolve(
+      props.onMeasurementAssistant("open", {
+        token: sessionToken,
+        kind: "leg",
+        vrEnabled: vrEnabled(),
+        delayMs: props.delayMs(),
+        useRoomFloor: useRoomFloor(),
+        step: activeStep(),
+      }),
+    )
+      .then(trackVrRevision)
+      .catch(() => {});
+  }
+
   cleanup(() => {
     disposed = true;
     countdown.cancel();
     props.onActiveChange?.(false);
+    if (props.onMeasurementAssistant && props.vrGuidanceAvailable) {
+      void Promise.resolve(props.onMeasurementAssistant("close", { token: sessionToken, kind: "leg" })).catch(() => {});
+    }
   });
 
   const counting = () => countdown.counting();
-  const controlsDisabled = () => props.locked || busy() || !props.available;
+  const controlsDisabled = () => props.locked || busy() || vrCountdown() !== null || !props.available;
   const floorReady = () => useRoomFloor() || floor() !== null;
   const referenceGrip = computed<QuickMeasureSample | null>(() =>
     useRoomFloor() ? (kneeSamples()[0] ?? null) : floor(),
   );
 
-  // Poll controller tilt gently once a reference grip exists so users see grip alignment before capture.
+  // Poll controller tilt gently (and mirror VR trigger captures, step advances, or apply).
   effect(() => {
     const poll = props.onPollTilt;
+    const assist = props.vrGuidanceAvailable ? props.onMeasurementAssistant : undefined;
     const ref = referenceGrip();
-    if (!poll || !ref || !props.available) {
+    const vrOn = vrEnabled();
+    if ((!poll || !ref || !props.available) && (!assist || !vrOn)) {
       return;
     }
     let inFlight = false;
@@ -115,25 +187,100 @@ export function QuickLegMeasurePanel(props: QuickLegMeasurePanelProps) {
     const tick = () => {
       if (!active || disposed || inFlight || untracked(busy)) return;
       inFlight = true;
-      void Promise.resolve(poll(ref.side, ref.gravityLocal))
-        .then((res) => {
-          if (!active || disposed) return;
-          if (res.ok && typeof res.tiltDeg === "number") {
-            liveTilt.set({
-              deg: res.tiltDeg,
-              ok: res.tiltOk !== false,
-              warn: res.tiltWarn === true || (res.tiltOk !== false && res.tiltDeg > 20.0001),
-            });
-          } else {
-            liveTilt.set(null);
+      void (async () => {
+        try {
+          if (assist && untracked(vrEnabled)) {
+            const raw = (await assist("read", null)) as {
+              state?: string;
+              kind?: string;
+              vrEnabled?: boolean;
+              revision?: number;
+              leg?: {
+                step?: CaptureStep;
+                useRoomFloor?: boolean;
+                floor?: QuickMeasureSample | null;
+                knee?: QuickMeasureSample[];
+                hip?: QuickMeasureSample[];
+                evaluation?: QuickMeasureEvaluation | null;
+                liveTilt?: { deg: number; ok: boolean; warn: boolean } | null;
+                liveHeightMetres?: number | null;
+                countdownSeconds?: number | null;
+                error?: string | null;
+                errorValue?: number | null;
+                applied?: boolean;
+              };
+            } | null;
+            if (!active || disposed) return;
+            if (raw && raw.kind === "leg" && raw.leg) {
+              vrCountdown.set(raw.leg.countdownSeconds ?? null);
+              if (typeof raw.leg.liveHeightMetres === "number") {
+                liveHeightM.set(raw.leg.liveHeightMetres);
+              }
+              if (raw.leg.liveTilt) {
+                liveTilt.set(raw.leg.liveTilt);
+              }
+              const rev = typeof raw.revision === "number" ? raw.revision : -1;
+              if (rev !== lastVrRevision) {
+                lastVrRevision = rev;
+                if (raw.leg.applied) {
+                  props.onVrApplied?.(props.epoch);
+                  props.onClose();
+                  return;
+                }
+                if (typeof raw.leg.useRoomFloor === "boolean") {
+                  useRoomFloor.set(raw.leg.useRoomFloor);
+                }
+                if (raw.leg.step) {
+                  activeStep.set(raw.leg.step);
+                }
+                if ("floor" in raw.leg) {
+                  floor.set(raw.leg.floor ?? null);
+                }
+                if (Array.isArray(raw.leg.knee)) {
+                  kneeSamples.set(raw.leg.knee);
+                }
+                if (Array.isArray(raw.leg.hip)) {
+                  hipSamples.set(raw.leg.hip);
+                }
+                if (raw.leg.evaluation !== undefined) {
+                  evaluation.set(raw.leg.evaluation ?? null);
+                  errorText.set(
+                    raw.leg.evaluation && !raw.leg.evaluation.ok
+                      ? formatEvalError(raw.leg.evaluation)
+                      : null,
+                  );
+                } else if (raw.leg.error) {
+                  errorText.set(formatVrLegError(raw.leg.error, raw.leg.errorValue ?? undefined));
+                }
+              }
+              if (raw.state === "off" && raw.vrEnabled === false && !raw.leg.applied) {
+                vrCountdown.set(null);
+                vrEnabled.set(false);
+              }
+            } else if (raw && raw.state === "off" && !raw.kind) {
+              vrCountdown.set(null);
+              vrEnabled.set(false);
+            }
           }
-        })
-        .catch(() => {
-          if (active && !disposed) liveTilt.set(null);
-        })
-        .finally(() => {
+          if (poll && ref && props.available) {
+            const res = await poll(ref.side, ref.gravityLocal);
+            if (!active || disposed) return;
+            if (res.ok && typeof res.tiltDeg === "number") {
+              liveTilt.set({
+                deg: res.tiltDeg,
+                ok: res.tiltOk !== false,
+                warn: res.tiltWarn === true || (res.tiltOk !== false && res.tiltDeg > 20.0001),
+              });
+            } else {
+              liveTilt.set(null);
+            }
+          }
+        } catch {
+          if (active && !disposed && !untracked(vrEnabled)) liveTilt.set(null);
+        } finally {
           inFlight = false;
-        });
+        }
+      })();
     };
     tick();
     const timer = setInterval(tick, 250);
@@ -144,7 +291,9 @@ export function QuickLegMeasurePanel(props: QuickLegMeasurePanelProps) {
   });
 
   const activeLiveTilt = computed(() =>
-    props.onPollTilt && referenceGrip() && props.available ? liveTilt() : null,
+    (props.onPollTilt || (props.vrGuidanceAvailable && vrEnabled())) && referenceGrip() && props.available
+      ? liveTilt()
+      : null,
   );
 
   function syncActive(nextBusy: boolean, nextCounting: boolean) {
@@ -192,7 +341,39 @@ export function QuickLegMeasurePanel(props: QuickLegMeasurePanelProps) {
     }
   }
 
-  async function reevaluate(nextKnee: readonly QuickMeasureSample[], nextHip: readonly QuickMeasureSample[]) {
+  function formatVrLegError(code: string, value?: number): string {
+    if (code === "save_failed") {
+      return props.t("calibration-proportions-save_error");
+    }
+    if (code === "grip_tilt") {
+      return props.t("calibration-quick_measure-error_tilt", { tiltDeg: (value ?? 0).toFixed(1) });
+    }
+    if (code === "knee_spread") {
+      return props.t("calibration-quick_measure-error_spread", {
+        point: props.t("calibration-quick_measure-point_knee"),
+        spreadCm: ((value ?? 0) * 100).toFixed(1),
+      });
+    }
+    if (code === "hip_spread") {
+      return props.t("calibration-quick_measure-error_spread", {
+        point: props.t("calibration-quick_measure-point_hip"),
+        spreadCm: ((value ?? 0) * 100).toFixed(1),
+      });
+    }
+    if (code === "no_controller" || code === "invalid_orientation" || code === "tracking_unavailable") {
+      return formatSampleError(code);
+    }
+    if (code === "mismatched_controller") {
+      return props.t("calibration-quick_measure-error_controller");
+    }
+    return props.t("calibration-quick_measure-error_implausible");
+  }
+
+  async function reevaluate(
+    nextKnee: readonly QuickMeasureSample[],
+    nextHip: readonly QuickMeasureSample[],
+    nextStep?: CaptureStep,
+  ) {
     evaluation.set(null);
     const refFloor = effectiveFloor(nextKnee);
     if (refFloor && nextKnee.length > 0 && nextHip.length > 0) {
@@ -200,11 +381,15 @@ export function QuickLegMeasurePanel(props: QuickLegMeasurePanelProps) {
       if (!isEpochCurrent()) return;
       kneeSamples.set(nextKnee);
       hipSamples.set(nextHip);
+      if (nextStep) activeStep.set(nextStep);
       evaluation.set(result);
       errorText.set(result.ok ? null : formatEvalError(result));
+      pushVrSync({ knee: nextKnee, hip: nextHip, step: nextStep ?? activeStep() });
     } else {
       kneeSamples.set(nextKnee);
       hipSamples.set(nextHip);
+      if (nextStep) activeStep.set(nextStep);
+      pushVrSync({ knee: nextKnee, hip: nextHip, step: nextStep ?? activeStep() });
     }
   }
 
@@ -249,12 +434,15 @@ export function QuickLegMeasurePanel(props: QuickLegMeasurePanelProps) {
         kneeSamples.set([]);
         hipSamples.set([]);
         evaluation.set(null);
+        activeStep.set("knee");
+        pushVrSync({ floor: sample, knee: [], hip: [], step: "knee" });
         return;
       }
 
       const nextKnee = step === "knee" ? [...kneeSamples(), sample] : kneeSamples();
       const nextHip = step === "hip" ? [...hipSamples(), sample] : hipSamples();
-      await reevaluate(nextKnee, nextHip);
+      const nextStep: CaptureStep = step === "knee" && nextHip.length === 0 ? "hip" : step;
+      await reevaluate(nextKnee, nextHip, nextStep);
     } catch {
       if (isEpochCurrent()) {
         errorText.set(props.t("calibration-quick_measure-error_tracking"));
@@ -277,6 +465,8 @@ export function QuickLegMeasurePanel(props: QuickLegMeasurePanelProps) {
     if (controlsDisabled()) return;
     if (step === "knee" && !floorReady()) return;
     if (step === "hip" && (!floorReady() || kneeSamples().length === 0)) return;
+    activeStep.set(step);
+    pushVrSync({ step });
     errorText.set(null);
     syncActive(busy(), true);
     countdown.start(
@@ -290,6 +480,12 @@ export function QuickLegMeasurePanel(props: QuickLegMeasurePanelProps) {
     }
   }
 
+  function selectStepPreview(step: CaptureStep) {
+    if (step === "floor" && useRoomFloor()) return;
+    activeStep.set(step);
+    pushVrSync({ step });
+  }
+
   function clearStep(step: CaptureStep) {
     if (busy() || counting() || props.locked) return;
     errorText.set(null);
@@ -297,11 +493,17 @@ export function QuickLegMeasurePanel(props: QuickLegMeasurePanelProps) {
       floor.set(null);
       kneeSamples.set([]);
       hipSamples.set([]);
+      activeStep.set("floor");
+      pushVrSync({ floor: null, knee: [], hip: [], step: "floor" });
     } else if (step === "knee") {
       kneeSamples.set([]);
       hipSamples.set([]);
+      activeStep.set("knee");
+      pushVrSync({ knee: [], hip: [], step: "knee" });
     } else {
       hipSamples.set([]);
+      activeStep.set("hip");
+      pushVrSync({ hip: [], step: "hip" });
     }
     evaluation.set(null);
   }
@@ -311,11 +513,12 @@ export function QuickLegMeasurePanel(props: QuickLegMeasurePanelProps) {
     const nextKnee = step === "knee" ? kneeSamples().slice(0, -1) : kneeSamples();
     const nextHip = step === "hip" ? hipSamples().slice(0, -1) : hipSamples();
     errorText.set(null);
-    void reevaluate(nextKnee, nextHip);
+    void reevaluate(nextKnee, nextHip, step);
   }
 
   function toggleRoomFloor(checked: boolean) {
     if (busy() || counting() || props.locked) return;
+    const nextStep: CaptureStep = checked ? "knee" : "floor";
     useRoomFloor.set(checked);
     floor.set(null);
     kneeSamples.set([]);
@@ -323,6 +526,28 @@ export function QuickLegMeasurePanel(props: QuickLegMeasurePanelProps) {
     evaluation.set(null);
     errorText.set(null);
     liveTilt.set(null);
+    activeStep.set(nextStep);
+    pushVrSync({ useRoomFloor: checked, floor: null, knee: [], hip: [], step: nextStep });
+  }
+
+  function toggleVrGuidance(checked: boolean) {
+    if (!checked) vrCountdown.set(null);
+    vrEnabled.set(checked);
+    if (props.onMeasurementAssistant && props.vrGuidanceAvailable) {
+      void Promise.resolve(
+        props.onMeasurementAssistant(checked ? "open" : "sync", {
+          token: sessionToken,
+          kind: "leg",
+          vrEnabled: checked,
+          delayMs: props.delayMs(),
+          useRoomFloor: useRoomFloor(),
+          step: activeStep(),
+        }),
+      )
+        .then(trackVrRevision)
+        .catch(() => {});
+      if (checked) pushVrSync({ vrEnabled: true });
+    }
   }
 
   async function applyMeasured() {
@@ -382,9 +607,18 @@ export function QuickLegMeasurePanel(props: QuickLegMeasurePanelProps) {
           : "calibration-quick_measure-step_hip",
     );
 
+  const activeTipKey = computed(() => {
+    const step = activeStep();
+    if (step === "floor") return "calibration-quick_measure-tip_floor";
+    if (step === "knee") return "calibration-quick_measure-tip_knee";
+    return "calibration-quick_measure-tip_hip";
+  });
+
   const buttonLabel = (step: CaptureStep, hasSamples: boolean) => {
     const active = counting();
     if (active && active.kind === step) return `${active.secondsLeft}s`;
+    const vrSecs = vrCountdown();
+    if (vrSecs !== null && activeStep() === step) return `${vrSecs}s`;
     return props.t(hasSamples ? "calibration-quick_measure-capture_again" : "calibration-quick_measure-capture");
   };
 
@@ -421,6 +655,69 @@ export function QuickLegMeasurePanel(props: QuickLegMeasurePanelProps) {
         />
       </View>
 
+      {/* Step-Synced 3D Posture Demonstration + Key Points */}
+      <View testID="quick-measure-guide" class="gap-3 sm:flex-row sm:items-start">
+        <View class="w-full sm:w-52 sm:shrink-0">
+          <StepMotionGuide
+            t={props.t}
+            motion={stepMotion(activeStep())}
+            label={`${stepName(activeStep())}: ${props.t(activeTipKey())}`}
+          />
+        </View>
+        <View class="min-w-0 flex-1 gap-2">
+          <View class="flex-row flex-wrap items-center gap-1.5">
+            <If when={!useRoomFloor()}>
+              <Button
+                testID="quick-measure-preview-floor"
+                size="sm"
+                variant={activeStep() === "floor" ? "primary" : "ghost"}
+                label={props.t("calibration-quick_measure-step_floor")}
+                onPress={() => selectStepPreview("floor")}
+              />
+            </If>
+            <Button
+              testID="quick-measure-preview-knee"
+              size="sm"
+              variant={activeStep() === "knee" ? "primary" : "ghost"}
+              label={props.t("calibration-quick_measure-step_knee")}
+              onPress={() => selectStepPreview("knee")}
+            />
+            <Button
+              testID="quick-measure-preview-hip"
+              size="sm"
+              variant={activeStep() === "hip" ? "primary" : "ghost"}
+              label={props.t("calibration-quick_measure-step_hip")}
+              onPress={() => selectStepPreview("hip")}
+            />
+          </View>
+          <View class="gap-1.5">
+            <Text class="text-(length:--type-xs) leading-relaxed text-foreground">
+              {props.t(activeTipKey())}
+            </Text>
+            <Text class="text-(length:--type-xs) leading-relaxed text-muted-foreground">
+              {props.t("calibration-quick_measure-tip_controller_center")}
+            </Text>
+          </View>
+          <If when={props.vrGuidanceAvailable && props.onMeasurementAssistant}>
+            <View class="gap-1 border-t border-border/70 pt-2">
+              <Switch
+                testID="quick-measure-vr-toggle"
+                size="sm"
+                label={props.t("calibration-measure-vr_guide_toggle")}
+                checked={vrEnabled()}
+                disabled={busy() || props.locked}
+                onChange={({ checked }) => toggleVrGuidance(checked)}
+              />
+              <If when={vrEnabled()}>
+                <Text class="text-(length:--type-xs) text-muted-foreground">
+                  {props.t("calibration-quick_measure-vr_trigger_hint")}
+                </Text>
+              </If>
+            </View>
+          </If>
+        </View>
+      </View>
+
       {/* Optional Room Floor Mode (skips bending down to touch the floor when SteamVR floor is calibrated) */}
       <View class="gap-1 rounded-lg bg-secondary/40 px-2.5 py-2">
         <Switch
@@ -436,13 +733,20 @@ export function QuickLegMeasurePanel(props: QuickLegMeasurePanelProps) {
         </Text>
       </View>
 
-      {/* Live Controller Tilt Feedback */}
-      <If when={activeLiveTilt()}>
-        <View testID="quick-measure-live-tilt" class="flex-row items-center gap-2 rounded-lg border border-border/70 bg-background/60 px-2.5 py-1.5">
+      {/* Live Controller Tilt & Height Feedback */}
+      <If when={activeLiveTilt() || liveHeightM() !== null}>
+        <View testID="quick-measure-live-tilt" class="flex-row flex-wrap items-center gap-2 rounded-lg bg-secondary/50 px-2.5 py-1.5">
           <StatusDot status={liveTiltTone()} class="shrink-0" />
-          <Text class="min-w-0 flex-1 text-(length:--type-xs) tabular-nums text-foreground">
-            {liveTiltLabel()}
-          </Text>
+          <If when={activeLiveTilt()}>
+            <Text class="min-w-0 flex-1 text-(length:--type-xs) tabular-nums text-foreground">
+              {liveTiltLabel()}
+            </Text>
+          </If>
+          <If when={liveHeightM() !== null}>
+            <Text class="text-(length:--type-xs) font-medium tabular-nums text-muted-foreground">
+              {fmtCm(liveHeightM()!)}
+            </Text>
+          </If>
         </View>
       </If>
 
@@ -455,7 +759,7 @@ export function QuickLegMeasurePanel(props: QuickLegMeasurePanelProps) {
           <Badge status="info" label={props.t("calibration-quick_measure-room_floor_active")} />
         </View>
       )}>
-        <View class="gap-1.5 rounded-lg bg-secondary/50 p-2.5">
+        <View class={`gap-1.5 rounded-lg bg-secondary/50 p-2.5 ${activeStep() === "floor" ? "border border-primary/40" : ""}`.trim()}>
           <View class="flex-row flex-wrap items-center justify-between gap-2">
             <Text class="text-(length:--type-sm) font-medium text-foreground">
               {props.t("calibration-quick_measure-step_floor")}
@@ -493,7 +797,7 @@ export function QuickLegMeasurePanel(props: QuickLegMeasurePanelProps) {
       </If>
 
       {/* Step 2: Lateral Knee */}
-      <View class="gap-1.5 rounded-lg bg-secondary/50 p-2.5">
+      <View class={`gap-1.5 rounded-lg bg-secondary/50 p-2.5 ${activeStep() === "knee" ? "border border-primary/40" : ""}`.trim()}>
         <View class="flex-row flex-wrap items-center justify-between gap-2">
           <Text class="text-(length:--type-sm) font-medium text-foreground">
             {props.t("calibration-quick_measure-step_knee")}
@@ -543,7 +847,7 @@ export function QuickLegMeasurePanel(props: QuickLegMeasurePanelProps) {
       </View>
 
       {/* Step 3: Lateral Hip */}
-      <View class="gap-1.5 rounded-lg bg-secondary/50 p-2.5">
+      <View class={`gap-1.5 rounded-lg bg-secondary/50 p-2.5 ${activeStep() === "hip" ? "border border-primary/40" : ""}`.trim()}>
         <View class="flex-row flex-wrap items-center justify-between gap-2">
           <Text class="text-(length:--type-sm) font-medium text-foreground">
             {props.t("calibration-quick_measure-step_hip")}

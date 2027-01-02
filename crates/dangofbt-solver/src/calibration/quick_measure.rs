@@ -1,4 +1,22 @@
-use dangofbt_domain::Vector;
+use dangofbt_domain::{
+    Bone, BoneSpace, FallbackFrameMeta, Point, PoseFrame, Rotation, SkeletonProportions, Vector,
+    WorldSpace,
+};
+
+/// Minimum valid single-arm shoulder-to-controller reach (metres).
+pub const ARM_MEASURE_MIN_REACH_M: f32 = 0.25;
+/// Maximum valid single-arm shoulder-to-controller reach (metres).
+pub const ARM_MEASURE_MAX_REACH_M: f32 = 1.25;
+/// Soft warning threshold for bilateral reach asymmetry (metres).
+pub const ARM_MEASURE_WARN_ASYMMETRY_M: f32 = 0.04;
+/// Hard ceiling for bilateral reach asymmetry (metres), matching engine validation.
+pub const ARM_MEASURE_MAX_ASYMMETRY_M: f32 = 0.18;
+/// Soft warning threshold for controller vertical offset from shoulder height (metres).
+pub const ARM_MEASURE_WARN_LEVEL_M: f32 = 0.18;
+/// Soft repeatability spread threshold across multi-frame arm samples (metres).
+pub const ARM_MEASURE_WARN_SPREAD_M: f32 = 0.015;
+/// Hard repeatability spread ceiling across multi-frame arm samples (metres).
+pub const ARM_MEASURE_MAX_SPREAD_M: f32 = 0.035;
 
 /// Ideal controller tilt drift from the reference grip (degrees).
 /// Natural vertical grips within 20 deg keep vertical cosine projection error under ~0.5 cm.
@@ -170,6 +188,334 @@ pub fn evaluate_quick_leg_measure(
         spread_warning,
         knee_samples: knee_samples.len(),
         hip_samples: hip_samples.len(),
+    })
+}
+
+/// Active controller coverage for live arm-length inspection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArmMeasureMode {
+    None,
+    Left,
+    Right,
+    Both,
+}
+
+/// Posture or tracking condition blocking or degrading live arm-length measurement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArmMeasureIssue {
+    NoHead,
+    NoController,
+    HeadTilted,
+    Crossed,
+    NotOutward,
+    Asymmetric,
+    OutOfRange,
+    HandsOffLevel,
+}
+
+/// Live read-only inspection of T-pose arm reach from the active HMD and controller poses.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ArmMeasureInspection {
+    pub available: bool,
+    pub ready: bool,
+    pub issue: Option<ArmMeasureIssue>,
+    pub mode: ArmMeasureMode,
+    pub left_shoulder: Option<[f32; 3]>,
+    pub right_shoulder: Option<[f32; 3]>,
+    pub left_controller: Option<[f32; 3]>,
+    pub right_controller: Option<[f32; 3]>,
+    pub left_reach_metres: Option<f32>,
+    pub right_reach_metres: Option<f32>,
+    pub asymmetry_metres: Option<f32>,
+    pub asymmetry_warning: bool,
+    pub level_offset_metres: Option<f32>,
+    pub level_warning: bool,
+    pub estimated_total_metres: Option<f32>,
+    pub estimated_upper_metres: Option<f32>,
+    pub estimated_lower_metres: Option<f32>,
+    pub current_upper_metres: f32,
+    pub current_lower_metres: f32,
+}
+
+/// Evaluated multi-frame median arm-length result ready for preview and atomic apply.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ArmMeasureResult {
+    pub total_arm_metres: f32,
+    pub upper_arm_metres: f32,
+    pub lower_arm_metres: f32,
+    pub current_upper_metres: f32,
+    pub current_lower_metres: f32,
+    pub spread_metres: f32,
+    pub spread_warning: bool,
+    pub samples: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ArmMeasureError {
+    InvalidSample,
+    SpreadExceeded { spread_metres: f32 },
+    OutOfRange,
+}
+
+fn split_arm_total(arm_total: f32, current_upper: f32, current_lower: f32) -> (f32, f32, f32) {
+    let cur_total = current_upper + current_lower;
+    let default_ratio = SkeletonProportions::DEFAULT.upper_arm
+        / (SkeletonProportions::DEFAULT.upper_arm + SkeletonProportions::DEFAULT.lower_arm);
+    let upper_ratio = if cur_total > 0.05 && current_upper > 0.01 && current_lower > 0.01 {
+        (current_upper / cur_total).clamp(0.30, 0.70)
+    } else {
+        default_ratio
+    };
+    let round_mm = |v: f32| (v * 1000.0).round() / 1000.0;
+    let total_rounded = round_mm(arm_total);
+    let next_upper = round_mm(total_rounded * upper_ratio).clamp(0.05, 1.50);
+    let next_lower = round_mm((total_rounded - next_upper).max(0.05)).clamp(0.05, 1.50);
+    (total_rounded, next_upper, next_lower)
+}
+
+/// Inspects the current HMD + controller geometry for T-pose arm-length measurement without mutating state.
+#[must_use]
+pub fn inspect_arm_length_from_pose(
+    pose: &PoseFrame,
+    meta: &FallbackFrameMeta,
+    props: &SkeletonProportions,
+) -> ArmMeasureInspection {
+    let base = ArmMeasureInspection {
+        available: false,
+        ready: false,
+        issue: None,
+        mode: ArmMeasureMode::None,
+        left_shoulder: None,
+        right_shoulder: None,
+        left_controller: None,
+        right_controller: None,
+        left_reach_metres: None,
+        right_reach_metres: None,
+        asymmetry_metres: None,
+        asymmetry_warning: false,
+        level_offset_metres: None,
+        level_warning: false,
+        estimated_total_metres: None,
+        estimated_upper_metres: None,
+        estimated_lower_metres: None,
+        current_upper_metres: props.upper_arm,
+        current_lower_metres: props.lower_arm,
+    };
+
+    let Some(head_pos) = pose
+        .head_position
+        .filter(|p| p.0.iter().all(|v| v.is_finite()))
+    else {
+        return ArmMeasureInspection {
+            issue: Some(ArmMeasureIssue::NoHead),
+            ..base
+        };
+    };
+
+    let ctrl_positions: [Option<Point<WorldSpace>>; 2] = [0, 1].map(|side| {
+        meta.room_controllers[side]
+            .map(|c| c.position)
+            .or_else(|| meta.game_wrists[side].map(|w| w.position))
+            .filter(|p| p.0.iter().all(|v| v.is_finite()))
+    });
+
+    let mode = match ctrl_positions {
+        [Some(_), Some(_)] => ArmMeasureMode::Both,
+        [Some(_), None] => ArmMeasureMode::Left,
+        [None, Some(_)] => ArmMeasureMode::Right,
+        [None, None] => ArmMeasureMode::None,
+    };
+    if mode == ArmMeasureMode::None {
+        return ArmMeasureInspection {
+            issue: Some(ArmMeasureIssue::NoController),
+            ..base
+        };
+    }
+
+    let head_rot = pose.bones[Bone::Head.index()].rotation;
+    let head_up_y = head_rot.rotate_vector(Vector::Y).0[1];
+    let head_yaw: Rotation<WorldSpace, WorldSpace> = head_rot.project_yaw().into_space();
+
+    let mut crossed = false;
+    let optical_yaw = match ctrl_positions {
+        [Some(cl), Some(cr)] => {
+            let span_xz = (cr - cl).project_xz();
+            if span_xz.length() >= 0.30 {
+                let right_xz = span_xz.normalize_or_zero();
+                if head_yaw.rotate_vector(Vector::X).dot(right_xz) <= 0.15 {
+                    crossed = true;
+                    head_yaw
+                } else {
+                    Rotation::from_two_vectors(Vector::X, right_xz)
+                }
+            } else {
+                head_yaw
+            }
+        }
+        _ => head_yaw,
+    };
+
+    let optical_torso: Rotation<BoneSpace, WorldSpace> = optical_yaw.into_space();
+    let optical_right = optical_yaw.rotate_vector(Vector::X);
+    let neck_tail = head_pos + head_rot.rotate_vector(props.tail_offset(Bone::Neck));
+
+    let solver_shoulders_aligned = pose.bones[Bone::Head.index()].head.distance(head_pos) <= 0.03
+        && {
+            let s_span = pose.bones[Bone::RightUpperArm.index()].head
+                - pose.bones[Bone::LeftUpperArm.index()].head;
+            let s_xz = s_span.project_xz();
+            s_span.0[1].abs() <= 0.08
+                && s_xz.length() >= 0.15
+                && s_xz.normalize_or_zero().dot(optical_right) >= 0.966
+        };
+
+    let shoulder_pivot = |side: usize| {
+        let (shoulder_bone, upper_arm_bone) = if side == 0 {
+            (Bone::LeftShoulder, Bone::LeftUpperArm)
+        } else {
+            (Bone::RightShoulder, Bone::RightUpperArm)
+        };
+        if solver_shoulders_aligned {
+            pose.bones[upper_arm_bone.index()].head
+        } else {
+            neck_tail + optical_torso.rotate_vector(props.tail_offset(shoulder_bone))
+        }
+    };
+    let left_sh = shoulder_pivot(0);
+    let right_sh = shoulder_pivot(1);
+
+    let mut not_outward = false;
+    let mut reaches = [None; 2];
+    let mut max_level_offset = 0.0_f32;
+    let mut has_level = false;
+    for (side, (ctrl, sh)) in ctrl_positions
+        .into_iter()
+        .zip([left_sh, right_sh])
+        .enumerate()
+    {
+        let Some(ctrl_pos) = ctrl else {
+            continue;
+        };
+        let outward_xz = if side == 0 {
+            optical_right.scale(-1.0)
+        } else {
+            optical_right
+        };
+        let lateral = (ctrl_pos - neck_tail).project_xz().dot(outward_xz);
+        if lateral < 0.12 {
+            not_outward = true;
+        }
+        let dist = ctrl_pos.distance(sh);
+        if dist.is_finite() {
+            reaches[side] = Some(dist);
+        }
+        max_level_offset = max_level_offset.max((ctrl_pos.0[1] - sh.0[1]).abs());
+        has_level = true;
+    }
+
+    let asymmetry = match reaches {
+        [Some(l), Some(r)] => Some((l - r).abs()),
+        _ => None,
+    };
+    let raw_total = match reaches {
+        [Some(l), Some(r)] => Some(0.5 * (l + r)),
+        [Some(d), None] | [None, Some(d)] => Some(d),
+        [None, None] => None,
+    };
+    let in_range =
+        raw_total.is_some_and(|d| (ARM_MEASURE_MIN_REACH_M..=ARM_MEASURE_MAX_REACH_M).contains(&d));
+    let head_tilted = head_up_y < 0.78;
+    let level_warning = has_level && max_level_offset > ARM_MEASURE_WARN_LEVEL_M;
+    let asymmetry_warning = asymmetry.is_some_and(|diff| diff > ARM_MEASURE_WARN_ASYMMETRY_M);
+
+    let hard_issue = if crossed {
+        Some(ArmMeasureIssue::Crossed)
+    } else if head_tilted {
+        Some(ArmMeasureIssue::HeadTilted)
+    } else if not_outward {
+        Some(ArmMeasureIssue::NotOutward)
+    } else if asymmetry.is_some_and(|diff| diff > ARM_MEASURE_MAX_ASYMMETRY_M) {
+        Some(ArmMeasureIssue::Asymmetric)
+    } else if !in_range {
+        Some(ArmMeasureIssue::OutOfRange)
+    } else {
+        None
+    };
+
+    let (est_total, est_upper, est_lower) = match raw_total.filter(|_| in_range) {
+        Some(total) => {
+            let (t, u, l) = split_arm_total(total, props.upper_arm, props.lower_arm);
+            (Some(t), Some(u), Some(l))
+        }
+        None => (raw_total, None, None),
+    };
+
+    let issue = hard_issue.or_else(|| level_warning.then_some(ArmMeasureIssue::HandsOffLevel));
+
+    ArmMeasureInspection {
+        available: true,
+        ready: hard_issue.is_none(),
+        issue,
+        mode,
+        left_shoulder: Some(left_sh.0),
+        right_shoulder: Some(right_sh.0),
+        left_controller: ctrl_positions[0].map(|p| p.0),
+        right_controller: ctrl_positions[1].map(|p| p.0),
+        left_reach_metres: reaches[0],
+        right_reach_metres: reaches[1],
+        asymmetry_metres: asymmetry,
+        asymmetry_warning,
+        level_offset_metres: has_level.then_some(max_level_offset),
+        level_warning,
+        estimated_total_metres: est_total,
+        estimated_upper_metres: est_upper,
+        estimated_lower_metres: est_lower,
+        current_upper_metres: props.upper_arm,
+        current_lower_metres: props.lower_arm,
+    }
+}
+
+/// Evaluates 1..N captured single-arm reach samples into median upper/lower arm lengths.
+pub fn evaluate_arm_length_samples(
+    samples: &[f32],
+    current_upper: f32,
+    current_lower: f32,
+) -> Result<ArmMeasureResult, ArmMeasureError> {
+    if samples.is_empty()
+        || !current_upper.is_finite()
+        || !current_lower.is_finite()
+        || samples.iter().any(|v| !v.is_finite())
+    {
+        return Err(ArmMeasureError::InvalidSample);
+    }
+    let mut sorted: Vec<f32> = samples.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let spread = sorted[sorted.len() - 1] - sorted[0];
+    if spread > ARM_MEASURE_MAX_SPREAD_M + 1e-6 {
+        return Err(ArmMeasureError::SpreadExceeded {
+            spread_metres: spread,
+        });
+    }
+    let mid = sorted.len() / 2;
+    let median = if sorted.len() % 2 == 1 {
+        sorted[mid]
+    } else {
+        0.5 * (sorted[mid - 1] + sorted[mid])
+    };
+    if !(ARM_MEASURE_MIN_REACH_M..=ARM_MEASURE_MAX_REACH_M).contains(&median) {
+        return Err(ArmMeasureError::OutOfRange);
+    }
+    let (total_arm_metres, upper_arm_metres, lower_arm_metres) =
+        split_arm_total(median, current_upper, current_lower);
+    Ok(ArmMeasureResult {
+        total_arm_metres,
+        upper_arm_metres,
+        lower_arm_metres,
+        current_upper_metres: current_upper,
+        current_lower_metres: current_lower,
+        spread_metres: spread,
+        spread_warning: spread > ARM_MEASURE_WARN_SPREAD_M + 1e-6,
+        samples: sorted.len(),
     })
 }
 
@@ -395,5 +741,95 @@ mod tests {
             ),
             Err(QuickMeasureError::ImplausibleGeometry)
         );
+    }
+
+    #[test]
+    fn arm_length_inspection_and_median_evaluation_detect_posture_issues() {
+        use dangofbt_domain::{
+            BONE_COUNT, BoneState, MonoTime, PoseTime, ProfileEpoch, Revision, RoomController,
+        };
+
+        let props = SkeletonProportions::DEFAULT;
+        let head_pos = Point::<WorldSpace>::new(0.0, 1.60, 0.0);
+        let neck_tail = head_pos + props.tail_offset(Bone::Neck).into_space();
+        let left_sh = neck_tail + props.tail_offset(Bone::LeftShoulder).into_space();
+        let right_sh = neck_tail + props.tail_offset(Bone::RightShoulder).into_space();
+
+        let pose = PoseFrame {
+            sequence: 1,
+            profile_epoch: ProfileEpoch(1),
+            topology_revision: Revision(1),
+            solved_at: PoseTime(MonoTime::ZERO),
+            bones: [BoneState::DEFAULT; BONE_COUNT],
+            head_position: Some(head_pos),
+        };
+        let make_ctrl = |p: Point<WorldSpace>| {
+            Some(RoomController {
+                position: p,
+                rotation: Rotation::IDENTITY,
+            })
+        };
+
+        // Clean symmetric T-pose passes with exact bilateral reach.
+        let mut meta = FallbackFrameMeta {
+            room_head: true,
+            room_controllers: [
+                make_ctrl(Point::new(left_sh.0[0] - 0.56, left_sh.0[1], left_sh.0[2])),
+                make_ctrl(Point::new(
+                    right_sh.0[0] + 0.56,
+                    right_sh.0[1],
+                    right_sh.0[2],
+                )),
+            ],
+            ..FallbackFrameMeta::default()
+        };
+        let ok = inspect_arm_length_from_pose(&pose, &meta, &props);
+        assert!(ok.available && ok.ready);
+        assert_eq!(ok.mode, ArmMeasureMode::Both);
+        assert_eq!(ok.issue, None);
+        assert!((ok.estimated_total_metres.unwrap() - 0.56).abs() < 1e-3);
+
+        // Crossed controllers are flagged cleanly.
+        meta.room_controllers = [
+            make_ctrl(Point::new(
+                right_sh.0[0] + 0.35,
+                right_sh.0[1],
+                right_sh.0[2],
+            )),
+            make_ctrl(Point::new(left_sh.0[0] - 0.35, left_sh.0[1], left_sh.0[2])),
+        ];
+        let crossed = inspect_arm_length_from_pose(&pose, &meta, &props);
+        assert!(!crossed.ready);
+        assert_eq!(crossed.issue, Some(ArmMeasureIssue::Crossed));
+
+        // Hands dropped far below shoulder level still allow measurement with a soft level cue.
+        meta.room_controllers = [
+            make_ctrl(Point::new(
+                left_sh.0[0] - 0.50,
+                left_sh.0[1] - 0.30,
+                left_sh.0[2],
+            )),
+            make_ctrl(Point::new(
+                right_sh.0[0] + 0.50,
+                right_sh.0[1] - 0.30,
+                right_sh.0[2],
+            )),
+        ];
+        let low = inspect_arm_length_from_pose(&pose, &meta, &props);
+        assert!(low.ready && low.level_warning);
+        assert_eq!(low.issue, Some(ArmMeasureIssue::HandsOffLevel));
+
+        // Multi-sample median evaluation rejects high jitter and accepts stable samples.
+        let eval =
+            evaluate_arm_length_samples(&[0.558, 0.562, 0.560, 0.561, 0.559], 0.26, 0.26).unwrap();
+        assert!((eval.total_arm_metres - 0.560).abs() < 1e-4);
+        assert!((eval.upper_arm_metres - 0.280).abs() < 1e-4);
+        assert!((eval.lower_arm_metres - 0.280).abs() < 1e-4);
+        assert!(!eval.spread_warning);
+
+        assert!(matches!(
+            evaluate_arm_length_samples(&[0.50, 0.56], 0.26, 0.26),
+            Err(ArmMeasureError::SpreadExceeded { .. })
+        ));
     }
 }

@@ -73,6 +73,10 @@ impl Display {
         }
     }
 
+    pub(super) const fn placement(&self) -> Placement {
+        self.placement
+    }
+
     pub(super) fn close(&mut self) {
         self.setting = None;
     }

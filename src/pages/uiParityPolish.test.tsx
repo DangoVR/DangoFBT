@@ -1021,10 +1021,17 @@ test("BodyAssignmentPage renders separate Controller and Fallback wrist occupant
   await app.press("id:manual-arms-from-controllers");
   await app.waitFor("text:armUpdates:1");
 
-  // Main Body Proportions landing page (`BodyProportionsScaledPage`) also exposes Set arms from controllers.
+  // Main Body Proportions landing page (`BodyProportionsScaledPage`) opens the guided Arm Length panel with 3D T-pose demo, live check, preview, and apply.
   await app.press("id:tab-scaled-props");
   await app.waitFor("id:scaled-arms-from-controllers");
   await app.press("id:scaled-arms-from-controllers");
+  await app.waitFor("id:arm-measure-panel");
+  await app.waitFor("id:arm-measure-guide");
+  await app.waitFor("id:arm-measure-live-status");
+  await app.press("id:arm-measure-start");
+  await app.waitFor("id:arm-measure-preview");
+  await app.press("id:arm-measure-apply");
+  await app.waitFor("id:arm-measure-applied");
   await app.waitFor("text:armUpdates:2");
 });
 
@@ -1090,16 +1097,20 @@ test("controller 3-point quick measure enforces order, rejects tilted grips, res
   expect(app.shows("id:proportions-tab-game-offsets")).toBe(true);
   await app.press("id:scaled-quick-measure");
   await app.waitFor("id:quick-measure-panel");
-  // Floor -> Knee -> Hip order is enforced.
+  await app.waitFor("id:quick-measure-guide");
+  // Floor -> Knee -> Hip order is enforced, and the 3D demonstration tracks each active step.
+  await app.waitFor("id:motion-guide-playback-MeasureLegFloor");
   expect(app.enabled("id:quick-measure-knee")).toBe(false);
   expect(app.enabled("id:quick-measure-hip")).toBe(false);
   await app.press("id:quick-measure-floor");
+  await app.waitFor("id:motion-guide-playback-MeasureLegKnee");
   expect(app.enabled("id:quick-measure-knee")).toBe(true);
   expect(app.enabled("id:quick-measure-hip")).toBe(false);
   await app.press("id:quick-measure-knee");
   await app.waitFor("id:quick-measure-error");
   expect(app.enabled("id:quick-measure-hip")).toBe(false);
   await app.press("id:quick-measure-knee");
+  await app.waitFor("id:motion-guide-playback-MeasureLegHip");
   expect(app.enabled("id:quick-measure-hip")).toBe(true);
   await app.press("id:quick-measure-hip");
   await app.waitFor("id:quick-measure-preview");

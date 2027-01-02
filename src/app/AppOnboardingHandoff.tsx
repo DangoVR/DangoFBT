@@ -1,5 +1,6 @@
 import { Text, View, type JSX } from "nsh";
 import { activeGameOutputs } from "../lib/gameOutputs";
+import { supportsSteamVrOutputs } from "../lib/platformCapabilities";
 import { BodyAssignmentPage } from "../pages/assignment";
 import {
   AutoMountingPage,
@@ -33,6 +34,7 @@ export function renderOnboardingHandoff(
   const {
     store,
     router,
+    capabilities,
     settings,
     nativeHandle,
     activeBridge,
@@ -251,6 +253,16 @@ export function renderOnboardingHandoff(
           onSampleControllerHeight={proportions?.onSampleControllerHeight}
           onPollControllerTilt={proportions?.onSampleControllerHeight}
           onEvaluateQuickLegMeasure={proportions?.onEvaluateQuickLegMeasure}
+          onInspectArmLength={proportions?.onInspectArmLength}
+          onEvaluateArmLength={proportions?.onEvaluateArmLength}
+          vrGuidanceAvailable={Boolean(nativeHandle && supportsSteamVrOutputs(capabilities))}
+          vrGuidanceDefault={settings?.values?.()?.steamVrCalibrationGuide !== false}
+          onMeasurementAssistant={
+            nativeHandle && supportsSteamVrOutputs(capabilities)
+              ? (action, options) => nativeHandle.session.measurementAssistant(action, options)
+              : undefined
+          }
+          onRefreshProportions={() => proportions?.refresh()}
           onResetDefaults={proportions?.onResetDefaults}
           customProportions={proportions?.customProportions() ?? false}
           armFromControllersAvailable={proportions?.armFromControllersAvailable() ?? false}

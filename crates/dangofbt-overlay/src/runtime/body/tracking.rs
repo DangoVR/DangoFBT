@@ -177,14 +177,16 @@ impl Tracking {
         })
     }
 
-    pub(super) fn trigger(&self, hand: usize) -> Option<bool> {
-        let input = self.input.as_ref()?;
-        let &Some(source) = input.hands.get(hand)? else {
-            return None;
+    pub(super) fn triggers(&self, wanted: [bool; 2]) -> [Option<bool>; 2] {
+        let Some(input) = self.input.as_ref() else {
+            return [None; 2];
         };
+        if !wanted[0] && !wanted[1] {
+            return [None; 2];
+        }
         // SAFETY: Both tables belong to the active overlay session.
         if !unsafe { ((*self.system).input_available)() } {
-            return None;
+            return [None; 2];
         }
         // poll_input reports menu presses, not update failures. Never sample a stale click.
         let mut set = ActiveSet {
@@ -195,13 +197,24 @@ impl Tracking {
         let api = unsafe { &*input.api };
         // SAFETY: The byte count and set count match the writable buffer.
         if unsafe { (api.update)(&mut set, size_of::<ActiveSet>() as u32, 1) } != 0 {
-            return None;
+            return [None; 2];
         }
-        let mut click = Digital::default();
-        // SAFETY: The nonzero source selects one hand. Digital matches the output ABI.
-        let error =
-            unsafe { (api.digital)(input.click, &mut click, size_of::<Digital>() as u32, source) };
-        (error == 0 && click.active).then_some(click.down)
+        let mut out = [None; 2];
+        for hand in 0..2 {
+            if !wanted[hand] {
+                continue;
+            }
+            let Some(source) = input.hands[hand] else {
+                continue;
+            };
+            let mut click = Digital::default();
+            // SAFETY: The nonzero source selects one hand. Digital matches the output ABI.
+            let error = unsafe {
+                (api.digital)(input.click, &mut click, size_of::<Digital>() as u32, source)
+            };
+            out[hand] = (error == 0 && click.active).then_some(click.down);
+        }
+        out
     }
 
     pub(super) fn quit_requested(&mut self) -> bool {

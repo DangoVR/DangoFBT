@@ -89,12 +89,31 @@ impl PanelView {
     }
 
     pub(crate) fn update(&self, panel: &Panel) -> Result<(), String> {
+        #[derive(serde::Serialize)]
+        struct PanelPayload<'a> {
+            surface: crate::Surface,
+            prompt: &'a crate::Prompt,
+            motion: Option<Motion>,
+            buttons: &'a [crate::Button],
+            tools: &'a [crate::Button],
+            placement: crate::Placement,
+            input_hint: &'a str,
+        }
+        let payload = PanelPayload {
+            surface: panel.surface,
+            prompt: &panel.prompt,
+            motion: panel.motion,
+            buttons: &panel.buttons,
+            tools: &panel.tools,
+            placement: panel.placement,
+            input_hint: &panel.input_hint,
+        };
         self.host.send(
             "panel",
-            serde_json::to_value(panel).map_err(|e| e.to_string())?,
+            serde_json::to_value(payload).map_err(|e| e.to_string())?,
         )?;
         if matches!(panel.motion, None | Some(Motion::Height(_))) {
-            let _ = self.guide.set(None, 0.0)?;
+            let _ = self.guide.set(None, None)?;
         }
         Ok(())
     }
@@ -113,9 +132,9 @@ impl PanelView {
 
     pub(crate) fn preview(&mut self, panel: &Panel, path: &Path) -> Result<(), String> {
         self.update(panel)?;
-        let _ = self.guide.set(panel.motion, 0.5)?;
+        let _ = self.guide.set(panel.motion, None)?;
         let pixels = self.surface.snapshot(Duration::from_secs(15))?;
-        let _ = self.guide.set(panel.motion, 0.5)?;
+        let _ = self.guide.set(panel.motion, None)?;
         PixmapRef::from_bytes(pixels, WIDTH, HEIGHT)
             .expect("fixed size panel")
             .save_png(path)

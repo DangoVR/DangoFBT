@@ -1450,6 +1450,10 @@ impl Scene {
         }
     }
 
+    pub(crate) fn guide_frame(&self) -> Option<dangofbt_viewport::guide::GuideFrame> {
+        self.presenter.guide_frame()
+    }
+
     pub(super) fn frame_event(&mut self, target: ViewportTargetSpec) -> Option<serde_json::Value> {
         let Some(run) = self.calibration_run else {
             return self.interaction_event(target);
@@ -1504,6 +1508,15 @@ impl Scene {
         }
         for overlay in self.game_overlay() {
             dangofbt_viewport::frame::draw_game_overlay(overlay, &self.camera, target, &mut frame);
+        }
+        if let Some(guide) = self.guide_frame() {
+            dangofbt_viewport::frame::draw_guide_cues(
+                guide,
+                self.pose(),
+                &self.camera,
+                target,
+                &mut frame,
+            );
         }
         frame
     }
@@ -2951,10 +2964,10 @@ pub(crate) mod tests {
             *scene.pose()
         };
         let start = sample(0);
-        let lead = sample(550);
-        let split = sample(1100);
-        let follow = sample(1650);
-        let end = sample(2200);
+        let lead = sample(644);
+        let split = sample(1204);
+        let follow = sample(1764);
+        let end = sample(2240);
         let head = Bone::Head.index();
         let left = Bone::LeftFoot.index();
         let right = Bone::RightFoot.index();
@@ -2972,9 +2985,9 @@ pub(crate) mod tests {
             let travel = start.bones[bone].head.0[2] - end.bones[bone].head.0[2];
             assert!((travel - 0.54).abs() < 0.001);
         }
-        assert!(sample(2550).visually_matches(&end));
-        assert!(sample(2600).visually_matches(&start));
-        assert!(sample(3150).visually_matches(&lead));
+        assert!(sample(2750).visually_matches(&end));
+        assert!(sample(2800).visually_matches(&start));
+        assert!(sample(3444).visually_matches(&lead));
     }
 
     #[test]
@@ -2996,27 +3009,31 @@ pub(crate) mod tests {
         scene.configure(play);
         assert_eq!(scene.cadence(), Some(FRAME_INTERVAL));
         scene.refresh(at(1000), target);
-        assert!(scene.pose().visually_matches(&motion.sample(0.0)));
-        scene.refresh(at(1900), target);
+        assert!(scene.pose().visually_matches(&motion.sample(0.08)));
+        // Halfway through the descent (0.17 * 3.2 s = 544 ms) matches phase 0.25.
+        scene.refresh(at(1544), target);
         let midway = *scene.pose();
         assert!(midway.visually_matches(&motion.sample(0.25)));
-        scene.refresh(at(2600), target);
+        scene.refresh(at(2200), target);
         assert!(scene.pose().visually_matches(&peak));
-        scene.refresh(at(3000), target);
+        scene.refresh(at(3100), target);
         assert!(scene.pose().visually_matches(&peak));
-        scene.refresh(at(3700), target);
-        assert!(scene.pose().visually_matches(&midway));
+        // Pause during the return phase and verify resume continues from the paused sample.
+        scene.refresh(at(3624), target);
+        let returning = *scene.pose();
+        assert!(returning.visually_matches(&midway));
         scene.configure(still);
         assert_eq!(scene.cadence(), None);
         scene.refresh(at(3900), target);
-        assert!(scene.pose().visually_matches(&midway));
+        assert!(scene.pose().visually_matches(&returning));
         assert!(!scene.refresh(at(50_000), target));
         scene.configure(play);
         scene.refresh(at(60_000), target);
-        assert!(scene.pose().visually_matches(&midway));
-        scene.refresh(at(60_900), target);
-        assert!(scene.pose().visually_matches(&motion.sample(0.0)));
-        scene.refresh(at(61_800), target);
+        assert!(scene.pose().visually_matches(&returning));
+        // 576 ms later completes the 3.2 s cycle (2624 + 576 = 3200 ms) back to neutral.
+        scene.refresh(at(60_576), target);
+        assert!(scene.pose().visually_matches(&motion.sample(0.08)));
+        scene.refresh(at(61_120), target);
         assert!(scene.pose().visually_matches(&midway));
         scene.configure(r#"{"guideMotion":"PoseBack","guideLoop":true,"guidePlaying":true}"#);
         scene.refresh(at(62_000), target);

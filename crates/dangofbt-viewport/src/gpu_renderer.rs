@@ -718,15 +718,38 @@ impl GpuViewportRenderer {
         output: &wgpu::TextureView,
         encoder: &mut wgpu::CommandEncoder,
     ) -> Result<(), String> {
+        self.encode_guide_frame_to_view(
+            crate::guide::GuideFrame::at(motion, phase),
+            camera,
+            target,
+            output,
+            encoder,
+        )
+    }
+
+    /// Encodes a guide demonstration frame with active limb highlights and procedural 3D cues.
+    ///
+    /// # Errors
+    /// Returns an error if the output does not match the host format or target size.
+    pub fn encode_guide_frame_to_view(
+        &mut self,
+        guide: crate::guide::GuideFrame,
+        camera: &OrbitCamera,
+        target: ViewportTargetSpec,
+        output: &wgpu::TextureView,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Result<(), String> {
         if !self.prepare_view(target, output)? {
             return Ok(());
         }
-        self.scene.skeleton(
+        let pose = guide.motion.sample(guide.phase);
+        self.scene.skeleton_with_guide(
             &self.shared.geometry,
-            &motion.sample(phase),
+            &pose,
             crate::guide::HEIGHT_M,
             SkeletonStyle::RigidMesh,
             camera.position(),
+            Some(guide),
         );
         let projection = camera.view_projection_matrix(target.width as f32 / target.height as f32);
         self.encode_view(projection, target, Floor::None, output, encoder);
@@ -752,15 +775,49 @@ impl GpuViewportRenderer {
         output: &wgpu::TextureView,
         encoder: &mut wgpu::CommandEncoder,
     ) -> Result<(), String> {
+        self.encode_skeleton_with_guide_to_view(
+            pose,
+            user_height_m,
+            style,
+            None,
+            overlays,
+            camera,
+            target,
+            output,
+            encoder,
+        )
+    }
+
+    /// Encodes a skeleton with optional calibration guide highlights and procedural 3D cues.
+    ///
+    /// # Errors
+    /// Returns an error if the output does not match the host format or target size.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "scene inputs and host frame are borrowed separately"
+    )]
+    pub fn encode_skeleton_with_guide_to_view(
+        &mut self,
+        pose: &StagedSkeletonPose,
+        user_height_m: f32,
+        style: SkeletonStyle,
+        guide: Option<crate::guide::GuideFrame>,
+        overlays: impl IntoIterator<Item = crate::skeleton_scene::GameOverlay>,
+        camera: &OrbitCamera,
+        target: ViewportTargetSpec,
+        output: &wgpu::TextureView,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Result<(), String> {
         if !self.prepare_view(target, output)? {
             return Ok(());
         }
-        self.scene.skeleton(
+        self.scene.skeleton_with_guide(
             &self.shared.geometry,
             pose,
             user_height_m,
             style,
             camera.position(),
+            guide,
         );
         for overlay in overlays {
             self.scene.game_overlay(overlay, camera, target);

@@ -46,6 +46,7 @@ impl DisplayState {
         self.displayed.is_some()
     }
 
+    #[cfg(test)]
     fn is_current(&self, key: (u64, bool)) -> bool {
         self.displayed == Some(key)
     }
@@ -111,13 +112,23 @@ impl BlurCancel {
 mod body;
 
 fn playback(motion: Option<Motion>, elapsed: Duration, animate: bool) -> Option<f32> {
-    if !animate
-        || matches!(motion, None | Some(Motion::Stand | Motion::Height(_)))
-        || elapsed >= Duration::from_millis(4800)
-    {
+    if !animate {
         return None;
     }
-    Some((elapsed.as_secs_f32() * 30.0).floor() / 144.0)
+    let motion = motion?;
+    let duration = match motion {
+        Motion::Stand | Motion::Height(_) => return None,
+        Motion::Step => 2.8_f64,
+        Motion::Heels => 2.2_f64,
+        Motion::Bend | Motion::Arms | Motion::Lean | Motion::ReachLeft | Motion::ReachRight => {
+            2.4_f64
+        }
+        Motion::MeasureLegFloor | Motion::MeasureLegKnee | Motion::MeasureLegHip => 2.6_f64,
+        Motion::MeasureArms => 2.8_f64,
+    };
+    let steps = (duration * 30.0).round().max(1.0);
+    let step = (elapsed.as_secs_f64() * 30.0).floor().rem_euclid(steps);
+    Some((step / steps) as f32)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -219,6 +230,24 @@ pub(super) fn controls_changed(old: &Update, new: &Update) -> bool {
 }
 
 #[cfg(any(windows, target_os = "linux"))]
+fn panel_content_changed(old: &Update, new: &Update) -> bool {
+    let (a, b) = (&old.panel, &new.panel);
+    controls_changed(old, new)
+        || a.prompt != b.prompt
+        || a.input_hint != b.input_hint
+        || a.locale != b.locale
+        || a.replay != b.replay
+        || a.cancel_on_blur != b.cancel_on_blur
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn panel_is_stale(current: &Update, latest: Option<&Arc<Update>>) -> bool {
+    latest.is_none_or(|next| {
+        controls_changed(current, next) || next.panel.locale != current.panel.locale
+    })
+}
+
+#[cfg(any(windows, target_os = "linux"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exit {
     Finished,
@@ -280,6 +309,8 @@ fn present(
     let autoplay = true;
     let mut animate = autoplay;
     let mut display_state = DisplayState::default();
+    let mut panel_revision = update.revision;
+    let mut placed_surface: Option<(Surface, crate::Placement)> = None;
     let mut blur_cancel = BlurCancel::default();
     let mut floating_input = FloatingInput::default();
     loop {
@@ -307,6 +338,9 @@ fn present(
                 (value.revision != update.revision).then(|| value.clone())
             };
             if let Some(next) = next {
+                if panel_content_changed(&update, &next) {
+                    panel_revision = next.revision;
+                }
                 if next.panel.locale != update.panel.locale {
                     // NSH's text engine and controller capture belong to the old locale.
                     if view.is_some() {
@@ -314,6 +348,7 @@ fn present(
                         view = None;
                     }
                     display_state.clear();
+                    placed_surface = None;
                 } else if controls_changed(&update, &next) {
                     display_state.clear();
                     if let Some(view) = &mut view {
@@ -341,9 +376,6 @@ fn present(
             send(report)?;
         }
         let mut wake = now + Duration::from_millis(80);
-        if let Some(deadline) = body.present(&mut overlay, panel, dashboard_visible, changed)? {
-            wake = wake.min(deadline);
-        }
         let interactive = panel.controls().next().is_some();
         if (presentation.guide && interactive) || floating_mirror {
             overlay.poll_input();
@@ -353,6 +385,7 @@ fn present(
             overlay.hide_panel();
             view = None;
             display_state.clear();
+            placed_surface = None;
             if let Some(action) = panel.cancel_on_blur.as_ref()
                 && blur_cancel.fire_now()
             {
@@ -363,8 +396,8 @@ fn present(
                 })?;
             }
         } else {
-            let key = (update.revision, unavailable);
-            if !display_state.is_current(key) {
+            let placement_key = (panel.surface, panel.placement);
+            if placed_surface != Some(placement_key) {
                 overlay.place(
                     steamvr::geometry(
                         centered || panel.surface == Surface::Centered,
@@ -372,6 +405,7 @@ fn present(
                     ),
                     panel.placement.pinned,
                 )?;
+                placed_surface = Some(placement_key);
             }
             let view = match &mut view {
                 Some(view) => view,
@@ -421,6 +455,13 @@ fn present(
             }
         }
 
+        let mut surface_hits =
+            if presentation.guide && (!display_state.is_displayed() || unavailable) {
+                [true; 2]
+            } else {
+                guide_hits
+            };
+
         if let Some(desktop) = &mut desktop {
             if presentation.mirror == MirrorState::Closed {
                 // Retry a failed ClearOverlayTexture without touching the guide.
@@ -440,10 +481,16 @@ fn present(
                     // The guided panel always takes hand priority over a floated dashboard tab
                     // so one trigger pull never clicks both surfaces when they overlap.
                     let floating = overlay.dashboard_floating_rays().map(|mut hands| {
-                        for (hand, hit) in hands.iter_mut().zip(guide_hits) {
-                            if hit && let Some(sample) = hand {
-                                sample.ray.point = None;
-                                sample.scroll = 0.0;
+                        for ((hand, hit), surface_hit) in
+                            hands.iter_mut().zip(guide_hits).zip(&mut surface_hits)
+                        {
+                            if hit {
+                                if let Some(sample) = hand {
+                                    sample.ray.point = None;
+                                    sample.scroll = 0.0;
+                                }
+                            } else if hand.is_some_and(|sample| sample.ray.point.is_some()) {
+                                *surface_hit = true;
                             }
                         }
                         hands
@@ -470,12 +517,22 @@ fn present(
             }
         }
 
+        if let Some(deadline) = body.present(
+            &mut overlay,
+            panel,
+            dashboard_visible,
+            changed,
+            surface_hits,
+        )? {
+            wake = wake.min(deadline);
+        }
+
         if !presentation.guide {
             std::thread::park_timeout(wake.saturating_duration_since(Instant::now()));
             continue;
         }
         let view = view.as_mut().expect("opened guide panel");
-        let key = (update.revision, unavailable);
+        let key = (panel_revision, unavailable);
         if display_state.needs_push(key) {
             view.update(&visible_panel(panel, unavailable))?;
             display_state.mark_pushed(key, now);
@@ -485,18 +542,16 @@ fn present(
             now.saturating_duration_since(started),
             animate,
         );
-        if view.guide.set(panel.motion, playing.unwrap_or(0.5))? {
+        if view.guide.set(panel.motion, playing)? {
             view.surface.wait_for_gpu_frame();
         }
         // A cold device, font or model load can outlast the prompt.
         let mut stale = false;
         let submitted = view.surface.submit_if(&mut overlay, false, || {
             stale = live.as_ref().is_some_and(|feed| {
-                feed.lock()
-                    .expect("overlay input lock")
-                    .as_ref()
-                    .and_then(|f| f.latest(Instant::now()))
-                    .is_none_or(|u| u.revision != update.revision)
+                let slot = feed.lock().expect("overlay input lock");
+                let latest = slot.as_ref().and_then(|f| f.latest(Instant::now()));
+                panel_is_stale(&update, latest)
             });
             !stale
         })?;
@@ -749,14 +804,17 @@ mod tests {
     }
 
     #[test]
-    fn guide_plays_once_and_restores_the_key_pose() {
+    fn guide_loops_smoothly_and_uses_keyframe_when_animations_are_disabled() {
         let step = Some(Motion::Step);
-        let early = Duration::from_millis(1200);
-        assert_eq!(playback(step, early, true), Some(0.25));
-        assert_eq!(playback(step, early, false), None);
-        assert_eq!(playback(Some(Motion::Stand), early, true), None);
-        assert_eq!(playback(step, Duration::from_millis(4800), true), None);
-        assert_eq!(playback(step, Duration::from_secs(7), true), None);
+        let mid = Duration::from_millis(1400);
+        let mid_phase = playback(step, mid, true).unwrap();
+        assert!((mid_phase - 0.5).abs() < 0.02, "mid_phase={mid_phase}");
+        assert_eq!(playback(step, mid, false), None);
+        assert_eq!(playback(Some(Motion::Stand), mid, true), None);
+        // Continues smoothly past 4.8 s instead of freezing mid-stride.
+        assert!(playback(step, Duration::from_millis(4800), true).is_some());
+        assert!(playback(step, Duration::from_secs(7), true).is_some());
+        assert!(playback(Some(Motion::MeasureArms), mid, true).is_some());
     }
 
     #[test]
@@ -795,5 +853,46 @@ mod tests {
         assert!(state.is_displayed());
         assert!(state.is_current(key2));
         assert_eq!(state.settle_deadline(key2), None);
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn body_only_revisions_do_not_mark_panel_submission_stale() {
+        let current = Update {
+            attempt: 0,
+            revision: 10,
+            panel: Panel {
+                surface: Surface::Centered,
+                prompt: Prompt {
+                    title: "Measure legs".into(),
+                    detail: "Touch knee".into(),
+                },
+                motion: Some(Motion::MeasureLegKnee),
+                body: Some(crate::BodyFrame {
+                    sample: 1,
+                    allow_with_panel: true,
+                    ..crate::BodyFrame::default()
+                }),
+                ..Panel::default()
+            },
+        };
+        let mut body_tick = current.clone();
+        body_tick.revision = 11;
+        body_tick.panel.body.as_mut().unwrap().sample = 2;
+        let body_tick = Arc::new(body_tick);
+        assert!(!panel_is_stale(&current, Some(&body_tick)));
+
+        let mut text_change = (*body_tick).clone();
+        text_change.revision = 12;
+        text_change.panel.prompt.detail = "Tilt 4°".into();
+        let text_change = Arc::new(text_change);
+        assert!(!panel_is_stale(&current, Some(&text_change)));
+
+        let mut step_change = (*text_change).clone();
+        step_change.revision = 13;
+        step_change.panel.motion = Some(Motion::MeasureLegHip);
+        let step_change = Arc::new(step_change);
+        assert!(panel_is_stale(&current, Some(&step_change)));
+        assert!(panel_is_stale(&current, None));
     }
 }

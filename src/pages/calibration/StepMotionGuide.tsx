@@ -1,4 +1,4 @@
-import { computed, effect, reduceMotion, signal, Text, View } from "nsh";
+import { computed, linkedSignal, reduceMotion, signal, Text, View } from "nsh";
 import { Viewport3D, type GuideMotion } from "../../components/Viewport3D";
 import type { Translate } from "../../store";
 import { Button } from "../../ui";
@@ -13,69 +13,103 @@ export interface StepMotionGuideProps {
   t: Translate;
 }
 
-const playbackMs = 4_800;
 let nextGuideRun = 0;
 
-function MotionPlayback(props: StepMotionGuideProps & { explicitReplay: boolean }) {
-  const run = props.views ? ++nextGuideRun : undefined;
-  const finished = signal(false);
-  const playing = computed<boolean>((previous: boolean | undefined) => previous !== false && !finished()
-    && !props.hold && props.motion !== "Stand" && (props.explicitReplay || !reduceMotion()));
-
-  effect(() => {
-    if (!playing()) return;
-    const finish = setTimeout(() => finished.set(true), playbackMs);
-    return () => clearTimeout(finish);
-  });
-
-  return (
-    <View
-      class={props.views ? "w-full min-w-0 flex-row gap-2" : "h-40 w-full min-w-0 max-w-96 self-center"}
-      accessible
-      role="image"
-      accessibilityLabel={props.label}
-      testID={`motion-guide-${playing() ? "playback" : "keyframes"}-${props.motion}`}
-    >
-      <If when={props.views} else={
-        <View class="h-full w-full overflow-hidden rounded-lg border border-border bg-viewport">
-          <Viewport3D t={props.t} class="w-full h-full" scene="skeleton" guideMotion={props.motion} guidePlaying={playing()} />
-        </View>
-      }>
-        {(views) => (
-          <Each of={views()} key={(view) => view.angle}>
-            {(view) => (
-              <View class="min-w-0 flex-1 gap-1">
-                <Text class="self-center font-medium text-foreground">{view().label}</Text>
-                <View class="w-full overflow-hidden rounded-lg border border-border bg-viewport" style={{ height: props.viewHeight }} testID={`guide-view-${view().angle}`}>
-                  <Viewport3D t={props.t} class="w-full h-full" scene="skeleton" guideMotion={props.motion}
-                    guideRun={run} guideView={view().angle} guidePlaying={playing()} />
-                </View>
-              </View>
-            )}
-          </Each>
-        )}
-      </If>
-    </View>
-  );
-}
-
 function MotionExample(props: StepMotionGuideProps) {
-  const replay = signal(0);
+  const reduced = computed(() => reduceMotion());
+  const runId = signal(++nextGuideRun);
+  // Under normal motion, loop smoothly from mount; under reduced motion, stay on the static keyframe until explicitly played.
+  const userPlaying = linkedSignal<boolean>(() => !reduced());
+  const playing = computed<boolean>(() => !props.hold && props.motion !== "Stand" && userPlaying());
+
+  function togglePlay() {
+    if (props.hold || props.motion === "Stand") return;
+    if (!userPlaying()) {
+      runId.set(++nextGuideRun);
+      userPlaying.set(true);
+    } else {
+      userPlaying.set(false);
+    }
+  }
+
+  function replay() {
+    if (props.hold || props.motion === "Stand") return;
+    runId.set(++nextGuideRun);
+    userPlaying.set(true);
+  }
+
+  const toggleLabel = () =>
+    props.t(playing() ? "widget-skeleton_visualizer-pause" : "widget-skeleton_visualizer-resume");
+
   return (
     <View class="min-w-0 gap-1">
-      <Each of={[replay()]} key={(run) => run}>
-        {(run) => <MotionPlayback {...props} explicitReplay={run() > 0} />}
-      </Each>
+      <View
+        class={props.views ? "w-full min-w-0 flex-row gap-2" : "h-40 w-full min-w-0 max-w-96 self-center"}
+        accessible
+        role="image"
+        accessibilityLabel={props.label}
+        testID={`motion-guide-${playing() ? "playback" : "keyframes"}-${props.motion}`}
+      >
+        <If when={props.views} else={(
+          <View class="h-full w-full overflow-hidden rounded-lg border border-border bg-viewport">
+            <Viewport3D
+              t={props.t}
+              class="w-full h-full"
+              scene="skeleton"
+              guideMotion={props.motion}
+              guideRun={runId()}
+              guideLoop
+              guidePlaying={playing()}
+            />
+          </View>
+        )}>
+          {(views) => (
+            <Each of={views()} key={(view) => view.angle}>
+              {(view) => (
+                <View class="min-w-0 flex-1 gap-1">
+                  <Text class="self-center font-medium text-foreground">{view().label}</Text>
+                  <View
+                    class="w-full overflow-hidden rounded-lg border border-border bg-viewport"
+                    style={{ height: props.viewHeight }}
+                    testID={`guide-view-${view().angle}`}
+                  >
+                    <Viewport3D
+                      t={props.t}
+                      class="w-full h-full"
+                      scene="skeleton"
+                      guideMotion={props.motion}
+                      guideRun={runId()}
+                      guideView={view().angle}
+                      guideLoop
+                      guidePlaying={playing()}
+                    />
+                  </View>
+                </View>
+              )}
+            </Each>
+          )}
+        </If>
+      </View>
       <If when={props.motion !== "Stand"}>
-        <Button
-          testID={`replay-motion-guide-${props.motion}`}
-          class="self-center"
-          size="sm"
-          variant="ghost"
-          label={props.t("step_mounting-replay")}
-          disabled={props.hold}
-          onPress={() => replay.update((run) => run + 1)}
-        />
+        <View class="flex-row items-center justify-center gap-1">
+          <Button
+            testID={`toggle-motion-guide-${props.motion}`}
+            size="sm"
+            variant="ghost"
+            icon={playing() ? "pause" : "play"}
+            label={toggleLabel()}
+            disabled={props.hold}
+            onPress={togglePlay}
+          />
+          <Button
+            testID={`replay-motion-guide-${props.motion}`}
+            size="sm"
+            variant="ghost"
+            label={props.t("step_mounting-replay")}
+            disabled={props.hold}
+            onPress={replay}
+          />
+        </View>
       </If>
     </View>
   );

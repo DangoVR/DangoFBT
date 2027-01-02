@@ -39,6 +39,14 @@ export type {
   SetMacroProportionsEvent,
 } from "./BodyProportionsScaledPage";
 export type { QuickMeasureEvaluation, QuickMeasureSample, QuickMeasureSampleResponse } from "./QuickLegMeasurePanel";
+export { ArmLengthMeasurePanel } from "./ArmLengthMeasurePanel";
+export type {
+  ArmLengthMeasurePanelProps,
+  ArmMeasureEvaluation,
+  ArmMeasureInspection,
+  ArmMeasureIssueCode,
+  MeasurementAssistantRequest,
+} from "./ArmLengthMeasurePanel";
 export { BodyProportionsManualPage } from "./BodyProportionsManualPage";
 export type { BodyProportionsManualPageProps, ProportionBone, ProportionGroup, ProportionMeasurement, ProportionsFileOptions, ProportionsFormat, ProportionsImportResult, ProportionsUpdate } from "./BodyProportionsManualPage";
 export { BodyProportionsAutoPage } from "./BodyProportionsAutoPage";

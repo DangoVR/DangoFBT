@@ -2,7 +2,9 @@
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod window;
 
-use super::{Action, Click, Panel, Update, app::App, body::BodyCheck};
+use super::{
+    Action, Click, Panel, Update, app::App, assistant::MeasurementAssistant, body::BodyCheck,
+};
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
@@ -46,6 +48,7 @@ const OVERLAY_LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
 #[derive(Debug)]
 pub(crate) struct Supervisor {
     body: Arc<Mutex<BodyCheck>>,
+    assistant: Arc<Mutex<MeasurementAssistant>>,
     preferences: Mutex<mpsc::Sender<OverlayPreferences>>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
@@ -64,6 +67,8 @@ impl Supervisor {
         let (preferences, updates) = mpsc::channel();
         let body = Arc::new(Mutex::new(BodyCheck::default()));
         let check = Arc::clone(&body);
+        let assistant = Arc::new(Mutex::new(MeasurementAssistant::default()));
+        let assist = Arc::clone(&assistant);
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
         let engine = server.handle();
@@ -73,11 +78,12 @@ impl Supervisor {
                 if !engine.wake_on_calibration_change(thread::current()) {
                     return;
                 }
-                supervise(&engine, &exe, &stopping, &updates, &check);
+                supervise(&engine, &exe, &stopping, &updates, &check, &assist);
             })
             .ok()?;
         Some(Self {
             body,
+            assistant,
             preferences: Mutex::new(preferences),
             stop,
             worker: Some(worker),
@@ -90,10 +96,39 @@ impl Supervisor {
         action: &str,
         options: serde_json::Value,
     ) -> serde_json::Value {
+        if matches!(action, "open" | "select") {
+            self.assistant.lock().expect("assistant lock").close();
+        }
         let result = self
             .body
             .lock()
             .expect("body check lock")
+            .request(engine, action, options);
+        if action != "read"
+            && let Some(worker) = &self.worker
+        {
+            worker.thread().unpark();
+        }
+        result
+    }
+
+    pub(crate) fn measurement_assistant(
+        &self,
+        engine: &EngineHandle,
+        action: &str,
+        options: serde_json::Value,
+    ) -> serde_json::Value {
+        if action == "open" {
+            let _ = self.body.lock().expect("body check lock").request(
+                engine,
+                "close",
+                serde_json::Value::Null,
+            );
+        }
+        let result = self
+            .assistant
+            .lock()
+            .expect("assistant lock")
             .request(engine, action, options);
         if action != "read"
             && let Some(worker) = &self.worker
@@ -310,6 +345,7 @@ fn supervise(
     stop: &AtomicBool,
     updates: &mpsc::Receiver<OverlayPreferences>,
     body: &Mutex<BodyCheck>,
+    assistant: &Mutex<MeasurementAssistant>,
 ) {
     let config = dangofbt_state::ConfigStore::new(engine.config_dir());
     let mut preferences = OverlayPreferences::load(&config);
@@ -328,6 +364,7 @@ fn supervise(
     let mut refresh_at = probe_at;
     let mut body_at = probe_at;
     let mut checking = false;
+    let mut assisting = false;
     let mut last = None;
     while !stop.load(Ordering::Acquire) {
         let mut changed = false;
@@ -346,8 +383,14 @@ fn supervise(
             changed = true;
             body_at = Instant::now();
         }
+        let assist_active = assistant.lock().expect("assistant lock").active_vr();
+        if assisting != assist_active {
+            assisting = assist_active;
+            changed = true;
+            body_at = Instant::now();
+        }
         let guide_closed = !restart && !preferences.dashboard && child.is_some() && app.standby();
-        let needed = checking || !guide_closed && app.needs_helper(engine);
+        let needed = checking || assisting || !guide_closed && app.needs_helper(engine);
         if restart || !needed && child.is_some() {
             runtime.stop_helper(&mut child);
             last = None;
@@ -391,6 +434,9 @@ fn supervise(
         if !runtime.can_launch(needed) {
             if checking {
                 body.lock().expect("body check lock").waiting();
+            }
+            if assisting {
+                assistant.lock().expect("assistant lock").waiting();
             }
             thread::park_timeout(probe_at.saturating_duration_since(Instant::now()));
             continue;
@@ -442,6 +488,22 @@ fn supervise(
                 {
                     app.advance(engine, previous, Some(click), now);
                     changed = true;
+                } else if assisting
+                    && app.standby()
+                    && message.update.as_ref().is_some_and(|u| {
+                        click.attempt == 0
+                            && (message.controls_revision.min(u.revision)..=u.revision)
+                                .contains(&click.revision)
+                            && u.panel.offers(click.action)
+                    })
+                    && assistant.lock().expect("assistant lock").handle_action(
+                        engine,
+                        click.action,
+                        now,
+                    )
+                {
+                    changed = true;
+                    body_at = now;
                 }
             })?;
             #[cfg(windows)]
@@ -449,10 +511,22 @@ fn supervise(
                 startup.rendered(first, process.render_deadline - REPORT_TIMEOUT);
             }
             while let Some(ev) = process.body_events.pop_front() {
-                let mut guard = body.lock().expect("body check lock");
-                match ev {
-                    BodyInputEvent::Mark(id) => guard.capture(id, now),
-                    BodyInputEvent::Tape { id, held } => guard.tape_trigger(id, held, now),
+                if assisting && app.standby() {
+                    if let BodyInputEvent::Mark(_) = ev
+                        && assistant
+                            .lock()
+                            .expect("assistant lock")
+                            .handle_trigger(engine, now)
+                    {
+                        changed = true;
+                        body_at = now;
+                    }
+                } else {
+                    let mut guard = body.lock().expect("body check lock");
+                    match ev {
+                        BodyInputEvent::Mark(id) => guard.capture(id, now),
+                        BodyInputEvent::Tape { id, held } => guard.tape_trigger(id, held, now),
+                    }
                 }
             }
             if !changed && app.due(now) {
@@ -466,6 +540,7 @@ fn supervise(
                 }
                 changed = true;
             }
+            app.set_notifications_suppressed(checking || assisting);
             if let Some((attempt, panel)) = app.refresh(
                 engine,
                 &preferences.locale,
@@ -473,7 +548,7 @@ fn supervise(
                 &mut last,
                 changed || now >= refresh_at,
             ) {
-                if !checking && !preferences.dashboard && app.standby() {
+                if !checking && !assisting && !preferences.dashboard && app.standby() {
                     return Ok(());
                 }
                 let keep_body = checking
@@ -482,7 +557,8 @@ fn supervise(
                         .update
                         .as_ref()
                         .is_some_and(|u| u.panel.body.is_some());
-                if !keep_body && message.set(attempt, panel) {
+                let keep_assistant = assisting && app.standby();
+                if !keep_body && !keep_assistant && message.set(attempt, panel) {
                     send_at = now;
                 }
                 refresh_at = now
@@ -492,7 +568,36 @@ fn supervise(
                         Duration::from_millis(200)
                     };
             }
-            if checking && now >= body_at {
+            if assisting && !app.standby() {
+                assistant.lock().expect("assistant lock").suspend_for_app();
+            } else if assisting
+                && app.standby()
+                && (message.update.is_none()
+                    || changed
+                    || (process.first_report.is_some() && now >= body_at))
+            {
+                if process.first_report.is_some() {
+                    body_at = now + BODY_INTERVAL;
+                }
+                if let Some(panel) = assistant.lock().expect("assistant lock").tick_panel(
+                    engine,
+                    &preferences.locale,
+                    app.placement(),
+                    now,
+                ) {
+                    if message.set(0, panel) {
+                        send_at = now;
+                    }
+                } else if message.set(
+                    0,
+                    Panel {
+                        surface: Surface::Idle,
+                        ..Panel::default()
+                    },
+                ) {
+                    send_at = now;
+                }
+            } else if checking && now >= body_at {
                 body_at = now + BODY_INTERVAL;
                 if process.first_report.is_some() && message.sample_body(engine, body, now) {
                     send_at = now;
@@ -507,6 +612,9 @@ fn supervise(
         if let Err(err) = result {
             if checking {
                 body.lock().expect("body check lock").waiting();
+            }
+            if assisting {
+                assistant.lock().expect("assistant lock").waiting();
             }
             #[cfg(not(windows))]
             let had_child = child.is_some();
@@ -541,10 +649,16 @@ fn supervise(
             message = Message::default();
             continue;
         }
-        if child.is_none() || !checking && !preferences.dashboard && app.standby() {
+        if child.is_none() || !checking && !assisting && !preferences.dashboard && app.standby() {
             continue;
         }
-        let poll = if checking { body_at } else { now + CLICK_POLL };
+        let poll = if (checking || assisting)
+            && child.as_ref().is_some_and(|p| p.first_report.is_some())
+        {
+            body_at
+        } else {
+            now + CLICK_POLL
+        };
         let wake = send_at.min(probe_at).min(refresh_at).min(poll);
         if !stop.load(Ordering::Acquire) {
             thread::park_timeout(wake.saturating_duration_since(Instant::now()));

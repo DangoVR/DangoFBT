@@ -138,10 +138,11 @@ fn encode(
             frame.encoder(),
         )
     } else {
-        gpu.encode_skeleton_to_view(
+        gpu.encode_skeleton_with_guide_to_view(
             scene.pose(),
             scene.height(),
             scene.style(),
+            scene.guide_frame(),
             scene.game_overlay(),
             scene.camera(),
             target,

@@ -153,6 +153,23 @@ pub fn body_check(action: &str, options: serde_json::Value) -> serde_json::Value
     serde_json::json!({"state": "unavailable"})
 }
 
+/// Controls SteamVR guidance panel and 3D room-space markers for quick leg / arm measurement.
+#[must_use]
+pub fn measurement_assistant(action: &str, options: serde_json::Value) -> serde_json::Value {
+    if let Some(ServerState::Running {
+        server,
+        overlay: Some(overlay),
+        ..
+    }) = SERVER
+        .lock()
+        .expect("runtime server lock poisoned")
+        .as_ref()
+    {
+        return overlay.measurement_assistant(&server.handle(), action, options);
+    }
+    serde_json::json!({"state": "unavailable"})
+}
+
 fn start_state() -> ServerState {
     match start() {
         Ok(server) => {

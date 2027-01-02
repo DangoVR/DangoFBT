@@ -16,6 +16,7 @@ pub(super) struct App {
     notifications: Notifications,
     dashboard: bool,
     guide: bool,
+    notifications_suppressed: bool,
     session: Option<Session>,
     was_running: bool,
 }
@@ -27,9 +28,14 @@ impl App {
             notifications: Notifications::default(),
             dashboard: true,
             guide: true,
+            notifications_suppressed: false,
             session: None,
             was_running: false,
         }
+    }
+
+    pub(super) fn set_notifications_suppressed(&mut self, suppressed: bool) {
+        self.notifications_suppressed = suppressed;
     }
 
     pub(super) fn set_features(&mut self, prefs: &OverlayPreferences) {
@@ -55,6 +61,10 @@ impl App {
 
     fn starting(status: &CalibrationStatusSnapshot) -> bool {
         guidance::active(status) || Measurement::starting(status).is_some()
+    }
+
+    pub(super) const fn placement(&self) -> dangofbt_overlay::Placement {
+        self.display.placement()
     }
 
     pub(super) fn standby(&self) -> bool {
@@ -134,10 +144,11 @@ impl App {
     }
 
     fn idle(&mut self, engine: &EngineHandle, locale: &str, now: Instant, busy: bool) -> Panel {
+        let suppressed = busy || self.notifications_suppressed;
         if self.dashboard
             && let Some(alert) =
                 self.notifications
-                    .update(&engine.overview_snapshot(), locale, now, !busy)
+                    .update(&engine.overview_snapshot(), locale, now, !suppressed)
         {
             return self
                 .display

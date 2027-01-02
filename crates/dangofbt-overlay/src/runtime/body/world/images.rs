@@ -1,22 +1,41 @@
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::IDXGIDevice3;
+use windows::core::Interface;
 
 use super::{WorldTexture, artwork};
 
 pub(super) struct WorldImages {
-    device: ID3D11Device,
-    context: ID3D11DeviceContext,
     images: Vec<(&'static WorldTexture, ID3D11Texture2D)>,
     tape_label: Option<(i32, ID3D11Texture2D)>,
+    context: ID3D11DeviceContext,
+    device: ID3D11Device,
+}
+
+impl Drop for WorldImages {
+    fn drop(&mut self) {
+        self.images.clear();
+        self.tape_label = None;
+        // SAFETY: Only this standing overlay cache uses this context; flush deferred
+        // texture destruction and trim DXGI memory before releasing the device.
+        unsafe {
+            self.context.ClearState();
+            self.context.Flush();
+        }
+        if let Ok(dxgi) = self.device.cast::<IDXGIDevice3>() {
+            // SAFETY: Context is cleared and flushed with no active textures bound.
+            unsafe { dxgi.Trim() };
+        }
+    }
 }
 
 impl WorldImages {
     pub(super) fn new(device: ID3D11Device, context: ID3D11DeviceContext) -> Self {
         Self {
-            device,
-            context,
             images: Vec::new(),
             tape_label: None,
+            context,
+            device,
         }
     }
 
@@ -36,6 +55,7 @@ impl WorldImages {
         if let Some((cached, texture)) = self.tape_label.as_mut() {
             // SAFETY: `texture` has exact TAPE_LABEL_WIDTH x TAPE_LABEL_HEIGHT RGBA8 dimensions
             // and `img.rgba` holds tightly packed rows matching `img.width * 4`.
+            // Flush commits the copy before OpenVR samples the texture on its own device.
             unsafe {
                 self.context.UpdateSubresource(
                     &*texture,
@@ -45,6 +65,7 @@ impl WorldImages {
                     img.width * 4,
                     0,
                 );
+                self.context.Flush();
             }
             *cached = mm;
         } else {

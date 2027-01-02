@@ -12,6 +12,7 @@ import type {
 } from "./BodyProportionsManualPage";
 import type { EyeHeightSource, HeightCalibrationState, MacroProportions, SaveHeightEvent, SetMacroProportionsEvent } from "./BodyProportionsScaledPage";
 import type { QuickMeasureEvaluation, QuickMeasureSample, QuickMeasureSampleResponse } from "./QuickLegMeasurePanel";
+import type { ArmMeasureEvaluation, ArmMeasureInspection } from "./ArmLengthMeasurePanel";
 import { isStepApplied, type StepIssue, type StepMotion, type StepMountingState } from "./StepMountingPage";
 import type { MountingAvailability } from "./CalibrationLayout";
 
@@ -143,6 +144,8 @@ export interface NativeProportionsAdapter {
     knee: readonly QuickMeasureSample[],
     hip: readonly QuickMeasureSample[],
   ): unknown;
+  inspectArmLength?(): unknown;
+  evaluateArmLengthMeasure?(samples: readonly number[]): unknown;
   importProportions?(json: string, epoch: number): unknown;
   setBoneProportions(updates: Readonly<Record<string, number>>, resetToDefaults: boolean, epoch: number): unknown;
   cancelHeightCalibration(): unknown;
@@ -174,6 +177,8 @@ export interface LiveProportionsHandle {
     knee: readonly QuickMeasureSample[],
     hip: readonly QuickMeasureSample[],
   ) => Promise<QuickMeasureEvaluation>;
+  onInspectArmLength?: () => Promise<ArmMeasureInspection>;
+  onEvaluateArmLength?: (samples: readonly number[]) => Promise<ArmMeasureEvaluation>;
   skeletonStandingHeightMetres: () => number | null;
   customProportions: () => boolean;
   armFromControllersAvailable: () => boolean;
@@ -516,6 +521,12 @@ export function resolveProportionUpdate(
 ): Record<string, number> {
   if (update.kind === "armFromControllers") {
     return { __FROM_CONTROLLERS__: 1 };
+  }
+  if (update.kind === "armLengths") {
+    return {
+      ...resolveProportionUpdate(measurements, { kind: "length", bone: "UPPER_ARM", metres: update.upperArmMetres }),
+      ...resolveProportionUpdate(measurements, { kind: "length", bone: "LOWER_ARM", metres: update.lowerArmMetres }),
+    };
   }
   if (update.kind === "measuredHeights") {
     return {
@@ -879,6 +890,20 @@ export function createLiveProportionsAdapter(adapter: NativeProportionsAdapter):
       ? async (floor, knee, hip) => {
           const raw = await adapter.evaluateQuickLegMeasure!(floor, knee, hip);
           return raw as QuickMeasureEvaluation;
+        }
+      : undefined,
+
+    onInspectArmLength: adapter.inspectArmLength
+      ? async () => {
+          const raw = await adapter.inspectArmLength!();
+          return raw as ArmMeasureInspection;
+        }
+      : undefined,
+
+    onEvaluateArmLength: adapter.evaluateArmLengthMeasure
+      ? async (samples) => {
+          const raw = await adapter.evaluateArmLengthMeasure!(samples);
+          return raw as ArmMeasureEvaluation;
         }
       : undefined,
 

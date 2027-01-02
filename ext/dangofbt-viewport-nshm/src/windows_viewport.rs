@@ -170,12 +170,13 @@ impl Presenter {
                 .imu(geometry, &imu, imu.model_kind, camera, target);
             (projection, imu.floor())
         } else {
-            self.buffers.skeleton(
+            self.buffers.skeleton_with_guide(
                 geometry,
                 scene.pose(),
                 scene.height(),
                 scene.style(),
                 camera.position(),
+                scene.guide_frame(),
             );
             for overlay in scene.game_overlay() {
                 self.buffers.game_overlay(overlay, camera, target);

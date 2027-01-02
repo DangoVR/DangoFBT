@@ -41,6 +41,15 @@ impl OverlayController for Supervisor {
     fn body_check(&self, engine: &EngineHandle, action: &str, options: JsonValue) -> JsonValue {
         Supervisor::body_check(self, engine, action, options)
     }
+
+    fn measurement_assistant(
+        &self,
+        engine: &EngineHandle,
+        action: &str,
+        options: JsonValue,
+    ) -> JsonValue {
+        Supervisor::measurement_assistant(self, engine, action, options)
+    }
 }
 
 struct DesktopOverlayHooks;

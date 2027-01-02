@@ -28,6 +28,7 @@ import { CalibrationError, createCalibrationAction, goBack, goNext, type Calibra
 import { ProportionsWorkspaceBar } from "./ProportionsWorkspaceBar";
 import type { PhysicalTarget, SymptomTarget } from "./ProportionsGuideSheetOrDialog";
 import { QuickLegMeasurePanel, type QuickMeasureEvaluation, type QuickMeasureSample, type QuickMeasureSampleResponse } from "./QuickLegMeasurePanel";
+import { ArmLengthMeasurePanel, type ArmMeasureEvaluation, type ArmMeasureInspection, type MeasurementAssistantRequest } from "./ArmLengthMeasurePanel";
 
 export interface HeightCalibrationState {
   readonly status: "None" | "RecordingFloor" | "WaitingForControllerPitch" | "WaitingForRise"
@@ -89,6 +90,12 @@ export interface BodyProportionsScaledPageProps extends CalibrationPageProps {
     knee: readonly QuickMeasureSample[],
     hip: readonly QuickMeasureSample[],
   ) => Promise<QuickMeasureEvaluation>;
+  onInspectArmLength?: () => Promise<ArmMeasureInspection>;
+  onEvaluateArmLength?: (samples: readonly number[]) => Promise<ArmMeasureEvaluation>;
+  vrGuidanceAvailable?: boolean;
+  vrGuidanceDefault?: boolean;
+  onMeasurementAssistant?: MeasurementAssistantRequest;
+  onRefreshProportions?: () => void;
   onResetDefaults?: (event: { epoch: ProfileEpoch | null }) => void | Promise<void>;
   heightCalibration?: HeightCalibrationState | null;
   heightCalibrationAvailable?: boolean;
@@ -167,6 +174,9 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   const quickMeasureOpen = signal(false);
   const quickMeasureBusy = signal(false);
   const quickMeasureAppliedEpoch = signal<ProfileEpoch | null>(null);
+  const armMeasureOpen = signal(false);
+  const armMeasureBusy = signal(false);
+  const armMeasureAppliedEpoch = signal<ProfileEpoch | null>(null);
   const previewCollapsedCompact = signal(false);
   const hipDraft = signal<{ epoch: ProfileEpoch | null; value: number } | null>(null);
   const kneeDraft = signal<{ epoch: ProfileEpoch | null; value: number } | null>(null);
@@ -235,15 +245,15 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   const canAdoptSkeletonEye = () => skeletonEye() >= minEyeHeight && skeletonEye() <= maxEyeHeight;
 
   const fullResetCountdown = createResetCountdown<"Full">();
-  const armsCountdown = createResetCountdown<"Arms">();
   const busy = () => !!phase() || action.busy() || fullResetPending();
-  const parentLocked = () => busy() || !!fullResetCountdown.counting() || !!armsCountdown.counting();
-  const locked = () => parentLocked() || quickMeasureBusy();
+  const parentLocked = () => busy() || !!fullResetCountdown.counting();
+  const locked = () => parentLocked() || quickMeasureBusy() || armMeasureBusy();
   props.bindNextEnabled?.(() => !locked());
   const devicesReady = () => props.heightCalibrationAvailable ?? props.armFromControllersAvailable ?? false;
   const quickMeasureReady = () => props.quickMeasureAvailable ?? false;
   const isStandalone = () => props.alonePage ?? !props.onNext;
   const quickMeasureApplied = () => quickMeasureAppliedEpoch() !== null && quickMeasureAppliedEpoch() === props.store.profileEpoch();
+  const armMeasureApplied = () => armMeasureAppliedEpoch() !== null && armMeasureAppliedEpoch() === props.store.profileEpoch();
   const quickMeasureSessionKey = () => {
     const m = props.macroProportions;
     return `${props.store.profileEpoch() ?? "none"}:${skeletonEye().toFixed(4)}:${m?.hipMinMetres.toFixed(4) ?? ""}:${m?.hipMaxMetres.toFixed(4) ?? ""}`;
@@ -354,7 +364,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
 
   function commitMacro(patch: { hipHeightMetres?: number; kneeHeightMetres?: number }, gestureEpoch: ProfileEpoch | null) {
     const save = props.onSetMacroProportions;
-    if (!save || locked() || gestureEpoch !== props.store.profileEpoch()) return;
+    if (!save || locked() || gestureEpoch === null || gestureEpoch !== props.store.profileEpoch()) return;
     void action.run(
       () => save({ ...patch, epoch: gestureEpoch }),
       t("calibration-proportions-save_error"),
@@ -363,7 +373,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
 
   function commitHipsWidth(metres: number, gestureEpoch: ProfileEpoch | null) {
     const save = props.onChangeProportions;
-    if (!save || locked() || gestureEpoch !== props.store.profileEpoch()) return;
+    if (!save || locked() || gestureEpoch === null || gestureEpoch !== props.store.profileEpoch()) return;
     void action.run(
       () => save({ update: { kind: "length", bone: "HIPS_WIDTH", metres }, epoch: gestureEpoch }),
       t("calibration-proportions-save_error"),
@@ -382,7 +392,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   }
 
   async function executeFullReset() {
-    if (busy() || armsCountdown.counting()) return;
+    if (busy()) return;
     fullResetPending.set(true);
     try {
       await props.store.requestReset({ kind: "Full" });
@@ -394,7 +404,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   }
 
   function runFullReset() {
-    if (busy() || armsCountdown.counting() || quickMeasureBusy()) return;
+    if (busy() || quickMeasureBusy() || armMeasureBusy()) return;
     action.error.set(null);
     fullResetCountdown.start(
       "Full",
@@ -404,24 +414,26 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
     );
   }
 
-  function runArmsFromControllers() {
-    const save = props.onChangeProportions;
-    if (!save || busy() || fullResetCountdown.counting() || quickMeasureBusy()) return;
-    if (!armsCountdown.counting() && props.armFromControllersAvailable === false) return;
-    const epoch = props.store.profileEpoch();
-    action.error.set(null);
-    armsCountdown.start(
-      "Arms",
-      resolveCountdownDelayMs(),
-      () => {
-        if (phase() || props.armFromControllersAvailable === false) return;
-        void action.run(
-          () => save({ update: { kind: "armFromControllers" }, epoch }),
-          t("calibration-proportions-save_error"),
-        );
-      },
-      { audio: props.audio, soundType: "mounting" },
-    );
+  function toggleQuickMeasure() {
+    animatePane();
+    quickMeasureAppliedEpoch.set(null);
+    const opening = !quickMeasureOpen();
+    if (opening && armMeasureOpen()) {
+      armMeasureBusy.set(false);
+      armMeasureOpen.set(false);
+    }
+    quickMeasureOpen.set(opening);
+  }
+
+  function toggleArmMeasure() {
+    animatePane();
+    armMeasureAppliedEpoch.set(null);
+    const opening = !armMeasureOpen();
+    if (opening && quickMeasureOpen()) {
+      quickMeasureBusy.set(false);
+      quickMeasureOpen.set(false);
+    }
+    armMeasureOpen.set(opening);
   }
 
   const bigDelta = () => (unit() === "metric" ? 0.1 : 12 * metrePerInch);
@@ -514,7 +526,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
       accessibilityLabel={t("reset-full")}
       label={fullResetCountdown.counting() ? `${fullResetCountdown.counting()!.secondsLeft}s` : t("reset-full")}
       busy={fullResetPending()}
-      disabled={busy() || !!armsCountdown.counting() || quickMeasureBusy()}
+      disabled={busy() || quickMeasureBusy() || armMeasureBusy()}
       onPress={runFullReset}
     />
   );
@@ -695,7 +707,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                               max={macro().hipMaxMetres}
                               step={0.005}
                               value={hipValue()}
-                              disabled={!props.onSetMacroProportions || locked() || macro().hipMaxMetres <= macro().hipMinMetres + 1e-4}
+                              disabled={!props.onSetMacroProportions || locked() || props.store.profileEpoch() === null || macro().hipMaxMetres <= macro().hipMinMetres + 1e-4}
                               onChange={({ value }) => {
                                 const prev = hipDraft();
                                 hipDraft.set({
@@ -731,7 +743,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                               max={macro().kneeMaxMetres}
                               step={0.005}
                               value={kneeValue()}
-                              disabled={!props.onSetMacroProportions || locked() || macro().kneeMaxMetres <= macro().kneeMinMetres + 1e-4}
+                              disabled={!props.onSetMacroProportions || locked() || props.store.profileEpoch() === null || macro().kneeMaxMetres <= macro().kneeMinMetres + 1e-4}
                               onChange={({ value }) => {
                                 const prev = kneeDraft();
                                 kneeDraft.set({
@@ -771,7 +783,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                             max={range().max}
                             step={0.005}
                             value={hipsWidthValue()}
-                            disabled={!props.onChangeProportions || locked() || range().max <= range().min + 1e-4}
+                            disabled={!props.onChangeProportions || locked() || props.store.profileEpoch() === null || range().max <= range().min + 1e-4}
                             onChange={({ value }) => {
                               const prev = hipsWidthDraft();
                               hipsWidthDraft.set({
@@ -815,11 +827,7 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                         icon="ruler"
                         label={t("calibration-quick_measure-open")}
                         disabled={(!quickMeasureOpen() && !quickMeasureReady()) || locked()}
-                        onPress={() => {
-                          animatePane();
-                          quickMeasureAppliedEpoch.set(null);
-                          quickMeasureOpen.update((v) => !v);
-                        }}
+                        onPress={toggleQuickMeasure}
                       />
                     </View>
                   </If>
@@ -848,15 +856,11 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                     <Button
                       testID="scaled-arms-from-controllers"
                       size="sm"
-                      variant={armsCountdown.counting() ? "primary" : "secondary"}
-                      icon={armsCountdown.counting() ? undefined : "controller"}
-                      class={`rounded-lg pointer-coarse:min-h-12 ${armsCountdown.counting() ? "border border-ring" : ""}`.trim()}
+                      variant={armMeasureOpen() ? "primary" : "secondary"}
+                      icon="controller"
+                      class="rounded-lg pointer-coarse:min-h-12"
                       accessibilityLabel={t("onboarding-manual_proportions-arms_from_controllers")}
-                      label={
-                        armsCountdown.counting()
-                          ? `${armsCountdown.counting()!.secondsLeft}s`
-                          : t("onboarding-manual_proportions-arms_from_controllers")
-                      }
+                      label={t("onboarding-manual_proportions-arms_from_controllers")}
                       tooltip={(
                         <Tooltip
                           label={t(
@@ -866,8 +870,8 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                           )}
                         />
                       )}
-                      disabled={busy() || !!fullResetCountdown.counting() || quickMeasureBusy() || (!armsCountdown.counting() && props.armFromControllersAvailable === false)}
-                      onPress={runArmsFromControllers}
+                      disabled={locked() || (!armMeasureOpen() && props.armFromControllersAvailable === false)}
+                      onPress={toggleArmMeasure}
                     />
                   </View>
                 </If>
@@ -885,6 +889,13 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                         locked={parentLocked()}
                         delayMs={resolveCountdownDelayMs}
                         audio={props.audio}
+                        vrGuidanceAvailable={props.vrGuidanceAvailable}
+                        vrGuidanceDefault={props.vrGuidanceDefault}
+                        onMeasurementAssistant={props.onMeasurementAssistant}
+                        onVrApplied={(epoch) => {
+                          quickMeasureAppliedEpoch.set(epoch);
+                          props.onRefreshProportions?.();
+                        }}
                         onActiveChange={(active) => quickMeasureBusy.set(active)}
                         onSample={props.onSampleControllerHeight!}
                         onPollTilt={props.onPollControllerTilt}
@@ -903,9 +914,61 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                   }}
                 </Each>
               </If>
+              <If when={armMeasureOpen() && props.onChangeProportions}>
+                <Each of={[props.store.profileEpoch() ?? -1]} key={(key) => key}>
+                  {() => {
+                    const capturedEpoch = props.store.profileEpoch();
+                    return (
+                      <ArmLengthMeasurePanel
+                        t={t}
+                        epoch={capturedEpoch}
+                        currentEpoch={() => props.store.profileEpoch()}
+                        available={props.armFromControllersAvailable !== false}
+                        locked={parentLocked()}
+                        delayMs={resolveCountdownDelayMs}
+                        audio={props.audio}
+                        vrGuidanceAvailable={props.vrGuidanceAvailable}
+                        vrGuidanceDefault={props.vrGuidanceDefault}
+                        onMeasurementAssistant={props.onMeasurementAssistant}
+                        onVrApplied={(epoch) => {
+                          armMeasureAppliedEpoch.set(epoch);
+                          props.onRefreshProportions?.();
+                        }}
+                        onActiveChange={(active) => armMeasureBusy.set(active)}
+                        onInspect={props.onInspectArmLength}
+                        onEvaluate={props.onEvaluateArmLength}
+                        onApply={async ({ upperArmMetres, lowerArmMetres, epoch }) => {
+                          await props.onChangeProportions!({
+                            update: { kind: "armLengths", upperArmMetres, lowerArmMetres },
+                            epoch,
+                          });
+                          armMeasureAppliedEpoch.set(epoch);
+                        }}
+                        onLegacyApply={async (epoch) => {
+                          await props.onChangeProportions!({
+                            update: { kind: "armFromControllers" },
+                            epoch,
+                          });
+                          armMeasureAppliedEpoch.set(epoch);
+                        }}
+                        onClose={() => {
+                          animatePane();
+                          armMeasureBusy.set(false);
+                          armMeasureOpen.set(false);
+                        }}
+                      />
+                    );
+                  }}
+                </Each>
+              </If>
               <If when={quickMeasureApplied()}>
                 <Text testID="quick-measure-applied" accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-success">
                   {t("calibration-quick_measure-applied")}
+                </Text>
+              </If>
+              <If when={armMeasureApplied()}>
+                <Text testID="arm-measure-applied" accessibilityLiveRegion="polite" class="text-(length:--type-xs) text-success">
+                  {t("calibration-arm_measure-applied")}
                 </Text>
               </If>
             </View>

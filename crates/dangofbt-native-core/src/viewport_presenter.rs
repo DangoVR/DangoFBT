@@ -8,7 +8,7 @@ use dangofbt_host::EngineHandle;
 use dangofbt_state::TrackerSummary;
 use dangofbt_viewport::camera::{GuideView, OrbitCamera};
 pub use dangofbt_viewport::frame::{ViewportMemoryBudget, ViewportRenderPath, ViewportTargetSpec};
-use dangofbt_viewport::guide::GuideMotion;
+use dangofbt_viewport::guide::{GuideFrame, GuideMotion};
 use dangofbt_viewport::{CameraPreset, SkeletonStyle, StagedSkeletonPose, TrackerMount};
 
 const POSE_INTERVAL: Duration = Duration::from_millis(25);
@@ -134,6 +134,7 @@ pub struct ViewportPresenter {
     last_refresh: Option<Instant>,
     staged: Option<StagedSkeletonPose>,
     guide: Option<GuideMotion>,
+    guide_frame: Option<GuideFrame>,
     guide_view: GuideView,
     guide_run: Option<u64>,
     shared_run: Option<Arc<GuideRun>>,
@@ -170,9 +171,16 @@ impl ViewportPresenter {
             return false;
         }
         self.guide = motion;
+        self.guide_frame = None;
         self.staged = None;
         self.reset_guide_clock();
         true
+    }
+
+    /// Returns the active guide frame metadata for highlighting and procedural 3D cues.
+    #[must_use]
+    pub const fn guide_frame(&self) -> Option<GuideFrame> {
+        self.guide_frame
     }
 
     /// Selects the framing angle for calibration guide clips (`"front"`, `"side"`, `"feet"`, or three-quarter).
@@ -193,7 +201,7 @@ impl ViewportPresenter {
     /// Returns the orbit camera configured for the active calibration guide view.
     #[must_use]
     pub fn guide_camera(&self) -> OrbitCamera {
-        OrbitCamera::new_guide(self.guide_view)
+        OrbitCamera::new_guide_for_motion(self.guide_view, self.guide)
     }
 
     /// Joins sibling guide viewports onto one shared start timestamp when `id` is positive.
@@ -272,21 +280,25 @@ impl ViewportPresenter {
             return false;
         }
         let last = self.last_refresh.replace(now);
-        let phase = if !self.guide_playing {
-            motion.key_phase()
+        let frame = if !self.guide_playing {
+            GuideFrame::keyframe(motion)
         } else if let Some(elapsed) = &mut self.loop_elapsed {
-            if let Some(last) = last {
-                *elapsed += now.saturating_duration_since(last);
-            }
-            let seconds = elapsed.as_secs_f64();
-            if motion == GuideMotion::Step {
-                // Hold the landing for 0.4 s, then cut to the start without walking backward.
-                ((seconds % 2.6) / 2.2).min(1.0) as f32
-            } else {
-                // Pose clips hold from 0.42 onward. Mirror the descent to stand back up.
-                let t = (seconds % 3.6 / 3.6) as f32;
-                t.min(1.0 - t)
-            }
+            let seconds = match self.guide_run {
+                Some(id) => {
+                    let start = self
+                        .shared_run
+                        .get_or_insert_with(|| GuideRun::join(id, motion, now))
+                        .start;
+                    now.saturating_duration_since(start).as_secs_f64()
+                }
+                None => {
+                    if let Some(last) = last {
+                        *elapsed += now.saturating_duration_since(last);
+                    }
+                    elapsed.as_secs_f64()
+                }
+            };
+            GuideFrame::animated(motion, seconds)
         } else {
             let start = match self.guide_run {
                 Some(id) => {
@@ -296,16 +308,20 @@ impl ViewportPresenter {
                 }
                 None => *self.guide_started.get_or_insert(now),
             };
-            (now.saturating_duration_since(start).as_secs_f32() / 4.8).min(1.0)
+            let duration = motion.loop_duration_secs().max(0.1) as f32;
+            let phase = (now.saturating_duration_since(start).as_secs_f32() / duration).min(1.0);
+            GuideFrame::at(motion, phase)
         };
-        let next = motion.sample(phase);
-        if self
+        let next = motion.sample(frame.phase);
+        let cue_changed = self.guide_frame != Some(frame);
+        let pose_unchanged = self
             .staged
             .as_ref()
-            .is_some_and(|pose| pose.visually_matches(&next))
-        {
+            .is_some_and(|pose| pose.visually_matches(&next));
+        if pose_unchanged && !cue_changed {
             return false;
         }
+        self.guide_frame = Some(frame);
         self.staged = Some(next);
         true
     }
@@ -655,7 +671,7 @@ mod tests {
         assert!(presenter.refresh_guide(now + Duration::from_secs(2)));
         let start = *presenter.staged_pose(generation).unwrap();
         assert!(!start.visually_matches(&peak));
-        assert!(presenter.refresh_guide(now + Duration::from_millis(3200)));
+        assert!(presenter.refresh_guide(now + Duration::from_millis(2700)));
         assert!(
             presenter
                 .staged_pose(generation)

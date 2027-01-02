@@ -613,3 +613,52 @@ fn export_stereo(variable: &str, pixel: impl Fn(f32, i32, i32) -> Option<[u8; 3]
         image.save_png(path).unwrap();
     }
 }
+
+#[test]
+fn allow_with_panel_renders_markers_and_blocks_trigger_when_ray_hits_panel() {
+    let mut panel = Panel {
+        surface: Surface::Centered,
+        body: Some(BodyFrame {
+            sample: 99,
+            hand: 1,
+            probe: Some([100, 500, -100]),
+            allow_with_panel: true,
+            any_hand_trigger: true,
+            ..BodyFrame::default()
+        }),
+        ..Panel::default()
+    };
+    assert!(active(&panel, false, Duration::from_millis(50)).is_some());
+    assert!(active(&panel, true, Duration::from_millis(50)).is_none());
+    panel.body.as_mut().unwrap().allow_with_panel = false;
+    assert!(active(&panel, false, Duration::from_millis(50)).is_none());
+
+    let frame = BodyFrame {
+        sample: 99,
+        hand: 1,
+        probe: Some([100, 500, -100]),
+        allow_with_panel: true,
+        any_hand_trigger: true,
+        ..BodyFrame::default()
+    };
+    let mut marker = Marker::default();
+    // Aiming at the panel suppresses room-space trigger sampling on that hand.
+    assert_eq!(
+        marker.mark_with_hits(&frame, [false, true], |_| Some(false)),
+        None
+    );
+    assert_eq!(
+        marker.mark_with_hits(&frame, [false, true], |h| Some(h == 1)),
+        None
+    );
+    // Once aimed away from the panel, release -> pull triggers cleanly on either hand.
+    assert_eq!(
+        marker.mark_with_hits(&frame, [false, false], |_| Some(false)),
+        None
+    );
+    let (hand, event) = marker
+        .mark_with_hits(&frame, [false, false], |h| Some(h == 0))
+        .unwrap();
+    assert_eq!(hand, 0);
+    assert_eq!(event, ClientEvent::BodyMark { body_mark: 99 });
+}

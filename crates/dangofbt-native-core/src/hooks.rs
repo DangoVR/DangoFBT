@@ -20,6 +20,17 @@ pub trait OverlayController: Send + Sync {
         action: &str,
         options: serde_json::Value,
     ) -> serde_json::Value;
+
+    /// Controls synchronized SteamVR guidance panel + 3D room markers for quick leg / arm measurement.
+    fn measurement_assistant(
+        &self,
+        engine: &EngineHandle,
+        action: &str,
+        options: serde_json::Value,
+    ) -> serde_json::Value {
+        let _ = (engine, action, options);
+        serde_json::json!({"state": "unavailable"})
+    }
 }
 
 /// Overlay supervisor factory registered once by `ext/dangofbt-steamvr-nshm` on Windows/Linux.

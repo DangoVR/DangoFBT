@@ -45,6 +45,10 @@ pub enum Motion {
     Heels,
     Arms,
     Lean,
+    MeasureLegFloor,
+    MeasureLegKnee,
+    MeasureLegHip,
+    MeasureArms,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +112,31 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProbeStatus {
+    #[default]
+    Neutral,
+    Ok,
+    Warn,
+    Error,
+}
+
+impl ProbeStatus {
+    fn is_neutral(&self) -> bool {
+        *self == Self::Neutral
+    }
+}
+
+/// Floor-parallel world-space reference ring (millimeters in standing room space).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldRing {
+    pub center: [i32; 3],
+    pub radius_mm: i32,
+    #[serde(default)]
+    pub status: ProbeStatus,
+}
+
 /// Room positions in millimeters. Hand 0 is left, 1 is right.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BodyFrame {
@@ -122,6 +151,12 @@ pub struct BodyFrame {
     pub measured: Vec<[i32; 3]>,
     pub target: Option<[i32; 3]>,
     pub probe: Option<[i32; 3]>,
+    #[serde(default, skip_serializing_if = "ProbeStatus::is_neutral")]
+    pub probe_status: ProbeStatus,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_probes: Vec<[i32; 3]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rings: Vec<WorldRing>,
     pub mark: Option<[i32; 3]>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub tape_mode: bool,
@@ -129,6 +164,10 @@ pub struct BodyFrame {
     pub tape: Option<[[i32; 3]; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tape_mm: Option<i32>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_with_panel: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub any_hand_trigger: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -9,8 +9,10 @@ use dangofbt_domain::{
 use dangofbt_host::LogLevel;
 use dangofbt_native_core::ui_prefs::BONE_DISPLAY_ORDER;
 use dangofbt_solver::{
-    QUICK_MEASURE_MAX_TILT_DEG, QUICK_MEASURE_WARN_TILT_DEG, QuickMeasureError, QuickMeasureSample,
-    evaluate_quick_leg_measure, quick_measure_tilt_deg,
+    ArmMeasureError, ArmMeasureIssue, ArmMeasureMode, QUICK_MEASURE_MAX_TILT_DEG,
+    QUICK_MEASURE_WARN_TILT_DEG, QuickMeasureError, QuickMeasureSample,
+    evaluate_arm_length_samples, evaluate_quick_leg_measure, inspect_arm_length_from_pose,
+    quick_measure_tilt_deg,
 };
 use dangofbt_state::{BodyProportionsFormat, export_body_proportions};
 use nsh_core::JsonValue;
@@ -503,6 +505,126 @@ impl DangoFbtEngineSession {
                     wire_object([("ok", false.into()), ("error", "invalid".into())])
                 }
             }),
+        }
+    }
+
+    pub(super) fn inspect_arm_length_impl(&self) -> Result<JsonValue, String> {
+        let snapshot = self.config_snapshot()?;
+        let props = snapshot.user().skeleton_proportions();
+        let overview = self.overview.borrow();
+        let Some(engine) = overview.bridge.engine() else {
+            return Ok(wire_object([
+                ("available", false.into()),
+                ("ready", false.into()),
+                ("issue", "tracking_unavailable".into()),
+                ("mode", "none".into()),
+                ("currentUpperMetres", json!(props.upper_arm)),
+                ("currentLowerMetres", json!(props.lower_arm)),
+            ]));
+        };
+        if engine
+            .latest_pose_age()
+            .is_none_or(|age| age >= Duration::from_millis(500))
+        {
+            return Ok(wire_object([
+                ("available", false.into()),
+                ("ready", false.into()),
+                ("issue", "tracking_unavailable".into()),
+                ("mode", "none".into()),
+                ("currentUpperMetres", json!(props.upper_arm)),
+                ("currentLowerMetres", json!(props.lower_arm)),
+            ]));
+        }
+        let inspected = engine.with_latest_pose_and_fallback(|pair| {
+            let (pose, meta) = pair?;
+            Some(inspect_arm_length_from_pose(pose, meta, &props))
+        });
+        let Some(res) = inspected else {
+            return Ok(wire_object([
+                ("available", false.into()),
+                ("ready", false.into()),
+                ("issue", "tracking_unavailable".into()),
+                ("mode", "none".into()),
+                ("currentUpperMetres", json!(props.upper_arm)),
+                ("currentLowerMetres", json!(props.lower_arm)),
+            ]));
+        };
+        let mode = match res.mode {
+            ArmMeasureMode::None => "none",
+            ArmMeasureMode::Left => "left",
+            ArmMeasureMode::Right => "right",
+            ArmMeasureMode::Both => "both",
+        };
+        let issue = res.issue.map(|i| match i {
+            ArmMeasureIssue::NoHead => "no_head",
+            ArmMeasureIssue::NoController => "no_controller",
+            ArmMeasureIssue::HeadTilted => "head_tilted",
+            ArmMeasureIssue::Crossed => "crossed",
+            ArmMeasureIssue::NotOutward => "not_outward",
+            ArmMeasureIssue::Asymmetric => "asymmetric",
+            ArmMeasureIssue::OutOfRange => "out_of_range",
+            ArmMeasureIssue::HandsOffLevel => "hands_off_level",
+        });
+        Ok(wire_object([
+            ("available", res.available.into()),
+            ("ready", res.ready.into()),
+            ("issue", json!(issue)),
+            ("mode", mode.into()),
+            ("leftReachMetres", json!(res.left_reach_metres)),
+            ("rightReachMetres", json!(res.right_reach_metres)),
+            ("asymmetryMetres", json!(res.asymmetry_metres)),
+            ("asymmetryWarning", res.asymmetry_warning.into()),
+            ("levelOffsetMetres", json!(res.level_offset_metres)),
+            ("levelWarning", res.level_warning.into()),
+            ("estimatedTotalMetres", json!(res.estimated_total_metres)),
+            ("estimatedUpperMetres", json!(res.estimated_upper_metres)),
+            ("estimatedLowerMetres", json!(res.estimated_lower_metres)),
+            ("currentUpperMetres", json!(res.current_upper_metres)),
+            ("currentLowerMetres", json!(res.current_lower_metres)),
+        ]))
+    }
+
+    pub(super) fn evaluate_arm_length_measure_impl(
+        &self,
+        samples: JsonValue,
+    ) -> Result<JsonValue, String> {
+        let arr = samples
+            .as_array()
+            .ok_or_else(|| "arm samples must be an array".to_owned())?;
+        let mut parsed = Vec::with_capacity(arr.len());
+        for value in arr {
+            let num = value
+                .as_f64()
+                .ok_or_else(|| "arm sample must be a number".to_owned())?;
+            parsed.push(num as f32);
+        }
+        let snapshot = self.config_snapshot()?;
+        let props = snapshot.user().skeleton_proportions();
+        match evaluate_arm_length_samples(&parsed, props.upper_arm, props.lower_arm) {
+            Ok(res) => Ok(wire_object([
+                ("ok", true.into()),
+                ("totalArmMetres", json!(res.total_arm_metres)),
+                ("upperArmMetres", json!(res.upper_arm_metres)),
+                ("lowerArmMetres", json!(res.lower_arm_metres)),
+                ("currentUpperMetres", json!(res.current_upper_metres)),
+                ("currentLowerMetres", json!(res.current_lower_metres)),
+                ("spreadMetres", json!(res.spread_metres)),
+                ("spreadWarning", res.spread_warning.into()),
+                ("samples", json!(res.samples)),
+            ])),
+            Err(ArmMeasureError::SpreadExceeded { spread_metres }) => Ok(wire_object([
+                ("ok", false.into()),
+                ("error", "spread".into()),
+                ("spreadMetres", json!(spread_metres)),
+            ])),
+            Err(ArmMeasureError::OutOfRange) => Ok(wire_object([
+                ("ok", false.into()),
+                ("error", "out_of_range".into()),
+            ])),
+            Err(ArmMeasureError::InvalidSample) => Ok(wire_object([
+                ("ok", false.into()),
+                ("error", "invalid".into()),
+            ])),
         }
     }
 

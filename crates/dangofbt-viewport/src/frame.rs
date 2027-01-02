@@ -284,6 +284,34 @@ pub fn draw_game_overlay(
     });
 }
 
+/// Composites procedural 3D guide strokes onto a software-rendered calibration demonstration.
+pub fn draw_guide_cues(
+    guide: crate::guide::GuideFrame,
+    pose: &StagedSkeletonPose,
+    camera: &OrbitCamera,
+    target: ViewportTargetSpec,
+    frame: &mut RgbaFrame,
+) {
+    let half = [frame.width as f32 * 0.5, frame.height as f32 * 0.5];
+    if half.contains(&0.0) {
+        return;
+    }
+    let matrix = camera.view_projection_matrix(half[0] / half[1]);
+    let mut raster = Raster {
+        pixels: &mut frame.pixels,
+        width: frame.width as usize,
+        height: frame.height as usize,
+        radius: 0.0,
+    };
+    crate::guide::emit_cues(guide, pose, |points, radius, color| {
+        raster.radius = radius * target.scale_factor;
+        let limits = half.map(|h| 1.0 + (raster.radius + 0.5) / h);
+        if let Some(endpoints) = project(points, &matrix, half, limits) {
+            raster.line(endpoints, color.srgb);
+        }
+    });
+}
+
 fn project(
     points: [Vec3; 2],
     view_projection: &Mat4,

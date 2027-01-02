@@ -51,6 +51,7 @@ test("the workspace guide opens the correct physical mode and sends avatar issue
   await app.press("id:nav-/onboarding/body-proportions/scaled");
   await app.waitFor("id:macro-knee-slider");
   await app.waitFor("id:macro-hips-width-slider");
+  await app.waitUntil(() => app.enabled("id:macro-hips-width-slider"));
   const knee = app.layout("id:macro-knee-slider")!;
   const preview = app.layout("id:scaled-preview-pane")!;
   expect(knee.x + knee.width).toBeLessThanOrEqual(preview.x);

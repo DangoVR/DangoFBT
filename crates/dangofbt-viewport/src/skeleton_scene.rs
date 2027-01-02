@@ -132,7 +132,7 @@ pub(crate) struct LineColor {
     pub(crate) linear: [f32; 4],
 }
 
-const fn color(srgb: [u8; 3], [r, g, b]: [f32; 3]) -> LineColor {
+pub(crate) const fn color(srgb: [u8; 3], [r, g, b]: [f32; 3]) -> LineColor {
     LineColor {
         srgb,
         linear: [r, g, b, 1.0],
@@ -148,9 +148,9 @@ pub(crate) enum MountPrimitive {
 }
 
 pub(crate) const MOUNT_OUTLINE_RADIUS: f32 = 2.15;
-const INK: LineColor = color([12, 24, 40], [0.003_677, 0.009_134, 0.021_219]);
-const CYAN: LineColor = color([74, 231, 255], [0.068_478, 0.799_103, 1.0]);
-const YELLOW: LineColor = color([255, 209, 71], [1.0, 0.637_597, 0.063_01]);
+pub(crate) const INK: LineColor = color([12, 24, 40], [0.003_677, 0.009_134, 0.021_219]);
+pub(crate) const CYAN: LineColor = color([74, 231, 255], [0.068_478, 0.799_103, 1.0]);
+pub(crate) const YELLOW: LineColor = color([255, 209, 71], [1.0, 0.637_597, 0.063_01]);
 const GAME_LIMB: LineColor = color([255, 112, 188], [1.0, 0.162_029, 0.502_886]);
 
 #[derive(Debug, Clone, Copy, PartialEq)]

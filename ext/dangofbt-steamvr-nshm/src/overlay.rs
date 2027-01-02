@@ -1,5 +1,6 @@
 mod actions;
 mod app;
+mod assistant;
 mod body;
 mod display;
 mod notifications;
@@ -89,4 +90,8 @@ pub(crate) enum Action {
     Decrease,
     Increase,
     Defaults,
+    AssistCapture,
+    AssistToggleRoomFloor,
+    AssistUndo,
+    AssistApply,
 }

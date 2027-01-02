@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use dangofbt_viewport::camera::{GuideView, OrbitCamera};
 use dangofbt_viewport::frame::ViewportTargetSpec;
 use dangofbt_viewport::gpu_renderer::GpuViewportRenderer;
-use dangofbt_viewport::guide::GuideMotion;
+use dangofbt_viewport::guide::{GuideFrame, GuideMotion};
 use nsh_core::element::Registry;
 use nsh_gpu::{GpuContext, GpuFrame, GpuRegistry, GpuRenderer, GpuWaker};
 use tiny_skia::Pixmap;
@@ -12,11 +12,29 @@ use crate::Motion;
 
 #[derive(Default)]
 struct State {
-    pose: Option<(GuideMotion, f32)>,
+    pose: Option<GuideFrame>,
     waker: Option<GpuWaker>,
     error: Option<String>,
     #[cfg(test)]
     renderer: std::sync::Weak<()>,
+}
+
+pub(super) fn guide_motion(motion: Motion) -> Option<GuideMotion> {
+    Some(match motion {
+        Motion::Stand => GuideMotion::Stand,
+        Motion::Step => GuideMotion::Step,
+        Motion::Bend => GuideMotion::Bend,
+        Motion::ReachLeft => GuideMotion::ReachLeft,
+        Motion::ReachRight => GuideMotion::ReachRight,
+        Motion::Heels => GuideMotion::Heels,
+        Motion::Arms => GuideMotion::Arms,
+        Motion::Lean => GuideMotion::Lean,
+        Motion::MeasureLegFloor => GuideMotion::MeasureLegFloor,
+        Motion::MeasureLegKnee => GuideMotion::MeasureLegKnee,
+        Motion::MeasureLegHip => GuideMotion::MeasureLegHip,
+        Motion::MeasureArms => GuideMotion::MeasureArms,
+        Motion::Height(_) => return None,
+    })
 }
 
 pub(super) struct Guide(Arc<Mutex<State>>);
@@ -27,7 +45,6 @@ impl Guide {
         let guide = Self(Arc::clone(&state));
         registry.gpu_renderer("dangofbt/guide", move || Renderer {
             state: Arc::clone(&state),
-            camera: OrbitCamera::new_guide(GuideView::ThreeQuarter),
             gpu: None,
             #[cfg(test)]
             lifetime: Arc::new(()),
@@ -42,26 +59,17 @@ impl Guide {
 
     /// Updates the requested 3D guide pose. Returns `true` when the displayed 3D
     /// motion changed to a different active motion and needs a fresh GPU frame.
-    pub(super) fn set(&self, motion: Option<Motion>, phase: f32) -> Result<bool, String> {
-        let pose = motion.and_then(|motion| {
-            let rig = match motion {
-                Motion::Stand => return Some((GuideMotion::Stand, 0.0)),
-                Motion::Step => GuideMotion::Step,
-                Motion::Bend => GuideMotion::Bend,
-                Motion::ReachLeft => GuideMotion::ReachLeft,
-                Motion::ReachRight => GuideMotion::ReachRight,
-                Motion::Heels => GuideMotion::Heels,
-                Motion::Arms => GuideMotion::Arms,
-                Motion::Lean => GuideMotion::Lean,
-                Motion::Height(_) => return None,
-            };
-            Some((rig, phase))
+    pub(super) fn set(&self, motion: Option<Motion>, phase: Option<f32>) -> Result<bool, String> {
+        let pose = motion.and_then(guide_motion).map(|rig| match phase {
+            Some(p) if rig != GuideMotion::Stand => GuideFrame::at(rig, p),
+            _ => GuideFrame::keyframe(rig),
         });
         let mut state = self.0.lock().unwrap();
         if let Some(error) = state.error.take() {
             return Err(error);
         }
-        let motion_switched = pose.is_some() && state.pose.map(|(m, _)| m) != pose.map(|(m, _)| m);
+        let motion_switched =
+            pose.is_some() && state.pose.map(|f| f.motion) != pose.map(|f| f.motion);
         if state.pose != pose {
             state.pose = pose;
             if let Some(waker) = state.waker.clone() {
@@ -75,7 +83,6 @@ impl Guide {
 
 struct Renderer {
     state: Arc<Mutex<State>>,
-    camera: OrbitCamera,
     gpu: Option<(nsh_gpu::wgpu::TextureFormat, GpuViewportRenderer)>,
     #[cfg(test)]
     lifetime: Arc<()>,
@@ -95,8 +102,8 @@ impl GpuRenderer for Renderer {
     fn render(&mut self, frame: &mut GpuFrame<'_>) {
         let pose = self.state.lock().unwrap().pose;
         match pose {
-            Some((motion, phase)) => {
-                if let Err(error) = self.encode(frame, motion, phase) {
+            Some(guide) => {
+                if let Err(error) = self.encode(frame, guide) {
                     self.state.lock().unwrap().error = Some(error);
                 }
             }
@@ -129,12 +136,7 @@ impl GpuRenderer for Renderer {
 }
 
 impl Renderer {
-    fn encode(
-        &mut self,
-        frame: &mut GpuFrame<'_>,
-        motion: GuideMotion,
-        phase: f32,
-    ) -> Result<(), String> {
+    fn encode(&mut self, frame: &mut GpuFrame<'_>, guide: GuideFrame) -> Result<(), String> {
         // Shared DX12 targets are BGRA. A fallback on a different adapter can switch to RGBA.
         let format = frame.format();
         if self
@@ -151,15 +153,9 @@ impl Renderer {
             height: frame.height(),
             scale_factor: frame.scale(),
         };
+        let camera = OrbitCamera::new_guide_for_motion(GuideView::ThreeQuarter, Some(guide.motion));
         let output = frame.target().clone();
-        gpu.encode_guide_to_view(
-            motion,
-            phase,
-            &self.camera,
-            target,
-            &output,
-            frame.encoder(),
-        )
+        gpu.encode_guide_frame_to_view(guide, &camera, target, &output, frame.encoder())
     }
 }
 

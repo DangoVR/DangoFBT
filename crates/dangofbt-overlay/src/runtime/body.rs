@@ -8,7 +8,7 @@ use openvr_overlay::Overlay;
 use tracking::{RoomView, Tracking};
 use world::{Order, QuadImage, World, WorldQuad, WorldTexture};
 
-use crate::{BodyFrame, ClientEvent, Panel, Surface};
+use crate::{BodyFrame, ClientEvent, Panel, ProbeStatus, Surface};
 
 mod artwork;
 #[cfg(test)]
@@ -90,10 +90,9 @@ pub(super) struct Body {
 }
 
 fn active(panel: &Panel, dashboard: bool, age: Duration) -> Option<&BodyFrame> {
-    panel
-        .body
-        .as_ref()
-        .filter(|_| panel.surface == Surface::Idle && !dashboard && age < MAX_AGE)
+    panel.body.as_ref().filter(|body| {
+        (panel.surface == Surface::Idle || body.allow_with_panel) && !dashboard && age < MAX_AGE
+    })
 }
 
 impl Body {
@@ -110,6 +109,7 @@ impl Body {
         panel: &Panel,
         dashboard: bool,
         changed: Instant,
+        panel_hits: [bool; 2],
     ) -> Result<Option<Instant>, String> {
         let now = Instant::now();
         let Some(frame) = active(panel, dashboard, now.saturating_duration_since(changed)) else {
@@ -146,12 +146,23 @@ impl Body {
             self.hide();
             return Ok(None);
         }
-        if let Some(event) = self
+        let wanted_hands = if frame.probe.is_none() {
+            [false; 2]
+        } else if frame.tape_mode || !frame.any_hand_trigger {
+            let mut wanted = [false; 2];
+            let h = frame.hand.min(1);
+            wanted[h] = !panel_hits[h];
+            wanted
+        } else {
+            [!panel_hits[0], !panel_hits[1]]
+        };
+        let triggers = standing.tracking.triggers(wanted_hands);
+        if let Some((hand, event)) = self
             .marker
-            .mark(frame, |hand| standing.tracking.trigger(hand))
+            .mark_with_hits(frame, panel_hits, |hand| triggers[hand])
         {
             super::send(&event)?;
-            overlay.pulse(frame.hand, true);
+            overlay.pulse(hand, true);
         }
         Ok(Some(deadline.min(now + Duration::from_millis(16))))
     }
@@ -163,53 +174,71 @@ impl Body {
             standing.world.clear();
         }
         self.bone_spans.clear();
-        self.marker.released = None;
+        self.marker.released = [false; 2];
         self.marker.tape_held = None;
     }
 }
 
 #[derive(Default)]
 struct Marker {
-    released: Option<usize>,
+    released: [bool; 2],
     tape_held: Option<usize>,
 }
 
 impl Marker {
+    #[cfg(test)]
     fn mark(
         &mut self,
         frame: &BodyFrame,
-        trigger: impl FnOnce(usize) -> Option<bool>,
+        trigger: impl FnMut(usize) -> Option<bool>,
     ) -> Option<ClientEvent> {
+        self.mark_with_hits(frame, [false; 2], trigger)
+            .map(|(_, ev)| ev)
+    }
+
+    fn mark_with_hits(
+        &mut self,
+        frame: &BodyFrame,
+        panel_hits: [bool; 2],
+        mut trigger: impl FnMut(usize) -> Option<bool>,
+    ) -> Option<(usize, ClientEvent)> {
         if frame.tape_mode {
-            let armed = self.released == Some(frame.hand);
-            let held = self.tape_held == Some(frame.hand);
-            if frame.probe.is_none() {
-                self.released = None;
+            let hand = frame.hand.min(1);
+            let armed = self.released[hand];
+            let held = self.tape_held == Some(hand);
+            if frame.probe.is_none() || panel_hits[hand] {
+                self.released[hand] = false;
                 self.tape_held = None;
                 return None;
             }
-            match trigger(frame.hand) {
+            match trigger(hand) {
                 Some(false) => {
-                    self.released = Some(frame.hand);
+                    self.released[hand] = true;
                     if held {
                         self.tape_held = None;
-                        return Some(ClientEvent::BodyTape {
-                            body_tape: frame.sample,
-                            held: false,
-                        });
+                        return Some((
+                            hand,
+                            ClientEvent::BodyTape {
+                                body_tape: frame.sample,
+                                held: false,
+                            },
+                        ));
                     }
                 }
                 Some(true) if armed && !held => {
-                    self.released = None;
-                    self.tape_held = Some(frame.hand);
-                    return Some(ClientEvent::BodyTape {
-                        body_tape: frame.sample,
-                        held: true,
-                    });
+                    self.released[hand] = false;
+                    self.tape_held = Some(hand);
+                    return Some((
+                        hand,
+                        ClientEvent::BodyTape {
+                            body_tape: frame.sample,
+                            held: true,
+                        },
+                    ));
                 }
                 Some(true) => {}
                 None => {
-                    self.released = None;
+                    self.released[hand] = false;
                     self.tape_held = None;
                 }
             }
@@ -217,19 +246,40 @@ impl Marker {
         }
 
         self.tape_held = None;
-        let armed = self.released.take() == Some(frame.hand);
-        frame.probe?;
-        frame.target?;
-        match trigger(frame.hand) {
-            Some(false) => self.released = Some(frame.hand),
-            Some(true) if armed => {
-                return Some(ClientEvent::BodyMark {
-                    body_mark: frame.sample,
-                });
-            }
-            _ => {}
+        if frame.probe.is_none() || (frame.target.is_none() && !frame.allow_with_panel) {
+            self.released = [false; 2];
+            return None;
         }
-        None
+
+        let hands: &[usize] = if frame.any_hand_trigger {
+            &[0, 1]
+        } else {
+            &[frame.hand.min(1)]
+        };
+        let mut fired = None;
+        for &hand in hands {
+            if panel_hits[hand] {
+                self.released[hand] = false;
+                continue;
+            }
+            let armed = std::mem::take(&mut self.released[hand]);
+            match trigger(hand) {
+                Some(false) => self.released[hand] = true,
+                Some(true) if armed && fired.is_none() => {
+                    fired = Some((
+                        hand,
+                        ClientEvent::BodyMark {
+                            body_mark: frame.sample,
+                        },
+                    ));
+                }
+                _ => {}
+            }
+        }
+        if !frame.any_hand_trigger {
+            self.released[1 - frame.hand.min(1)] = false;
+        }
+        fired
     }
 }
 
@@ -359,14 +409,49 @@ fn quads<'a>(
         let mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + 45, (a[2] + b[2]) / 2];
         marker(mid, 0.14, QuadImage::TapeLabel { mm }, Order::Tool)
     });
+    let probe_tex = match frame.probe_status {
+        ProbeStatus::Neutral => &*artwork::PROBE,
+        ProbeStatus::Ok => &*artwork::PROBE_OK,
+        ProbeStatus::Warn => &*artwork::PROBE_WARN,
+        ProbeStatus::Error => &*artwork::PROBE_ERROR,
+    };
+    let probe_width = if frame.allow_with_panel { 0.026 } else { 0.015 };
+    let rings = frame.rings.iter().map(move |ring| {
+        let center = meters(ring.center);
+        let flip = if eye.0[1] >= center.0[1] { 1.0 } else { -1.0 };
+        let transform = [
+            [1.0, 0.0, 0.0, center.0[0]],
+            [0.0, 0.0, flip, center.0[1]],
+            [0.0, -flip, 0.0, center.0[2]],
+        ];
+        let image = match ring.status {
+            ProbeStatus::Neutral => &*artwork::RING_TARGET,
+            ProbeStatus::Ok => &*artwork::RING_OK,
+            ProbeStatus::Warn => &*artwork::RING_WARN,
+            ProbeStatus::Error => &*artwork::RING_ERROR,
+        };
+        WorldQuad {
+            transform,
+            width_m: (ring.radius_mm.max(40) as f32 * 0.002),
+            image: QuadImage::Static(image),
+            order: Order::Tool,
+        }
+    });
     let tool =
         move |p, width, image: &'static WorldTexture| static_marker(p, width, image, Order::Tool);
     tape_seg
         .into_iter()
         .chain(tape_anchor)
         .chain(tape_label)
+        .chain(rings)
         .chain(frame.target.map(|p| tool(p, 0.060, &artwork::TARGET)))
-        .chain(frame.probe.map(|p| tool(p, 0.015, &artwork::PROBE)))
+        .chain(frame.probe.map(|p| tool(p, probe_width, probe_tex)))
+        .chain(
+            frame
+                .extra_probes
+                .iter()
+                .map(move |&p| tool(p, probe_width, probe_tex)),
+        )
         .chain(frame.mark.map(|p| tool(p, 0.042, &artwork::MARK)))
         .chain(
             frame
