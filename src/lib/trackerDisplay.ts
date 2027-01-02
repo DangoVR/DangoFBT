@@ -164,6 +164,16 @@ export function hasMountingArm(store: EngineStore) {
   });
 }
 
+/** True when at least one active worn arm tracker is assigned (excluding external VR hand controllers). */
+export function hasWornArmTracker(store: EngineStore): boolean {
+  return store.trackerKeys().some((key) => {
+    const row = store.tracker(key);
+    if (!row?.assignedBone || !isArm(row.assignedBone)) return false;
+    if (row.status.kind !== "Active" || row.status.status !== "Ok") return false;
+    return !isWristBone(row.assignedBone) || handSlotClass(row) === "physical";
+  });
+}
+
 /** Returns `true` when assigning `candidate` to `bone` will displace `occupant`. */
 export function conflictsOnBone(
   candidate: Pick<TrackerSummary, "identity">,

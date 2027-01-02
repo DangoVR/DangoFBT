@@ -1,5 +1,6 @@
 import { cleanup, computed, effect, Image, LayoutAnimation, reduceMotion, Scroll, setAccessibilityFocus, signal, Text, View, windowSize, type JSX, type ViewRef } from "nsh";
 import { createResetCountdown, type ResetCountdownAudio } from "../../lib/resetCountdown";
+import { hasWornArmTracker } from "../../lib/trackerDisplay";
 import floorPose from "../../../assets/images/user-height/touch-floor.webp";
 import controllerPose from "../../../assets/images/user-height/controller-ok.webp";
 import risePose from "../../../assets/images/user-height/stand-still.webp";
@@ -74,6 +75,8 @@ export interface BodyProportionsScaledPageProps extends CalibrationPageProps {
   eyeHeightSource?: EyeHeightSource;
   macroProportions?: MacroProportions | null;
   hipsWidth?: ProportionMeasurement | null;
+  upperArm?: ProportionMeasurement | null;
+  lowerArm?: ProportionMeasurement | null;
   onSaveHeight?: (event: SaveHeightEvent) => void | Promise<void>;
   onSetMacroProportions?: (event: SetMacroProportionsEvent) => void | Promise<void>;
   onSampleControllerHeight?: (
@@ -181,6 +184,8 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
   const hipDraft = signal<{ epoch: ProfileEpoch | null; value: number } | null>(null);
   const kneeDraft = signal<{ epoch: ProfileEpoch | null; value: number } | null>(null);
   const hipsWidthDraft = signal<{ epoch: ProfileEpoch | null; value: number } | null>(null);
+  const armLengthDraft = signal<{ epoch: ProfileEpoch | null; value: number } | null>(null);
+  const upperArmDraft = signal<{ epoch: ProfileEpoch | null; value: number } | null>(null);
   const fullResetPending = signal(false);
   const action = createCalibrationAction();
   const t: Translate = (key, args) => props.store.t(key, args);
@@ -288,6 +293,53 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
     const raw = draft && draft.epoch === props.store.profileEpoch() ? draft.value : hw.metres;
     return clampValue(raw, range.min, range.max);
   };
+  const showArmSliders = computed(() =>
+    Boolean(props.upperArm && props.lowerArm && hasWornArmTracker(props.store)),
+  );
+  const armLengthRange = () => {
+    const u = props.upperArm;
+    const l = props.lowerArm;
+    if (!u || !l) return null;
+    const total = u.metres + l.metres;
+    const minBound = u.minMetres + l.minMetres;
+    const maxBound = u.maxMetres + l.maxMetres;
+    const min = clampValue(Math.min(0.30, total), minBound, maxBound);
+    const max = clampValue(Math.max(0.95, total), minBound, maxBound);
+    return { min, max, total };
+  };
+  const armLengthValue = () => {
+    const range = armLengthRange();
+    if (!range) return 0;
+    const draft = armLengthDraft();
+    const raw = draft && draft.epoch === props.store.profileEpoch() ? draft.value : range.total;
+    return clampValue(raw, range.min, range.max);
+  };
+  const upperArmRange = () => {
+    const u = props.upperArm;
+    const l = props.lowerArm;
+    if (!u || !l) return null;
+    const total = u.metres + l.metres;
+    if (total <= 1e-4) return null;
+    const hardMin = Math.max(u.minMetres, total - l.maxMetres);
+    const hardMax = Math.min(u.maxMetres, total - l.minMetres);
+    if (hardMax <= hardMin + 1e-4) return null;
+    const min = clampValue(Math.min(u.metres, total * 0.30), hardMin, hardMax);
+    const max = clampValue(Math.max(u.metres, total * 0.70), hardMin, hardMax);
+    return { min, max, total };
+  };
+  const upperArmValue = () => {
+    const u = props.upperArm;
+    const range = upperArmRange();
+    if (!u || !range) return 0;
+    const draft = upperArmDraft();
+    const raw = draft && draft.epoch === props.store.profileEpoch() ? draft.value : u.metres;
+    return clampValue(raw, range.min, range.max);
+  };
+  const upperArmPercent = () => {
+    const range = upperArmRange();
+    if (!range || range.total <= 1e-4) return 50;
+    return Math.round((upperArmValue() / range.total) * 100);
+  };
 
   function stepHeight(target: "standing" | "eye", delta: number) {
     const save = props.onSaveHeight;
@@ -376,6 +428,26 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
     if (!save || locked() || gestureEpoch === null || gestureEpoch !== props.store.profileEpoch()) return;
     void action.run(
       () => save({ update: { kind: "length", bone: "HIPS_WIDTH", metres }, epoch: gestureEpoch }),
+      t("calibration-proportions-save_error"),
+    );
+  }
+
+  function commitArmLength(metres: number, gestureEpoch: ProfileEpoch | null) {
+    const save = props.onChangeProportions;
+    if (!save || locked() || gestureEpoch === null || gestureEpoch !== props.store.profileEpoch()) return;
+    void action.run(
+      () => save({ update: { kind: "groupLength", group: "arms", metres }, epoch: gestureEpoch }),
+      t("calibration-proportions-save_error"),
+    );
+  }
+
+  function commitUpperArmSplit(metres: number, gestureEpoch: ProfileEpoch | null) {
+    const save = props.onChangeProportions;
+    const range = upperArmRange();
+    if (!save || !range || locked() || gestureEpoch === null || gestureEpoch !== props.store.profileEpoch()) return;
+    const ratio = clampValue(metres / range.total, 0, 1);
+    void action.run(
+      () => save({ update: { kind: "groupRatio", group: "arms", bone: "UPPER_ARM", ratio }, epoch: gestureEpoch }),
       t("calibration-proportions-save_error"),
     );
   }
@@ -683,8 +755,8 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
               </View>
             </If>
 
-            {/* L1 Macro Proportions Sliders (Hip Height, Knee Height, and Hips Width) */}
-            <If when={props.macroProportions || props.hipsWidth}>
+            {/* L1 Macro Proportions Sliders (Hip Height, Knee Height, Hips Width, and conditional Arm Proportions) */}
+            <If when={props.macroProportions || props.hipsWidth || showArmSliders()}>
               <Each of={[props.store.profileEpoch() ?? -1]} key={(epochKey) => epochKey}>
                 {() => (
                   <View testID="macro-proportions-section" class="gap-2 rounded-xl border border-border bg-card p-3">
@@ -798,6 +870,83 @@ export function BodyProportionsScaledPage(props: BodyProportionsScaledPageProps)
                               commitHipsWidth(metres, startEpoch);
                             }}
                           />
+                        </View>
+                      )}
+                    </If>
+
+                    <If when={showArmSliders() ? armLengthRange() : null}>
+                      {(armRange) => (
+                        <View
+                          testID="macro-arm-proportions"
+                          class={`gap-2 ${props.macroProportions || props.hipsWidth ? "border-t border-border/60 pt-2" : ""}`.trim()}
+                        >
+                          <View class="gap-1 rounded-md">
+                            <View class="flex-row items-baseline justify-between gap-2">
+                              <Text class="text-(length:--type-sm) font-medium text-foreground">{t("skeleton_bone-arm_group")}</Text>
+                              <Text testID="macro-arm-length-readout" class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
+                                {formatCm(armLengthValue())}
+                              </Text>
+                            </View>
+                            <Slider
+                              testID="macro-arm-length-slider"
+                              tooltip={<Tooltip label={t("calibration-height-macro_arm_hint")} />}
+                              accessibilityLabel={t("skeleton_bone-arm_group")}
+                              min={armRange().min}
+                              max={armRange().max}
+                              step={0.005}
+                              value={armLengthValue()}
+                              disabled={!props.onChangeProportions || locked() || props.store.profileEpoch() === null || armRange().max <= armRange().min + 1e-4}
+                              onChange={({ value }) => {
+                                const prev = armLengthDraft();
+                                armLengthDraft.set({
+                                  epoch: prev ? prev.epoch : props.store.profileEpoch(),
+                                  value: Number(value),
+                                });
+                              }}
+                              onChangeEnd={({ value }) => {
+                                const startEpoch = armLengthDraft()?.epoch ?? props.store.profileEpoch();
+                                const metres = Number(value);
+                                armLengthDraft.set(null);
+                                commitArmLength(metres, startEpoch);
+                              }}
+                            />
+                          </View>
+
+                          <If when={upperArmRange()}>
+                            {(upperRange) => (
+                              <View class="gap-1 rounded-md">
+                                <View class="flex-row items-baseline justify-between gap-2">
+                                  <Text class="text-(length:--type-sm) font-medium text-foreground">{t("skeleton_bone-UPPER_ARM")}</Text>
+                                  <Text testID="macro-upper-arm-readout" class="text-(length:--type-sm) font-semibold tabular-nums text-foreground">
+                                    {`${formatCm(upperArmValue())} (${upperArmPercent()}%)`}
+                                  </Text>
+                                </View>
+                                <Slider
+                                  testID="macro-upper-arm-slider"
+                                  tooltip={<Tooltip label={t("calibration-height-macro_upper_arm_hint")} />}
+                                  accessibilityLabel={t("skeleton_bone-UPPER_ARM")}
+                                  min={upperRange().min}
+                                  max={upperRange().max}
+                                  step={0.005}
+                                  value={upperArmValue()}
+                                  disabled={!props.onChangeProportions || locked() || props.store.profileEpoch() === null || upperRange().max <= upperRange().min + 1e-4}
+                                  onChange={({ value }) => {
+                                    const prev = upperArmDraft();
+                                    upperArmDraft.set({
+                                      epoch: prev ? prev.epoch : props.store.profileEpoch(),
+                                      value: Number(value),
+                                    });
+                                  }}
+                                  onChangeEnd={({ value }) => {
+                                    const startEpoch = upperArmDraft()?.epoch ?? props.store.profileEpoch();
+                                    const metres = Number(value);
+                                    upperArmDraft.set(null);
+                                    commitUpperArmSplit(metres, startEpoch);
+                                  }}
+                                />
+                              </View>
+                            )}
+                          </If>
                         </View>
                       )}
                     </If>

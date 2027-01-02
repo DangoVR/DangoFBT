@@ -59,6 +59,8 @@ export function renderOnboardingHandoff(
   };
   const developerMode = () => settings?.values?.()?.developerMode === true;
   const hipsWidth = () => proportions?.measurements()?.find((row) => row.bone === "HIPS_WIDTH") ?? null;
+  const upperArm = () => proportions?.measurements()?.find((row) => row.bone === "UPPER_ARM") ?? null;
+  const lowerArm = () => proportions?.measurements()?.find((row) => row.bone === "LOWER_ARM") ?? null;
 
   switch (handoff.route) {
     case "/onboarding/trackers-assign":
@@ -248,6 +250,8 @@ export function renderOnboardingHandoff(
           hasStandingHeight={proportions?.hasStandingHeight()}
           macroProportions={proportions?.macroProportions() ?? null}
           hipsWidth={hipsWidth()}
+          upperArm={upperArm()}
+          lowerArm={lowerArm()}
           onSaveHeight={proportions?.onSaveHeight}
           onSetMacroProportions={proportions?.onSetMacroProportions}
           onSampleControllerHeight={proportions?.onSampleControllerHeight}

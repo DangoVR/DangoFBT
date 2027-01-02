@@ -118,3 +118,38 @@ test("compact mocap setup shows only physical advice and pauses Continue while m
   await app.press("id:proportions-guide-close");
   expect(app.shows("id:guide-symptoms-list")).toBe(false);
 });
+
+test("arm length and upper-arm ratio sliders appear only when an active arm tracker is worn", async () => {
+  const app = await open(fixture, desktop);
+  await app.press("id:tab-scaled-props");
+
+  // Default fixture includes active physical wrist trackers, so arm sliders appear.
+  await app.waitFor("id:macro-arm-proportions");
+  await app.waitFor("id:macro-arm-length-slider");
+  await app.waitFor("id:macro-upper-arm-slider");
+  expect(app.texts("id:macro-arm-length-readout")[0]).toBe("56.0 cm");
+  expect(app.texts("id:macro-upper-arm-readout")[0]).toBe("28.0 cm (50%)");
+
+  // Dragging Arm Length scales total length while preserving the 50% upper-arm split.
+  await app.drag("label:skeleton_bone-arm_group", { x: 40, y: 0 });
+  await app.waitUntil(() => app.texts("id:macro-arm-length-readout")[0] !== "56.0 cm");
+  const scaledTotal = app.texts("id:macro-arm-length-readout")[0]!;
+  expect(app.texts("id:macro-upper-arm-readout")[0]).toContain("(50%)");
+
+  // Dragging Upper Arm shifts elbow split while keeping total arm length locked.
+  await app.drag("label:skeleton_bone-UPPER_ARM", { x: 40, y: 0 });
+  await app.waitUntil(() => !app.texts("id:macro-upper-arm-readout")[0]!.includes("(50%)"));
+  expect(app.texts("id:macro-arm-length-readout")[0]).toBe(scaledTotal);
+
+  // External VR controllers alone (no worn physical arm/wrist trackers) hide the arm sliders.
+  await app.host.send("armTrackers", "controllersOnly");
+  await app.waitFor("id:macro-arm-proportions", { state: "gone" });
+  expect(app.shows("id:macro-arm-length-slider")).toBe(false);
+  expect(app.shows("id:macro-upper-arm-slider")).toBe(false);
+
+  // Wearing an upper-arm tracker brings the arm sliders back.
+  await app.host.send("armTrackers", "upperArm");
+  await app.waitFor("id:macro-arm-proportions");
+  expect(app.shows("id:macro-arm-length-slider")).toBe(true);
+  expect(app.shows("id:macro-upper-arm-slider")).toBe(true);
+});

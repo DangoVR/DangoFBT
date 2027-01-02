@@ -24,6 +24,8 @@ const eyeSource = signal<EyeHeightSource>("manual");
 const hasStanding = signal(true);
 const hipHeight = signal(0.89);
 const kneeHeight = signal(0.49);
+const upperArmMetres = signal(0.28);
+const lowerArmMetres = signal(0.28);
 const quickSampleQueue: QuickMeasureSampleResponse[] = [];
 const calibration = signal<HeightCalibrationState>({ status: "None" });
 let latestTapSetup: TapSetupEvent | null = null;
@@ -134,6 +136,34 @@ host.on<boolean>("fallbackActive", (active) => {
   });
 });
 
+host.on<"physicalWrists" | "controllersOnly" | "upperArm">("armTrackers", (mode) => {
+  const removed: { slot: number; generation: number }[] = [];
+  currentTrackers = currentTrackers.filter((tr) => {
+    if (tr.key.slot === 9) {
+      removed.push(tr.key);
+      return false;
+    }
+    return true;
+  });
+  currentTrackers = currentTrackers.map((tr) => {
+    if (tr.key.slot !== 1 && tr.key.slot !== 3) return tr;
+    return {
+      ...tr,
+      rowRevision: tr.rowRevision + 1,
+      status: mode === "physicalWrists" ? { kind: "Active", status: "Ok" } : { kind: "Disconnected" },
+    };
+  });
+  if (mode === "upperArm") {
+    currentTrackers = [...currentTrackers, physical(9, "LeftUpperArm")];
+  }
+  overviewRef.current?.({
+    initial: false,
+    profileEpoch: 1,
+    updatedTrackers: currentTrackers,
+    removedTrackers: removed,
+  });
+});
+
 host.on<number>("delayMs", (next) => {
   delayMs.set(next);
 });
@@ -174,9 +204,24 @@ function AssignmentAndArmsFixture() {
   const handleChangeProportions = async (event: { update: ProportionsUpdate }) => {
     if (event.update.kind === "armFromControllers" || event.update.kind === "armLengths") {
       armUpdates.update((c) => c + 1);
-      if (event.update.kind === "armLengths" && typeof event.update.shouldersWidthMetres === "number") {
-        lastShouldersCm.set((event.update.shouldersWidthMetres * 100).toFixed(1));
+      if (event.update.kind === "armLengths") {
+        upperArmMetres.set(event.update.upperArmMetres);
+        lowerArmMetres.set(event.update.lowerArmMetres);
+        if (typeof event.update.shouldersWidthMetres === "number") {
+          lastShouldersCm.set((event.update.shouldersWidthMetres * 100).toFixed(1));
+        }
       }
+    } else if (event.update.kind === "groupLength" && event.update.group === "arms") {
+      const total = upperArmMetres() + lowerArmMetres();
+      const ratio = total > 1e-4 ? upperArmMetres() / total : 0.5;
+      const nextUpper = event.update.metres * ratio;
+      upperArmMetres.set(nextUpper);
+      lowerArmMetres.set(Math.max(0.05, event.update.metres - nextUpper));
+    } else if (event.update.kind === "groupRatio" && event.update.group === "arms" && event.update.bone === "UPPER_ARM") {
+      const total = upperArmMetres() + lowerArmMetres();
+      const nextUpper = total * event.update.ratio;
+      upperArmMetres.set(nextUpper);
+      lowerArmMetres.set(Math.max(0.05, total - nextUpper));
     }
   };
 
@@ -228,6 +273,8 @@ function AssignmentAndArmsFixture() {
             legRatio: 0.58,
             kneeRatio: 0.52,
           }}
+          upperArm={{ bone: "UPPER_ARM", metres: upperArmMetres(), minMetres: 0.05, maxMetres: 1.5 }}
+          lowerArm={{ bone: "LOWER_ARM", metres: lowerArmMetres(), minMetres: 0.05, maxMetres: 1.5 }}
           onSetMacroProportions={({ hipHeightMetres, kneeHeightMetres }) => {
             if (hipHeightMetres != null) hipHeight.set(hipHeightMetres);
             if (kneeHeightMetres != null) kneeHeight.set(kneeHeightMetres);
