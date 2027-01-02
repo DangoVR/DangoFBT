@@ -260,6 +260,9 @@ impl GamePose {
             .map(|bone| bone.tail - bone.head)
             .fold(hip.tail - hip.head, |acc, span| acc + span)
             .scale(torso_scale - 1.0);
+        // Keep planted contact targets horizontally anchored to the physical pose so leaning or
+        // squatting with torso_percent != 100% does not drag locked feet/knees across the floor.
+        let torso_lift = Vector::new(0.0, torso_delta.0[1], 0.0);
         let scale = (f32::from(p.leg_percent) - 100.0) / 100.0;
         let mut leg_valid = [false; 2];
         let mut a_len = [0.0_f32; 2];
@@ -307,8 +310,8 @@ impl GamePose {
                 shin_offset,
                 phys_knee: upper.tail,
                 phys_ankle: lower.tail,
-                knee: upper.tail + torso_delta,
-                ankle: lower.tail + torso_delta,
+                knee: upper.tail + torso_lift,
+                ankle: lower.tail + torso_lift,
                 support: support[i],
                 seated_hug: seated_hug_weight(upper, lower),
             }

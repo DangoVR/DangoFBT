@@ -1457,6 +1457,7 @@ fn torso_percent_scales_torso_and_hip_independently_across_standing_bowing_and_w
     }; 2];
     for (torso, legs, support) in [
         ([0.0; 4], [[0.0; 2]; 2], [PLANTED; 2]),
+        ([0.7, 0.5, 0.3, 0.1], [[0.15, -0.15]; 2], [FREE; 2]),
         ([0.7, 0.5, 0.3, 0.1], [[0.15, -0.15]; 2], [PLANTED; 2]),
         ([0.1; 4], [[0.0, -FRAC_PI_2]; 2], w_sit_support),
     ] {
@@ -1467,18 +1468,41 @@ fn torso_percent_scales_torso_and_hip_independently_across_standing_bowing_and_w
             .map(|b| bones[b.index()].tail - bones[b.index()].head)
             .fold(Span::ZERO, |a, b| a + b)
             .scale(k - 1.0);
+        let torso_lift = Vector::new(0.0, torso_delta.0[1], 0.0);
         let pose = game_pose(&bones, [None; 2], support, p);
         let spine = pose.spine.unwrap();
-        near(spine[5].distance(phys_pelvis + torso_delta), 0.0);
-        near(pose.points[0].tail.distance(phys_pelvis + torso_delta), 0.0);
         near(pose.points[0].head.distance(pose.points[0].tail), 0.05 * k);
         near(pose.points[0].length.0, 0.05 * k);
-        for (i, [upper, lower]) in LEGS.into_iter().enumerate() {
-            let [hip, knee, ankle] = pose.limbs[2 + i].unwrap().unwrap();
-            near(hip.distance(bones[upper.index()].head + torso_delta), 0.0);
-            near(knee.distance(bones[upper.index()].tail + torso_delta), 0.0);
-            near(ankle.distance(bones[lower.index()].tail + torso_delta), 0.0);
-            near(ankle.distance(pose.points[1 + i].head), 0.0);
+        if support[0].knee == 0.0 && support[0].foot == 0.0 {
+            near(spine[5].distance(phys_pelvis + torso_delta), 0.0);
+            near(pose.points[0].tail.distance(phys_pelvis + torso_delta), 0.0);
+            for (i, [upper, lower]) in LEGS.into_iter().enumerate() {
+                let [hip, knee, ankle] = pose.limbs[2 + i].unwrap().unwrap();
+                near(hip.distance(bones[upper.index()].head + torso_delta), 0.0);
+                near(knee.distance(bones[upper.index()].tail + torso_delta), 0.0);
+                near(ankle.distance(bones[lower.index()].tail + torso_delta), 0.0);
+                near(ankle.distance(pose.points[1 + i].head), 0.0);
+            }
+        } else {
+            for (i, [upper, lower]) in LEGS.into_iter().enumerate() {
+                let [hip, knee, ankle] = pose.limbs[2 + i].unwrap().unwrap();
+                near(hip.distance(knee), bones[upper.index()].length.0);
+                near(knee.distance(ankle), bones[lower.index()].length.0);
+                near(ankle.distance(pose.points[1 + i].head), 0.0);
+                // Grounded feet (and grounded knees in W-sitting) stay horizontally pinned.
+                assert!(
+                    (ankle - (bones[lower.index()].tail + torso_lift)).length() < 0.001,
+                    "planted ankle drifted horizontally: {ankle:?} vs {:?}",
+                    bones[lower.index()].tail + torso_lift
+                );
+                if support[i].knee > 0.5 {
+                    assert!(
+                        (knee - (bones[upper.index()].tail + torso_lift)).length() < 0.001,
+                        "planted knee drifted horizontally: {knee:?} vs {:?}",
+                        bones[upper.index()].tail + torso_lift
+                    );
+                }
+            }
         }
     }
 
@@ -1508,6 +1532,63 @@ fn torso_percent_scales_torso_and_hip_independently_across_standing_bowing_and_w
         ankle.0[1] - standing[LeftLowerLeg.index()].tail.0[1],
         torso_lift,
     );
+}
+
+#[test]
+fn planted_feet_do_not_skate_horizontally_when_bowing_or_squatting_with_scaled_torso() {
+    // Regression: bowing or squatting with torso_percent != 100% must not drag planted game feet
+    // horizontally by torso_delta.xz across the full valid range (75%..=125%).
+    let poses = [
+        ("bow_45_straight", [0.8, 0.8, 0.8, 0.8], [[0.0, 0.0]; 2]),
+        ("bow_70_straight", [1.22, 1.22, 1.22, 1.22], [[0.0, 0.0]; 2]),
+        ("bow_45_bent", [0.8, 0.8, 0.8, 0.8], [[0.2, -0.2]; 2]),
+        ("deep_squat_lean", [0.7, 0.7, 0.6, 0.5], [[1.85, -0.60]; 2]),
+    ];
+    for torso_percent in [75_u8, 89, 90, 110, 125] {
+        let p = GameProportions {
+            torso_percent,
+            ..Default::default()
+        };
+        for (label, torso, legs) in poses {
+            let bones = rig(torso, legs, 0.0);
+            let pose = game_pose(&bones, [None; 2], [PLANTED; 2], p);
+            for (side, [_, lower]) in LEGS.into_iter().enumerate() {
+                let [_, _, ankle] = pose.limbs[2 + side].unwrap().unwrap();
+                let phys_ankle = bones[lower.index()].tail;
+                let xz_err = (ankle - phys_ankle).project_xz().length();
+                assert!(
+                    xz_err < 0.001,
+                    "{label} torso={torso_percent}% side={side}: planted foot skated {xz_err:.4} m"
+                );
+            }
+        }
+    }
+
+    // Lifting a foot while bowing blends smoothly from pinned XZ to the scaled-spine FK pose.
+    let bow = rig([0.8; 4], [[0.15, -0.15]; 2], 0.0);
+    let p = GameProportions {
+        torso_percent: 89,
+        ..Default::default()
+    };
+    let mut prev_ankle: Option<Position> = None;
+    for step in (0..=20).rev() {
+        let foot = step as f32 / 20.0;
+        let pose = game_pose(
+            &bow,
+            [None; 2],
+            [GameSupport { foot, knee: 0.0 }, PLANTED],
+            p,
+        );
+        let [_, _, ankle] = pose.limbs[2].unwrap().unwrap();
+        if let Some(prev) = prev_ankle {
+            assert!(
+                ankle.distance(prev) < 0.004,
+                "lift step {step} jumped {:.4} m",
+                ankle.distance(prev)
+            );
+        }
+        prev_ankle = Some(ankle);
+    }
 }
 
 #[test]

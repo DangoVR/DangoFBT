@@ -1246,33 +1246,45 @@ impl SkatingCorrection {
             (lock.world_anchor - current).project_xz()
         });
         let torso = bones[Bone::Head.index()].head - bones[Bone::Hip.index()].tail;
-        let torso_up_y = bones[Bone::UpperChest.index()]
+        let chest_up_y = bones[Bone::UpperChest.index()]
             .rotation
             .rotate_vector(Vector::Y)
-            .0[1]
-            .abs();
+            .0[1];
+        let torso_up_y = chest_up_y.abs();
         let both_foot_imus = LEGS.iter().all(|[_, _, foot]| {
             inputs[foot.index()].rotation_active && inputs[foot.index()].acceleration_active
         });
+        let both_leg_imus = LEGS.iter().all(|[_, shin, foot]| {
+            (inputs[foot.index()].rotation_active && inputs[foot.index()].acceleration_active)
+                || (inputs[shin.index()].rotation_active
+                    && inputs[shin.index()].acceleration_active)
+        });
+        let sway_imu_ok = both_foot_imus
+            || (both_leg_imus
+                && LEGS.iter().all(|[_, shin, _]| {
+                    bones[shin.index()].angular_velocity.length_sq() < 1.5 * 1.5
+                }));
         let no_pos_legs = LEGS
             .iter()
             .all(|[_, shin, _]| targets[shin.index()].is_none());
         let quiet = LEGS.map(|[_, shin, foot]| {
-            let source = if inputs[foot.index()].rotation_active {
-                foot
-            } else {
-                shin
-            };
+            let tracked_foot = inputs[foot.index()].rotation_active;
+            let source = if tracked_foot { foot } else { shin };
             let input = &inputs[source.index()];
-            let ang_sq = if inputs[foot.index()].rotation_active {
+            let ang_sq = if tracked_foot {
                 bones[foot.index()].angular_velocity.length_sq()
             } else {
                 let yaw_rate = bones[shin.index()].angular_velocity.0[1];
                 yaw_rate * yaw_rate
             };
+            let quiet_accel = if tracked_foot {
+                accel_threshold
+            } else {
+                accel_threshold * ANKLE_MULTIPLIER
+            };
             input.rotation_active
                 && input.acceleration_active
-                && input.acceleration.length_sq() <= accel_threshold * accel_threshold
+                && input.acceleration.length_sq() <= quiet_accel * quiet_accel
                 && ang_sq < 1.0
         });
         // Both FK ankles inherit headset translation. Only their difference measures
@@ -1332,7 +1344,7 @@ impl SkatingCorrection {
                 t_dir.project_xz().dot(s_dir.project_xz()) > 0.08 && t_dir.0[1] > -0.70;
             s_dir.0[1] < -0.45 && f_up > 0.80 && !extended_forward
         });
-        let bowed_standing = torso_up_y > 0.15
+        let bowed_standing = chest_up_y > -0.20
             && LEGS.iter().all(|[thigh, shin, _]| {
                 let t_y = (bones[thigh.index()].tail - bones[thigh.index()].head)
                     .normalize_or_zero()
@@ -1376,7 +1388,7 @@ impl SkatingCorrection {
             && !stationary[1]
             && errors[0].length_sq().min(errors[1].length_sq()) > 0.25 * HOLD_RADIUS * HOLD_RADIUS
             && no_pos_legs;
-        let bilateral_sway = both_foot_imus && quiet == [true; 2] && standing_feet && sway_lean;
+        let bilateral_sway = sway_imu_ok && quiet == [true; 2] && standing_feet && sway_lean;
         let shared_shift = if self.0.iter().all(|c| c.locked.is_some())
             && aligned
             && mismatch <= 0.040 * 0.040
@@ -1423,7 +1435,11 @@ impl SkatingCorrection {
             0.0
         };
         let squat_drag = remap(strength, 0.0, 1.0, 0.12, 0.18);
-        let sway_drag = remap(strength, 0.0, 1.0, 0.12, 0.22);
+        let sway_drag = if both_foot_imus {
+            remap(strength, 0.0, 1.0, 0.12, 0.22)
+        } else {
+            remap(strength, 0.0, 1.0, 0.12, 0.18)
+        };
         let target_drag_limit = (MAX_DRAG + (squat_drag - MAX_DRAG) * bilateral_squat_weight)
             .max(if bilateral_sway { sway_drag } else { MAX_DRAG });
         let body_moving = bones[Bone::Hip.index()]
@@ -1602,9 +1618,9 @@ impl SkatingCorrection {
                 drag_limit,
                 horiz_speed,
             );
-            // When the opposite foot is already planted and leaning over a quiet foot IMU,
+            // When the opposite foot is already planted and leaning over quiet leg IMUs,
             // do not let FK-only sway drift block re-locking the returning sole.
-            let sway_relock = both_foot_imus
+            let sway_relock = sway_imu_ok
                 && quiet == [true; 2]
                 && standing_feet
                 && no_pos_legs
@@ -3657,6 +3673,175 @@ mod tests {
         assert!(
             parallel_skating.0[1].locked.is_none(),
             "faster sliding foot under stationary pelvis stayed falsely locked"
+        );
+    }
+
+    #[test]
+    fn skating_holds_six_point_bilateral_sway_and_deep_bow_without_false_slide_lock() {
+        let geometry = default_geometry();
+        let mut shin_only = [InputSample::default(); BONE_COUNT];
+        for [thigh, shin, _] in LEGS {
+            shin_only[thigh.index()].rotation_active = true;
+            shin_only[shin.index()].rotation_active = true;
+            shin_only[shin.index()].acceleration_active = true;
+        }
+
+        // 1. Wide bilateral sway (> MAX_DRAG = 80 mm) on 6-point (no foot IMUs) holds anchors.
+        let mut sway_skating = SkatingCorrection::default();
+        for ms in (0_u64..=2400).step_by(2) {
+            let sway = match ms {
+                0..=200 => 0.0,
+                201..=1100 => (ms - 200) as f32 / 900.0,
+                1101..=1400 => 1.0,
+                1401..=2200 => 1.0 - (ms - 1400) as f32 / 800.0,
+                _ => 0.0,
+            };
+            let mut pose = stance(0.28 * sway, [0.115 * sway, 0.105 * sway]);
+            for [_, shin, _] in LEGS {
+                pose[shin.index()].angular_velocity = Vector::Z.scale(0.35);
+            }
+            let mut targets = [None; BONE_COUNT];
+            sway_skating.apply(&mut targets, &geometry, &shin_only, &pose, frame(ms));
+            if ms >= 200 {
+                for (side, contact) in sway_skating.0.iter().enumerate() {
+                    assert!(
+                        contact.locked.is_some(),
+                        "6-point bilateral sway unlocked side {side} at ms={ms}"
+                    );
+                }
+            }
+            if ms == 2400 {
+                for (side, [_, shin, _]) in LEGS.into_iter().enumerate() {
+                    let solved = targets[shin.index()].expect("planted ankle after 6-point sway");
+                    let expected_x = [-0.1, 0.1][side];
+                    assert!(
+                        (solved.0[0] - expected_x).abs() < 0.001,
+                        "6-point sway side {side} anchor crept: x={} vs {expected_x}",
+                        solved.0[0]
+                    );
+                }
+            }
+        }
+
+        // 2. Deep 85-deg forward desk bow (chest_up_y ~ 0.09, vertical legs, FK error 110 mm)
+        // on 6-point IMUs stays anchored without hitting MAX_DRAG unlock snap.
+        let mut bow_skating = SkatingCorrection::default();
+        for ms in (0_u64..=2600).step_by(2) {
+            let depth = match ms {
+                0..=200 => 0.0,
+                201..=1100 => (ms - 200) as f32 / 900.0,
+                1101..=1500 => 1.0,
+                1501..=2400 => 1.0 - (ms - 1500) as f32 / 900.0,
+                _ => 0.0,
+            };
+            let mut pose = [BoneState::DEFAULT; BONE_COUNT];
+            let foot_y = SkeletonProportions::DEFAULT.foot_distance;
+            let hip_z = 0.22 * depth;
+            let fk_z = 0.11 * depth;
+            let pitch = -85.0_f32.to_radians() * depth;
+            pose[Bone::UpperChest.index()].rotation = Rotation::from_axis_angle(Vector::X, pitch);
+            pose[Bone::Head.index()].head =
+                Point::new(0.0, 1.0 + 0.6 * pitch.cos(), hip_z + 0.6 * pitch.sin());
+            pose[Bone::Hip.index()].tail = Point::new(0.0, 1.0, hip_z);
+            for (side, [thigh, shin, foot]) in LEGS.into_iter().enumerate() {
+                let x = [-0.1, 0.1][side];
+                let hip = Point::new(x, 1.0, hip_z);
+                let ankle = Point::new(x, foot_y, fk_z);
+                let knee = hip.lerp(ankle, 0.5);
+                pose[thigh.index()] = BoneState::new(hip, knee, Rotation::IDENTITY);
+                pose[shin.index()] = BoneState::new(knee, ankle, Rotation::IDENTITY);
+                pose[foot.index()].head = ankle;
+                pose[foot.index()].rotation = Rotation::IDENTITY;
+            }
+            let mut targets = [None; BONE_COUNT];
+            bow_skating.apply(&mut targets, &geometry, &shin_only, &pose, frame(ms));
+            if ms >= 200 {
+                for (side, contact) in bow_skating.0.iter().enumerate() {
+                    assert!(
+                        contact.locked.is_some(),
+                        "6-point 85-deg bow unlocked side {side} at ms={ms}"
+                    );
+                }
+            }
+            if ms == 2600 {
+                for (side, [_, shin, _]) in LEGS.into_iter().enumerate() {
+                    let solved = targets[shin.index()].expect("planted ankle after 85-deg bow");
+                    assert!(
+                        solved.0[2].abs() < 0.002,
+                        "6-point bow side {side} anchor crept: z={}",
+                        solved.0[2]
+                    );
+                }
+            }
+        }
+
+        // 3. Returning foot re-locks during active 6-point bilateral sway.
+        let mut relock = SkatingCorrection::default();
+        for ms in (0_u64..=1400).step_by(2) {
+            let sway = ms.saturating_sub(200).min(1200) as f32 / 1200.0;
+            let pose = stance(0.30 * sway, [0.105 * sway, 0.105 * sway]);
+            if ms == 500 {
+                relock.0[1].clear_lock();
+            }
+            let mut targets = [None; BONE_COUNT];
+            relock.apply(&mut targets, &geometry, &shin_only, &pose, frame(ms));
+        }
+        assert!(
+            relock.0[1].locked.is_some(),
+            "returning quiet shin foot should re-lock during 6-point bilateral sway"
+        );
+
+        // 4. Negative guards on 6-point: fast shin swing (> 1.5 rad/s) and stationary-pelvis
+        // single-foot slide must NOT falsely stay locked past MAX_DRAG.
+        let mut slide = SkatingCorrection::default();
+        for ms in (0_u64..=1100).step_by(2) {
+            let d = ms.saturating_sub(300) as f32 * 0.0001;
+            let pose = stance(0.0, [-d, 0.0]);
+            let mut targets = [None; BONE_COUNT];
+            slide.apply(&mut targets, &geometry, &shin_only, &pose, frame(ms));
+            if ms >= 1000 {
+                let left = Bone::LeftLowerLeg.index();
+                assert!(targets[left].is_none_or(|p| p.distance(pose[left].tail) < 0.002));
+            }
+        }
+        let mut swing = SkatingCorrection::default();
+        let mut max_swing_offset = 0.0_f32;
+        for ms in (0_u64..=1100).step_by(2) {
+            let u = ms.saturating_sub(200) as f32 / 900.0;
+            let mut pose = stance(0.28 * u, [0.14 * u, 0.14 * u]);
+            if ms >= 200 {
+                for [_, shin, _] in LEGS {
+                    pose[shin.index()].angular_velocity = Vector::X.scale(2.5);
+                }
+            }
+            let mut targets = [None; BONE_COUNT];
+            swing.apply(&mut targets, &geometry, &shin_only, &pose, frame(ms));
+            if let Some(target) = targets[LEGS[0][1].index()] {
+                max_swing_offset =
+                    max_swing_offset.max((target - pose[LEGS[0][1].index()].tail).length());
+            }
+        }
+        assert!(
+            max_swing_offset <= MAX_DRAG + 1e-5,
+            "fast shin swing (> 1.5 rad/s) latched 6-point bilateral_sway: offset={max_swing_offset:.4}"
+        );
+        // Fast shin swing also must not trigger 6-point sway_relock.
+        let mut swing_relock = SkatingCorrection::default();
+        for ms in (0_u64..=1400).step_by(2) {
+            let sway = ms.saturating_sub(200).min(1200) as f32 / 1200.0;
+            let mut pose = stance(0.30 * sway, [0.105 * sway, 0.105 * sway]);
+            if ms >= 500 {
+                pose[LEGS[1][1].index()].angular_velocity = Vector::X.scale(2.5);
+            }
+            if ms == 500 {
+                swing_relock.0[1].clear_lock();
+            }
+            let mut targets = [None; BONE_COUNT];
+            swing_relock.apply(&mut targets, &geometry, &shin_only, &pose, frame(ms));
+        }
+        assert!(
+            swing_relock.0[1].locked.is_none(),
+            "fast swinging shin must not re-lock via 6-point sway_relock"
         );
     }
 }
