@@ -13,7 +13,7 @@ use dangofbt_domain::{
 };
 use dangofbt_host_core::{
     Control, HostResult, IngressContext, IngressError, IngressPort, IngressTransport,
-    TelemetrySample, TelemetryTopic, transient,
+    TelemetrySample, TelemetryTopic, TimedUdpSocket, transient,
 };
 use dangofbt_protocol::udp::{self, Handshake, Packet, SensorStatus, ServerPacket};
 
@@ -57,20 +57,18 @@ impl IngressTransport for UdpTransport {
     }
 }
 
-/// Binds the Wi-Fi tracker UDP socket with the listener's standard read timeout.
+/// Binds the Wi-Fi tracker UDP socket.
 ///
 /// # Errors
 ///
-/// Returns any OS error encountered while binding the socket or configuring its read timeout.
+/// Returns any OS error encountered while binding the socket.
 pub fn bind(port: u16, loopback_only: bool) -> io::Result<UdpSocket> {
     let host = if loopback_only {
         Ipv4Addr::LOCALHOST
     } else {
         Ipv4Addr::UNSPECIFIED
     };
-    let socket = UdpSocket::bind((host, port))?;
-    socket.set_read_timeout(Some(IO_TIMEOUT))?;
-    Ok(socket)
+    UdpSocket::bind((host, port))
 }
 
 /// Runs the Wi-Fi tracker UDP receive, keepalive, rebind, and magnetometer-config loop until `control` stops.
@@ -85,6 +83,7 @@ pub fn run(
     forgotten: Receiver<Box<str>>,
 ) -> io::Result<()> {
     let bound_port = socket.local_addr()?.port();
+    let socket = TimedUdpSocket::new(socket)?;
     let mut server = TrackerListener {
         socket: Some(socket),
         bound_port: Some(bound_port),
@@ -102,8 +101,8 @@ pub fn run(
     };
     let mut buffer = vec![0; UDP_BUFFER_LEN];
     while !control.is_stopping() {
-        let incoming = if let Some(socket) = server.socket.as_ref() {
-            Some(socket.recv_from(&mut buffer))
+        let incoming = if let Some(socket) = server.socket.as_mut() {
+            Some(socket.recv_from_timeout(&mut buffer, IO_TIMEOUT))
         } else {
             let _ = control.wait_stopping(IO_TIMEOUT);
             None
@@ -153,7 +152,7 @@ pub fn run(
 }
 
 struct TrackerListener<'a> {
-    socket: Option<UdpSocket>,
+    socket: Option<TimedUdpSocket>,
     bound_port: Option<u16>,
     rebind_retry: Option<(u16, MonoTime)>,
     last_bind_failed_port: Option<u16>,
@@ -236,7 +235,7 @@ impl TrackerListener<'_> {
         self.close_all_peers()?;
         self.socket = None;
         self.bound_port = None;
-        match bind(desired_port, self.control.bind_loopback_only()) {
+        match bind(desired_port, self.control.bind_loopback_only()).and_then(TimedUdpSocket::new) {
             Ok(new_socket) => {
                 let actual_port = new_socket
                     .local_addr()

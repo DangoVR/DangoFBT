@@ -1,7 +1,7 @@
 //! Shared socket, HTTP framing, timestamp, and JSON escaping helpers for host bridges.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -226,5 +226,211 @@ impl HttpConnection<'_> {
             }
         }
         Ok(())
+    }
+}
+
+/// UDP socket wrapper for periodic receive loops with bounded receive timeouts.
+///
+/// On Windows, uses non-blocking mode paired with `WSAPoll` instead of `SO_RCVTIMEO` so
+/// cancelling a timed-out synchronous receive IRP in `mswsock`/`afd.sys` cannot silently
+/// drop a datagram arriving right at the timeout boundary.
+#[derive(Debug)]
+pub struct TimedUdpSocket {
+    socket: UdpSocket,
+    #[cfg(not(windows))]
+    read_timeout: Option<Duration>,
+}
+
+impl TimedUdpSocket {
+    /// Wraps an existing UDP socket for timed receives.
+    pub fn new(socket: UdpSocket) -> io::Result<Self> {
+        #[cfg(windows)]
+        {
+            socket.set_nonblocking(true)?;
+            Ok(Self { socket })
+        }
+        #[cfg(not(windows))]
+        {
+            Ok(Self {
+                socket,
+                read_timeout: None,
+            })
+        }
+    }
+
+    /// Binds a UDP socket on `addr` and configures it for timed receives.
+    pub fn bind(addr: impl ToSocketAddrs) -> io::Result<Self> {
+        Self::new(UdpSocket::bind(addr)?)
+    }
+
+    /// Returns the local socket address.
+    pub fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.socket.local_addr()
+    }
+
+    /// Sends `buf` to `addr` on the underlying UDP socket.
+    pub fn send_to(&self, buf: &[u8], addr: impl ToSocketAddrs) -> io::Result<usize> {
+        self.socket.send_to(buf, addr)
+    }
+
+    /// Receives one datagram, waiting at most `timeout` before returning a transient timeout error.
+    pub fn recv_from_timeout(
+        &mut self,
+        buf: &mut [u8],
+        timeout: Duration,
+    ) -> io::Result<(usize, SocketAddr)> {
+        #[cfg(windows)]
+        {
+            windows_udp::recv_from_timeout(&self.socket, buf, timeout)
+        }
+        #[cfg(not(windows))]
+        {
+            let effective = timeout.max(Duration::from_micros(1));
+            if self.read_timeout != Some(effective) {
+                self.socket.set_read_timeout(Some(effective))?;
+                self.read_timeout = Some(effective);
+            }
+            self.socket.recv_from(buf)
+        }
+    }
+}
+
+#[cfg(windows)]
+mod windows_udp {
+    use std::io;
+    use std::net::{SocketAddr, UdpSocket};
+    use std::os::windows::io::AsRawSocket;
+    use std::time::{Duration, Instant};
+
+    const POLLRDNORM: i16 = 0x0100;
+
+    #[repr(C)]
+    struct WsaPollFd {
+        fd: usize,
+        events: i16,
+        revents: i16,
+    }
+
+    #[link(name = "ws2_32")]
+    unsafe extern "system" {
+        fn WSAPoll(fds: *mut WsaPollFd, nfds: u32, timeout: i32) -> i32;
+        fn WSAGetLastError() -> i32;
+    }
+
+    pub(super) fn recv_from_timeout(
+        socket: &UdpSocket,
+        buf: &mut [u8],
+        timeout: Duration,
+    ) -> io::Result<(usize, SocketAddr)> {
+        match socket.recv_from(buf) {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+            other => return other,
+        }
+        if timeout.is_zero() {
+            return Err(io::Error::from(io::ErrorKind::TimedOut));
+        }
+        let deadline = Instant::now().checked_add(timeout);
+        loop {
+            let timeout_ms = match deadline {
+                Some(deadline) => {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return Err(io::Error::from(io::ErrorKind::TimedOut));
+                    }
+                    let whole_ms = remaining.as_millis();
+                    let extra_ms = u128::from(remaining.subsec_nanos() % 1_000_000 != 0);
+                    whole_ms.saturating_add(extra_ms).clamp(1, i32::MAX as u128) as i32
+                }
+                None => i32::MAX,
+            };
+            let mut pfd = WsaPollFd {
+                fd: socket.as_raw_socket() as usize,
+                events: POLLRDNORM,
+                revents: 0,
+            };
+            // SAFETY: `socket` stays alive across the call and `pfd` is one initialized `WSAPOLLFD`.
+            let rc = unsafe { WSAPoll(&mut pfd, 1, timeout_ms) };
+            if rc < 0 {
+                // SAFETY: `WSAGetLastError` reads the calling thread's last Winsock error code.
+                let error = io::Error::from_raw_os_error(unsafe { WSAGetLastError() });
+                if error.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(error);
+            }
+            if rc == 0 {
+                return Err(io::Error::from(io::ErrorKind::TimedOut));
+            }
+            match socket.recv_from(buf) {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
+                other => return other,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{Ipv4Addr, UdpSocket};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use super::{TimedUdpSocket, transient};
+
+    #[test]
+    fn timed_udp_socket_times_out_when_idle() {
+        let mut sock = TimedUdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut buf = [0u8; 64];
+        let err = sock
+            .recv_from_timeout(&mut buf, Duration::from_millis(5))
+            .unwrap_err();
+        assert!(transient(&err), "unexpected error: {err:?}");
+    }
+
+    #[test]
+    fn timed_udp_socket_preserves_datagrams_across_timeout_boundaries() {
+        let mut rx = TimedUdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let dst = rx.local_addr().unwrap();
+        let tx = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+
+        let total = 300usize;
+        let received = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let rx_count = Arc::clone(&received);
+        let rx_stop = Arc::clone(&stop);
+
+        let reader = thread::spawn(move || {
+            let mut buf = [0u8; 64];
+            while !rx_stop.load(Ordering::Relaxed) {
+                match rx.recv_from_timeout(&mut buf, Duration::from_millis(1)) {
+                    Ok((len, _)) => {
+                        assert_eq!(len, 64);
+                        rx_count.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(error) if transient(&error) => {}
+                    Err(error) => panic!("unexpected recv error: {error:?}"),
+                }
+            }
+        });
+
+        let payload = [0x5Au8; 64];
+        for i in 0..total {
+            tx.send_to(&payload, dst).unwrap();
+            let next = Instant::now() + Duration::from_micros(900 + (i as u64 % 250));
+            while Instant::now() < next {
+                std::hint::spin_loop();
+            }
+        }
+
+        let drain_deadline = Instant::now() + Duration::from_secs(1);
+        while received.load(Ordering::Relaxed) < total && Instant::now() < drain_deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        stop.store(true, Ordering::Relaxed);
+        reader.join().unwrap();
+
+        assert_eq!(received.load(Ordering::Relaxed), total);
     }
 }

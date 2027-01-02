@@ -32,7 +32,8 @@ pub use device_mgmt::{
 };
 pub use game_routing::{FrameKey, GameRouting, GameRoutingState};
 pub use net_util::{
-    HttpConnection, MAX_HTTP_REQUEST, bind_tcp, json_escape, serve_tcp, stamp_ms, transient,
+    HttpConnection, MAX_HTTP_REQUEST, TimedUdpSocket, bind_tcp, json_escape, serve_tcp, stamp_ms,
+    transient,
 };
 pub use pose_waker::DesktopIpcWaker;
 pub use recording::{CaptureStatus, Marker, Observation, TakePlayer};

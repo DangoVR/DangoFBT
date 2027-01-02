@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -11,7 +11,9 @@ use dangofbt_domain::{
     BONE_COUNT, Bone, CaptureTime, ChannelIndex, EphemeralOrigin, IngressEvent, LiveChannel, Point,
     PoseTime, RawRotation, RawSample, SessionId, TrackerHardwareMeta, TrackerIdentity,
 };
-use dangofbt_host_core::{CoreHandle, IngressError, IngressPort, TopologyUpdate, transient};
+use dangofbt_host_core::{
+    CoreHandle, IngressError, IngressPort, TimedUdpSocket, TopologyUpdate, transient,
+};
 use dangofbt_protocol::osc::{self, OscMessage, OscPacket};
 use dangofbt_protocol::vmc::{VmcDeviceKind, VmcFrame, VmcMessage, VmcTransform, VrmOffsets};
 use dangofbt_state::BridgeTopology;
@@ -38,7 +40,7 @@ pub struct VmcPoseConfig {
 /// Bound VMC UDP socket and encoding configuration ready to run on a worker thread.
 #[derive(Debug)]
 pub struct VmcPoseBridge {
-    socket: UdpSocket,
+    socket: TimedUdpSocket,
     output: SocketAddr,
     mirror_tracking: bool,
     fixed_hip_height: Option<f32>,
@@ -48,8 +50,7 @@ pub struct VmcPoseBridge {
 impl VmcPoseBridge {
     /// Binds a VMC UDP listener on `input` that transmits solved poses to `output`.
     pub fn bind(input: SocketAddr, output: SocketAddr, config: VmcPoseConfig) -> io::Result<Self> {
-        let socket = UdpSocket::bind(input)?;
-        socket.set_read_timeout(Some(BRIDGE_INTERVAL))?;
+        let socket = TimedUdpSocket::bind(input)?;
         Ok(Self {
             socket,
             output,
@@ -66,7 +67,7 @@ impl VmcPoseBridge {
 
     /// Runs the VMC receive/transmit loop until `stop` or server shutdown is signaled.
     pub fn run(
-        self,
+        mut self,
         core: &CoreHandle,
         state: &VmcSharedState,
         ingress: IngressPort,
@@ -84,7 +85,7 @@ impl VmcPoseBridge {
             if core.control().is_stopping() || stop.load(Ordering::Relaxed) {
                 break Ok(());
             }
-            match self.poll_incoming(&mut rx, &mut peers, core, state, &ingress) {
+            match self.poll_incoming(&mut rx, &mut peers, core, state, &ingress, read_timeout) {
                 Ok(true) => {}
                 Ok(false) => break Ok(()),
                 Err(error) => break Err(error),
@@ -92,15 +93,11 @@ impl VmcPoseBridge {
             // A packet arriving just before the deadline must not postpone output by another 16 ms.
             let now = Instant::now();
             let remaining = next_send.saturating_duration_since(now);
-            let timeout = if remaining.is_zero() {
+            read_timeout = if remaining.is_zero() {
                 BRIDGE_INTERVAL
             } else {
                 remaining
             };
-            if timeout != read_timeout {
-                self.socket.set_read_timeout(Some(timeout))?;
-                read_timeout = timeout;
-            }
             if !remaining.is_zero() {
                 continue;
             }
@@ -137,14 +134,15 @@ impl VmcPoseBridge {
     }
 
     fn poll_incoming(
-        &self,
+        &mut self,
         rx: &mut [u8],
         peers: &mut HashMap<SocketAddr, VmcPeer>,
         core: &CoreHandle,
         state: &VmcSharedState,
         ingress: &IngressPort,
+        timeout: Duration,
     ) -> io::Result<bool> {
-        match self.socket.recv_from(rx) {
+        match self.socket.recv_from_timeout(rx, timeout) {
             Ok((len, address)) => {
                 let at = ingress.now();
                 if let Ok(packet) = osc::decode(&rx[..len]) {

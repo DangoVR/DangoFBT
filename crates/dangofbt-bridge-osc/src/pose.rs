@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -14,8 +14,8 @@ use dangofbt_domain::{
     WorldSpace,
 };
 use dangofbt_host_core::{
-    Control, CoreHandle, GameRouting, IngressError, IngressPort, TopologyUpdate, stamp_ms,
-    transient,
+    Control, CoreHandle, GameRouting, IngressError, IngressPort, TimedUdpSocket, TopologyUpdate,
+    stamp_ms, transient,
 };
 use dangofbt_protocol::osc::{self, OscPacket, vrchat};
 use dangofbt_state::{BridgeTopology, ResetFeedbackKind};
@@ -42,7 +42,7 @@ pub struct VrchatOscBridgeConfig {
 #[derive(Debug)]
 pub struct VrchatOscPoseBridge {
     config: VrchatOscBridgeConfig,
-    socket: UdpSocket,
+    socket: TimedUdpSocket,
     output: SocketAddr,
     shared: Arc<VrchatOscSharedState>,
 }
@@ -55,8 +55,7 @@ impl VrchatOscPoseBridge {
         output: SocketAddr,
         shared: Arc<VrchatOscSharedState>,
     ) -> io::Result<Self> {
-        let socket = UdpSocket::bind(input)?;
-        socket.set_read_timeout(Some(BRIDGE_INTERVAL))?;
+        let socket = TimedUdpSocket::bind(input)?;
         Ok(Self {
             config,
             socket,
@@ -72,7 +71,7 @@ impl VrchatOscPoseBridge {
 
     /// Runs the VRChat OSC receive/send loop until `control` or `stop` signals shutdown.
     pub fn run(
-        self,
+        mut self,
         core: &CoreHandle,
         ingress: IngressPort,
         control: &Control,
@@ -82,7 +81,7 @@ impl VrchatOscPoseBridge {
         let mut rx = vec![0; 65_536];
         if !self.config.tracking {
             while !control.is_stopping() && !stop.load(Ordering::Relaxed) {
-                self.poll_incoming(&mut rx, &mut peers, &ingress)?;
+                self.poll_incoming(&mut rx, &mut peers, &ingress, BRIDGE_INTERVAL)?;
             }
             return Ok(());
         }
@@ -99,7 +98,7 @@ impl VrchatOscPoseBridge {
             if control.is_stopping() || stop.load(Ordering::Relaxed) {
                 break Ok(());
             }
-            match self.poll_incoming(&mut rx, &mut peers, &ingress) {
+            match self.poll_incoming(&mut rx, &mut peers, &ingress, read_timeout) {
                 Ok(true) => {}
                 Ok(false) => break Ok(()),
                 Err(error) => break Err(error),
@@ -107,15 +106,11 @@ impl VrchatOscPoseBridge {
             // A wrist packet just before the deadline must not postpone output by another 16 ms.
             let now = Instant::now();
             let remaining = next_send.saturating_duration_since(now);
-            let timeout = if remaining.is_zero() {
+            read_timeout = if remaining.is_zero() {
                 BRIDGE_INTERVAL
             } else {
                 remaining
             };
-            if timeout != read_timeout {
-                self.socket.set_read_timeout(Some(timeout))?;
-                read_timeout = timeout;
-            }
             if !remaining.is_zero() {
                 continue;
             }
@@ -147,12 +142,13 @@ impl VrchatOscPoseBridge {
     }
 
     fn poll_incoming(
-        &self,
+        &mut self,
         rx: &mut [u8],
         peers: &mut HashMap<SocketAddr, VrchatPeer>,
         ingress: &IngressPort,
+        timeout: Duration,
     ) -> io::Result<bool> {
-        match self.socket.recv_from(rx) {
+        match self.socket.recv_from_timeout(rx, timeout) {
             Ok((len, address)) => {
                 let at = ingress.now();
                 if let Ok(packet) = osc::decode(&rx[..len]) {
