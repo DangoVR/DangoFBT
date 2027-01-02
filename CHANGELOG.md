@@ -21,6 +21,59 @@ suffixes:
 
 ## [Unreleased]
 
+## [27.1.0-beta.11] - 2027-01-02
+
+### Added
+
+- Added continuous 3D posture guide animations (with procedural floor, ring, controller, and
+  limb cues plus Pause/Resume and Replay controls) and synchronized SteamVR guidance panels
+  with 3D room-space markers for leg/arm measurement and mounting calibration.
+- Added wrist-aligned T-pose arm-length measurement with optional Forward Reach (shoulder width)
+  and 90-degree Bent Elbows (upper/lower arm ratio) refinement steps, plus conditional **Arm
+  Length** and **Upper Arm Length** sliders on scaled body proportions whenever worn arm or
+  physical wrist trackers are active.
+- Added desktop **Home** display settings for **Right panel layout** (switch between 50/50 split
+  and full-panel expand mode) and **Show height in 3D preview** (toggle the top-left height pill).
+
+### Changed
+
+- Simplified primary views (**Home**, **Sidebar**, **Receiver** and **Tracker Details**, **Body
+  Proportions**, and **Devices** calibration) with two-layer progressive disclosure, and split
+  **Firmware** updates into dedicated **Wireless updates** and step-guided **Wired updates
+  (USB / DFU)** tabs with board-matched filtering.
+- Changed the default chest output anchor to **Center** (50% chest rotation), exposed **Hip
+  Width** on the initial physical proportions screen, switched avatar alignment's default tab to
+  **Torso**, gated **AutoBone** and advanced game-offset controls behind **Developer Mode**,
+  and migrated developer-only game offsets with a one-time notice when Developer Mode is off.
+- Displayed assigned body parts beside assigned trackers across **Devices Overview**,
+  **Calibration**, and **Firmware** lists, and kept calibration movement highlighting focused on
+  individual batch cards instead of the lower target panel.
+- Reduced steady-state RAM usage and idle background work by restoring QuickJS debug-table
+  stripping, dropping pinned `.nshpkg` source maps, switching the raw HID packet log buffer to
+  on-demand capture with automatic idle reclaim, compacting embedded Fluent localization tables,
+  lazily loading the firmware board catalog, merging duplicate 500 ms serial/OpenDFU scans into
+  one OS pass, pausing background device polling and unmounting 3D viewports while the window is
+  hidden, and relaxing idle gamepad polling to 500 ms.
+
+### Fixed
+
+- Fixed Windows `SO_RCVTIMEO` UDP datagram loss across Wi-Fi trackers, VRChat OSC, and VMC by
+  polling sockets with `WSAPoll` before non-blocking reads.
+- Improved SlimeNRF wireless ESB OTA reliability: preferred standard receiver firmware over
+  `DataCollect_CDC` during auto-match with inline choosers for genuinely ambiguous targets, kept
+  the online device list stable across active transfers and reboots, raised receiver activation
+  confirmation from 3 s to 8 s, and added clear status feedback with a **Mark as checked** action
+  when rechecking an online receiver running the same build.
+- Prevented foot skating in scaled game poses when torso scaling is active, improved 6-point
+  bilateral sway and deep forward bow floor locking, and reconciled active standing floor height
+  after physical standing height or scaled proportion edits.
+- Reconciled superseded Fast OTA package artifacts and official bundled extensions on full shell
+  installs and downward channel switches, and serialized updater update operations without
+  blocking update checks.
+- Restricted the wired DFU reboot list to locally USB-connected devices, resolved percentage
+  dialog heights so scrollable receiver telemetry dialogs keep their layout, and center-aligned
+  inline header badges.
+
 ## [27.1.0-beta.10] - 2027-01-01
 
 ### Added
