@@ -73,7 +73,6 @@ pub struct UnifiedFirmwareJob {
 /// One firmware queue per host. Attach the live host services before discovery.
 #[derive(Debug)]
 pub struct UnifiedFirmwareHub {
-    catalog: &'static BoardCatalog,
     esp: Option<Esp>,
     #[cfg(feature = "slimenrf")]
     receivers: Option<Arc<dyn esb_ota::Radio>>,
@@ -84,10 +83,9 @@ pub struct UnifiedFirmwareHub {
 }
 
 impl UnifiedFirmwareHub {
-    /// Loads the bundled board identities. Wired devices need no live host connection.
+    /// Creates the firmware hub without eagerly parsing the board catalog YAML on startup.
     pub fn new() -> Result<Self, DeviceActionError> {
         Ok(Self {
-            catalog: BOARD_CATALOG.as_ref().map_err(Clone::clone)?,
             esp: None,
             #[cfg(feature = "slimenrf")]
             receivers: None,
@@ -130,9 +128,14 @@ impl UnifiedFirmwareHub {
         })
     }
 
+    pub(super) fn load_catalog(&self) -> Result<&'static BoardCatalog, DeviceActionError> {
+        BOARD_CATALOG.as_ref().map_err(Clone::clone)
+    }
+
     #[must_use]
     pub fn catalog(&self) -> &BoardCatalog {
-        self.catalog
+        self.load_catalog()
+            .expect("bundled firmware board catalog must parse")
     }
 
     /// Validates a selected image for one previously discovered endpoint. The returned
@@ -189,7 +192,7 @@ impl UnifiedFirmwareHub {
             }
             #[cfg(feature = "slimenrf")]
             Endpoint::Esb(target) => Transfer::Esb(esb_ota::prepare(
-                self.catalog,
+                self.load_catalog()?,
                 target,
                 candidate.kind,
                 name,
@@ -203,22 +206,20 @@ impl UnifiedFirmwareHub {
                 if candidate.kind == FirmwareUpdateKind::Application {
                     self.check_uf2_name(volume.board_id(), name, candidate.method)?;
                 }
-                let image = uf2::prepare(self.catalog, &volume, candidate.kind, bytes.into())?;
+                let image =
+                    uf2::prepare(self.load_catalog()?, &volume, candidate.kind, bytes.into())?;
                 Transfer::Uf2 { volume, image }
             }
             #[cfg(feature = "opendfu")]
             Endpoint::OpenDfu(port) => {
-                let target = self
-                    .catalog
+                let catalog = self.load_catalog()?;
+                let target = catalog
                     .opendfu_targets
                     .iter()
                     .find(|target| Some(target.name.as_str()) == candidate.board_id.as_deref())
                     .ok_or(DeviceActionError::Unsupported)?;
                 if (board_catalog::dangofbt_filename(name) && !target.matches_filename(name))
-                    || self
-                        .catalog
-                        .targets()
-                        .any(|board| board.matches_filename(name))
+                    || catalog.targets().any(|board| board.matches_filename(name))
                 {
                     return Err(invalid(
                         "the selected file belongs to another board, not Holyiot",
@@ -243,8 +244,8 @@ impl UnifiedFirmwareHub {
         name: &str,
         method: FirmwareMethod,
     ) -> Result<(), DeviceActionError> {
-        if self
-            .catalog
+        let catalog = self.load_catalog()?;
+        if catalog
             .uf2_applications(board_id)
             .any(|board| board.matches_filename(name))
         {
@@ -252,10 +253,7 @@ impl UnifiedFirmwareHub {
         }
         if method == FirmwareMethod::Uf2Batch
             || board_catalog::dangofbt_filename(name)
-            || self
-                .catalog
-                .targets()
-                .any(|board| board.matches_filename(name))
+            || catalog.targets().any(|board| board.matches_filename(name))
         {
             return Err(invalid(format!(
                 "{name} does not match UF2 Board-ID {board_id}"

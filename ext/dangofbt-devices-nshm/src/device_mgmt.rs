@@ -532,7 +532,7 @@ pub(crate) mod usb {
         TrackerLinkKind, UntrackedDeviceSnapshot, opendfu,
         serial_console::{
             SerialConsoleManager, SerialDeviceKind, SerialLineEntry, SerialLineKind,
-            SerialPortInfo, try_enumerate_serial_ports,
+            SerialPortInfo, try_enumerate_serial_and_opendfu_ports, try_enumerate_serial_ports,
         },
         uf2,
     };
@@ -552,24 +552,34 @@ pub(crate) mod usb {
         readers: Mutex<BTreeMap<Box<str>, Reader>>,
         routes: Arc<ReceiverControlRoutes>,
         enumerate: PortEnumerator,
+        shared_opendfu_scan: bool,
     }
 
     impl Default for Ports {
         fn default() -> Self {
-            Self::new(
-                Arc::new(ReceiverControlRoutes::new()),
-                Arc::new(try_enumerate_serial_ports),
-            )
+            Self::live(Arc::new(ReceiverControlRoutes::new()))
         }
     }
 
     impl Ports {
+        fn live(routes: Arc<ReceiverControlRoutes>) -> Self {
+            Self {
+                inventory: Mutex::default(),
+                readers: Mutex::default(),
+                routes,
+                enumerate: Arc::new(try_enumerate_serial_ports),
+                shared_opendfu_scan: true,
+            }
+        }
+
+        #[cfg(test)]
         fn new(routes: Arc<ReceiverControlRoutes>, enumerate: PortEnumerator) -> Self {
             Self {
                 inventory: Mutex::default(),
                 readers: Mutex::default(),
                 routes,
                 enumerate,
+                shared_opendfu_scan: false,
             }
         }
 
@@ -603,10 +613,7 @@ pub(crate) mod usb {
     impl Devices {
         pub(super) fn new(engine: &EngineHandle) -> Arc<Self> {
             let routes = engine.hid_control_routes();
-            let ports = Arc::new(Ports::new(
-                routes.clone(),
-                Arc::new(try_enumerate_serial_ports),
-            ));
+            let ports = Arc::new(Ports::live(routes.clone()));
             let core = engine.core().clone();
             let provider = SlimeNrfProvider::new(routes, Arc::new(move || core.latest_overview()))
                 .with_direct_console(ports.clone());
@@ -655,14 +662,30 @@ pub(crate) mod usb {
             mut snapshot: DeviceManagementSnapshot,
             coordinator: &DeviceOperationCoordinator,
         ) -> DeviceManagementSnapshot {
-            {
+            let opendfu_ports = if self.ports.shared_opendfu_scan {
                 let mut inventory = self.ports.inventory.lock().expect("USB inventory");
                 inventory.learn_from_snapshot(&snapshot);
-                match (self.ports.enumerate)() {
-                    Ok(ports) => inventory.refresh(&mut snapshot, ports),
-                    Err(_) => inventory.apply_cached(&mut snapshot),
+                match try_enumerate_serial_and_opendfu_ports() {
+                    Ok((ports, dfu)) => {
+                        inventory.refresh(&mut snapshot, ports);
+                        Some(dfu)
+                    }
+                    Err(_) => {
+                        inventory.apply_cached(&mut snapshot);
+                        None
+                    }
                 }
-            }
+            } else {
+                {
+                    let mut inventory = self.ports.inventory.lock().expect("USB inventory");
+                    inventory.learn_from_snapshot(&snapshot);
+                    match (self.ports.enumerate)() {
+                        Ok(ports) => inventory.refresh(&mut snapshot, ports),
+                        Err(_) => inventory.apply_cached(&mut snapshot),
+                    }
+                }
+                opendfu::discover().ok()
+            };
             self.sync_aliases(coordinator);
             if let Ok(volumes) = uf2::discover() {
                 for volume in volumes {
@@ -675,7 +698,7 @@ pub(crate) mod usb {
                         });
                 }
             }
-            if let Ok(ports) = opendfu::discover() {
+            if let Some(ports) = opendfu_ports {
                 for port in ports {
                     snapshot
                         .untracked_devices

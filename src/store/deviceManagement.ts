@@ -490,6 +490,39 @@ export interface DeviceManagementBridge {
   hasActiveFirmwareJobs(): Promise<boolean>;
 }
 
+const deepFrozenSnapshots = new WeakSet<object>();
+
+function deepFreezeInPlace(node: unknown, seen: Set<object>): void {
+  if (node === null || typeof node !== "object" || seen.has(node)) return;
+  seen.add(node);
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      deepFreezeInPlace(node[i], seen);
+    }
+  } else {
+    for (const key of Object.keys(node)) {
+      deepFreezeInPlace((node as Record<string, unknown>)[key], seen);
+    }
+  }
+  Object.freeze(node);
+}
+
+/**
+ * Recursively freezes a freshly materialized native snapshot in place and marks it so
+ * plugin facades can expose it read-only without deep-cloning the entire tree again.
+ */
+export function markDeepFrozen<T>(value: T): T {
+  if (value !== null && typeof value === "object") {
+    deepFreezeInPlace(value, new Set());
+    deepFrozenSnapshots.add(value);
+  }
+  return value;
+}
+
+export function isDeepFrozen(value: unknown): boolean {
+  return value !== null && typeof value === "object" && deepFrozenSnapshots.has(value);
+}
+
 export interface DeviceManagementController extends Omit<DeviceManagementBridge, "onSnapshot" | "firmwareJobs" | "hasActiveFirmwareJobs"> {
   snapshot(): DeviceManagementSnapshot | undefined;
   firmwareCandidates(): readonly FirmwareCandidateSnapshot[];
@@ -506,6 +539,7 @@ export interface DeviceManagementController extends Omit<DeviceManagementBridge,
   refreshFirmwareJobs(): Promise<readonly UnifiedFirmwareJob[]>;
   invokeCustom(target: CustomCommandTarget, req: CustomCommandRequest): Promise<DeviceActionOutcome>;
   subscribeSnapshot(listener: (snapshot: DeviceManagementSnapshot | undefined) => void): Stop;
+  setPollingPaused?(paused: boolean): void;
   dispose(): void;
 }
 
@@ -538,11 +572,17 @@ export function createDeviceManagementController(bridge: DeviceManagementBridge)
     }
   }
 
-  const stop = bridge.onSnapshot((value) => {
-    if (disposed) return;
-    snapshotRevision++;
-    publishSnapshot(value);
-  });
+  let pollingPaused = false;
+  let stop: Stop | null = null;
+  function attachSnapshotStream() {
+    if (disposed || stop) return;
+    stop = bridge.onSnapshot((value) => {
+      if (disposed) return;
+      snapshotRevision++;
+      publishSnapshot(value);
+    });
+  }
+  attachSnapshotStream();
 
   async function request<T>(send: () => Promise<T>, receive?: (value: T) => void): Promise<T> {
     if (disposed) throw new Error("Device management controller disposed");
@@ -674,11 +714,22 @@ export function createDeviceManagementController(bridge: DeviceManagementBridge)
     startUf2Batch: (selection) => firmwareCommand(() => bridge.startUf2Batch(selection)),
     stopUf2Batch: () => firmwareCommand(() => bridge.stopUf2Batch()),
     uf2BatchStatus: () => request(() => bridge.uf2BatchStatus()),
+    setPollingPaused(paused) {
+      if (disposed || paused === pollingPaused) return;
+      pollingPaused = paused;
+      if (paused) {
+        stop?.();
+        stop = null;
+      } else {
+        attachSnapshotStream();
+      }
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
       snapshotListeners.clear();
-      stop();
+      stop?.();
+      stop = null;
       busy.set(false);
     },
   };

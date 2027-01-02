@@ -423,6 +423,10 @@ impl UnifiedFirmwareHub {
         trackers: Option<&[TrackerSummary]>,
         inventory: &mut Inventory,
     ) -> Option<DeviceActionError> {
+        let catalog = match self.load_catalog() {
+            Ok(catalog) => catalog,
+            Err(err) => return Some(err),
+        };
         let receivers = routes.snapshots();
         let mut probes = self.plan_probes(&receivers, trackers);
         let mut pending = probes.iter_mut().filter(|probe| !probe.missing.is_empty());
@@ -442,7 +446,7 @@ impl UnifiedFirmwareHub {
                 ProtocolFamily::SlimeNrfLegacy
             };
             for device in probe.devices {
-                inventory.radio(self.catalog, device, family.clone());
+                inventory.radio(catalog, device, family.clone());
             }
             error = probe.error.or(error);
         }
@@ -452,6 +456,8 @@ impl UnifiedFirmwareHub {
     /// Probes the attached services and local USB devices. An unavailable interface
     /// does not hide candidates on other transports.
     pub fn discover(&self) -> Result<Vec<FirmwareCandidateSnapshot>, DeviceActionError> {
+        #[cfg(any(feature = "uf2", feature = "opendfu"))]
+        let catalog = self.load_catalog()?;
         let mut inventory = Inventory::default();
         let mut error = None;
         let overview = self.esp.as_ref().and_then(|esp| inventory.esp(esp));
@@ -459,12 +465,12 @@ impl UnifiedFirmwareHub {
             error = Some(DeviceActionError::NotConnected);
         }
         #[cfg(feature = "uf2")]
-        if let Err(err) = inventory.volumes(self.catalog) {
+        if let Err(err) = inventory.volumes(catalog) {
             error = Some(err);
         }
         #[cfg(feature = "opendfu")]
         match super::opendfu::discover() {
-            Ok(ports) => inventory.ports(self.catalog, &ports),
+            Ok(ports) => inventory.ports(catalog, &ports),
             Err(err) => error = Some(err),
         }
         #[cfg(feature = "slimenrf")]

@@ -1,4 +1,4 @@
-import { platform } from "nsh";
+import { nativeModule, platform } from "nsh";
 import { NativeI18n, DangoFbtEngineSession } from "dangofbt-native";
 import { DeviceHubSession } from "dangofbt-devices-nshm";
 import type { DevToolsSession } from "dangofbt-devtools-nshm";
@@ -12,34 +12,35 @@ import { readShellInfo } from "../desktop";
 import { getPlatformCapabilities } from "../lib/platformCapabilities";
 import type { AppBuildInfo } from "../pages/settings";
 import type { HidForwardStatus } from "../store/hidForward";
-import type {
-  CalibrationSessionSnapshot,
-  CommandReceipt,
-  DangoFbtNativeBridge,
-  DeviceActionOutcome,
-  DeviceActionResult,
-  DeviceManagementSnapshot,
-  DownloadedFirmwareFile,
-  EngineCommand,
-  FirmwareCandidateSnapshot,
-  FirmwareJobState,
-  HidLogSnapshot,
-  HidLogStats,
-  LocalMatchResult,
-  OverviewDelta,
-  RawCapturePreview,
-  RawCaptureSource,
-  RawCaptureSummary,
-  RemoteFirmwareArtifact,
-  RemoteFirmwareVersion,
-  ThermalDumpAnalysisSnapshot,
-  Uf2BatchState,
-  UiLocaleSpan,
-  UiState,
-  UnifiedFirmwareJob,
-  VqfChartPoint,
-  VqfDrift,
-  VqfReplaySnapshot,
+import {
+  markDeepFrozen,
+  type CalibrationSessionSnapshot,
+  type CommandReceipt,
+  type DangoFbtNativeBridge,
+  type DeviceActionOutcome,
+  type DeviceActionResult,
+  type DeviceManagementSnapshot,
+  type DownloadedFirmwareFile,
+  type EngineCommand,
+  type FirmwareCandidateSnapshot,
+  type FirmwareJobState,
+  type HidLogSnapshot,
+  type HidLogStats,
+  type LocalMatchResult,
+  type OverviewDelta,
+  type RawCapturePreview,
+  type RawCaptureSource,
+  type RawCaptureSummary,
+  type RemoteFirmwareArtifact,
+  type RemoteFirmwareVersion,
+  type ThermalDumpAnalysisSnapshot,
+  type Uf2BatchState,
+  type UiLocaleSpan,
+  type UiState,
+  type UnifiedFirmwareJob,
+  type VqfChartPoint,
+  type VqfDrift,
+  type VqfReplaySnapshot,
 } from "../store";
 
 export interface StartupFailure {
@@ -112,31 +113,23 @@ export interface NativeBridgeHandle {
   readonly dispose: () => void;
 }
 
+type DevToolsModule = { readonly DevToolsSession: new () => DevToolsSession };
+type DesktopShellModule = { readonly DesktopShellSession: new () => DesktopShellSession };
+
 function createDevToolsHandle(): DevToolsSessionHandle {
   let instance: DevToolsSession | null = null;
-  let loading: Promise<DevToolsSession> | null = null;
   let disposed = false;
 
   const load = (): Promise<DevToolsSession> => {
     if (disposed) return Promise.reject(new Error("DevToolsSession is disposed"));
     if (instance) return Promise.resolve(instance);
-    if (!loading) {
-      loading = import("dangofbt-devtools-nshm")
-        .then((mod) => {
-          const created = new mod.DevToolsSession();
-          if (disposed) {
-            created.dispose();
-            throw new Error("DevToolsSession is disposed");
-          }
-          instance = created;
-          return created;
-        })
-        .catch((error) => {
-          loading = null;
-          throw error;
-        });
+    try {
+      const mod = nativeModule<DevToolsModule>("dangofbt-devtools-nshm");
+      instance = new mod.DevToolsSession();
+      return Promise.resolve(instance);
+    } catch (error) {
+      return Promise.reject(error);
     }
-    return loading;
   };
 
   return {
@@ -154,50 +147,40 @@ function createDevToolsHandle(): DevToolsSessionHandle {
 
 function createDesktopShellHandle(): DesktopShellHandle {
   let instance: DesktopShellSession | null = null;
-  let loading: Promise<DesktopShellSession> | null = null;
   let disposed = false;
-  let pendingDiscord: { enabled: boolean; activity: string | null } | null = null;
 
-  const load = (): Promise<DesktopShellSession> => {
-    if (disposed) return Promise.reject(new Error("DesktopShellSession is disposed"));
-    if (instance) return Promise.resolve(instance);
-    if (!loading) {
-      loading = import("dangofbt-desktop-nshm")
-        .then((mod) => {
-          const created = new mod.DesktopShellSession();
-          if (disposed) {
-            created.dispose();
-            throw new Error("DesktopShellSession is disposed");
-          }
-          instance = created;
-          if (pendingDiscord) {
-            const { enabled, activity } = pendingDiscord;
-            pendingDiscord = null;
-            created.syncDiscordPresence(enabled, activity);
-          }
-          return created;
-        })
-        .catch((error) => {
-          loading = null;
-          throw error;
-        });
+  const ensure = (): DesktopShellSession => {
+    if (disposed) throw new Error("DesktopShellSession is disposed");
+    if (!instance) {
+      const mod = nativeModule<DesktopShellModule>("dangofbt-desktop-nshm");
+      instance = new mod.DesktopShellSession();
     }
-    return loading;
+    return instance;
   };
 
-  // Warm the desktop shell module immediately so tick-1 gamepad polling and Discord RPC are live.
-  void load().catch(() => {});
+  const load = (): Promise<DesktopShellSession> => {
+    try {
+      return Promise.resolve(ensure());
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  };
+
+  try {
+    ensure();
+  } catch {
+    // Desktop shell module is only linked on desktop targets.
+  }
 
   return {
     load,
     current: () => instance,
     syncDiscordPresence: (enabled, activity) => {
       if (disposed) return;
-      if (instance) {
-        instance.syncDiscordPresence(enabled, activity);
-      } else {
-        pendingDiscord = { enabled, activity };
-        void load().catch(() => {});
+      try {
+        ensure().syncDiscordPresence(enabled, activity);
+      } catch {
+        // Desktop shell module unavailable.
       }
     },
     pollGamepadActions: () => (disposed || !instance ? [] : instance.pollGamepadActions()),
@@ -211,7 +194,6 @@ function createDesktopShellHandle(): DesktopShellHandle {
     revealRecordingDirectory: (path) => load().then((shell) => shell.revealRecordingDirectory(path)),
     dispose: () => {
       disposed = true;
-      pendingDiscord = null;
       if (instance) {
         instance.dispose();
         instance = null;
@@ -237,8 +219,8 @@ export function createNativeBridge(
       run: (action) => devices.hidForwardAction(action),
     },
     deviceMgmt: {
-      inspect: () => devices.inspect() as Promise<DeviceManagementSnapshot>,
-      onSnapshot: (listener) => devices.onSnapshot((value) => listener(value as DeviceManagementSnapshot)),
+      inspect: () => devices.inspect().then((value) => markDeepFrozen(value as DeviceManagementSnapshot)),
+      onSnapshot: (listener) => devices.onSnapshot((value) => listener(markDeepFrozen(value as DeviceManagementSnapshot))),
       executeAction: (action) => devices.executeAction(action) as Promise<DeviceActionOutcome>,
       executeBatchActions: (targets, action) =>
         devices.executeBatchActions(targets, action) as Promise<readonly DeviceActionResult[]>,

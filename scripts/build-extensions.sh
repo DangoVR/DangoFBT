@@ -135,6 +135,8 @@ if [[ "$run_publish" -eq 1 ]]; then
   publish_args=(
     --extension
     --app "$REPO_ROOT"
+    --source-map none
+    --strip-debug
     --key "$key_path"
     --cert "$cert_path"
   )

@@ -4,7 +4,7 @@ use std::collections::{HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -17,6 +17,7 @@ use dangofbt_protocol::hid_console::HID_CONSOLE_USAGE_PAGE;
 use serde::Serialize;
 
 const CAPACITY: usize = 4096;
+const READER_LEASE_MS: u64 = 30_000;
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 
@@ -383,16 +384,31 @@ impl Recording {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct State {
     entries: VecDeque<Arc<HidLogEntry>>,
+    next_seq: u64,
     recording: Option<Recording>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            entries: VecDeque::new(),
+            next_seq: 1,
+            recording: None,
+        }
+    }
 }
 
 #[derive(Debug)]
 pub struct HidLogBus {
     epoch: Instant,
     epoch_utc: SystemTime,
+    // `u64::MAX` keeps capture always active; `0` means idle until a reader or recorder wakes it.
+    active_until_ms: AtomicU64,
+    reader_lease_ms: u64,
+    recording_active: AtomicBool,
     state: Mutex<State>,
     lifecycle: Mutex<()>,
 }
@@ -408,9 +424,36 @@ impl HidLogBus {
         Self {
             epoch: Instant::now(),
             epoch_utc: SystemTime::now(),
+            active_until_ms: AtomicU64::new(u64::MAX),
+            reader_lease_ms: READER_LEASE_MS,
+            recording_active: AtomicBool::new(false),
             state: Mutex::default(),
             lifecycle: Mutex::default(),
         }
+    }
+
+    /// Starts idle with zero ring allocation until a reader queries or recording starts.
+    /// Automatically drains and frees ring capacity after the reader lease expires.
+    pub fn new_on_demand() -> Self {
+        Self::new_on_demand_with_lease_ms(READER_LEASE_MS)
+    }
+
+    fn new_on_demand_with_lease_ms(reader_lease_ms: u64) -> Self {
+        Self {
+            epoch: Instant::now(),
+            epoch_utc: SystemTime::now(),
+            active_until_ms: AtomicU64::new(0),
+            reader_lease_ms,
+            recording_active: AtomicBool::new(false),
+            state: Mutex::default(),
+            lifecycle: Mutex::default(),
+        }
+    }
+
+    fn arm_reader(&self) {
+        let now_ms = self.epoch.elapsed().as_millis() as u64;
+        let deadline = now_ms.saturating_add(self.reader_lease_ms).max(1);
+        self.active_until_ms.fetch_max(deadline, Ordering::Release);
     }
 
     /// Ignores oversized reports before assigning a sequence: v1 cannot store more than
@@ -422,6 +465,30 @@ impl HidLogBus {
         bytes: &[u8],
         error: Option<&str>,
     ) {
+        let until = self.active_until_ms.load(Ordering::Acquire);
+        let recording = self.recording_active.load(Ordering::Acquire);
+        if until == 0 && !recording {
+            return;
+        }
+        if until != u64::MAX && !recording {
+            let now_ms = self.epoch.elapsed().as_millis() as u64;
+            if now_ms >= until {
+                if self
+                    .active_until_ms
+                    .compare_exchange(until, 0, Ordering::AcqRel, Ordering::Relaxed)
+                    .is_ok()
+                {
+                    let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    if state.recording.is_none()
+                        && self.active_until_ms.load(Ordering::Acquire) == 0
+                    {
+                        state.entries.clear();
+                        state.entries.shrink_to_fit();
+                    }
+                }
+                return;
+            }
+        }
         if bytes.len() > hid::HID_REPORT_SIZE + 1 {
             return;
         }
@@ -429,8 +496,10 @@ impl HidLogBus {
         let bytes = bytes.into();
         let error = error.map(str::to_owned);
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let seq = state.next_seq;
+        state.next_seq += 1;
         let entry = Arc::new(HidLogEntry {
-            seq: state.entries.back().map_or(1, |last| last.seq + 1),
+            seq,
             elapsed_us: self.epoch.elapsed().as_micros() as u64,
             source,
             direction,
@@ -449,6 +518,7 @@ impl HidLogBus {
 
     /// Oldest first, strictly after `after_seq`. Slot and category must match the same packet.
     pub fn query(&self, query: HidLogQuery<'_>) -> Vec<Arc<HidLogEntry>> {
+        self.arm_reader();
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let start = state
             .entries
@@ -522,26 +592,27 @@ impl HidLogBus {
             .inspect_err(|_| {
                 let _ = fs::remove_file(path);
             })?;
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .recording = Some(Recording {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.recording = Some(Recording {
             sender,
             dropped: 0,
             worker,
         });
+        self.recording_active.store(true, Ordering::Release);
         Ok(())
     }
 
     pub fn stop_recording(&self) -> io::Result<HidLogStats> {
         let _lifecycle = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
-        let recording = self
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .recording
-            .take()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "No active HID recording"))?;
+        let recording = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let recording = state.recording.take().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "No active HID recording")
+            })?;
+            self.recording_active.store(false, Ordering::Release);
+            self.arm_reader();
+            recording
+        };
         recording.finish()
     }
 }
@@ -1031,5 +1102,52 @@ mod tests {
         let log = rows(&path);
         assert_eq!(log[3], json!({"type": "gap", "count": 3}));
         assert_eq!(log[4]["summary"]["dropped"], 3);
+    }
+
+    #[test]
+    fn on_demand_bus_skips_reports_until_queried_and_drains_after_lease() {
+        let bus = HidLogBus::new_on_demand_with_lease_ms(20);
+        let source = HidLogSource::console(Some("RX"), None);
+        for _ in 0..8 {
+            bus.record_report(source.clone(), In, &[0; 64], None);
+        }
+        assert_eq!(bus.state.lock().unwrap().entries.capacity(), 0);
+        assert!(bus.query(HidLogQuery::default()).is_empty());
+
+        bus.record_report(source.clone(), In, &[1; 64], None);
+        let first = bus.query(HidLogQuery::default());
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].seq, 1);
+
+        thread::sleep(std::time::Duration::from_millis(35));
+        bus.record_report(source.clone(), In, &[2; 64], None);
+        {
+            let state = bus.state.lock().unwrap();
+            assert!(state.entries.is_empty());
+            assert_eq!(state.entries.capacity(), 0);
+        }
+
+        // Re-arming resumes with strictly increasing sequence numbers.
+        assert!(bus.query(HidLogQuery::default()).is_empty());
+        bus.record_report(source, In, &[3; 64], None);
+        let resumed = bus.query(HidLogQuery::default());
+        assert_eq!(resumed.len(), 1);
+        assert_eq!(resumed[0].seq, 2);
+    }
+
+    #[test]
+    fn on_demand_bus_captures_during_recording_without_prior_query() {
+        let bus = HidLogBus::new_on_demand_with_lease_ms(20);
+        let path = destination();
+        let source = HidLogSource::raw(Some("RX"), None);
+        bus.record_report(source.clone(), In, &[0x10; 64], None);
+        bus.start_recording(&path).unwrap();
+        bus.record_report(source.clone(), In, &[0x10; 64], None);
+        let stats = bus.stop_recording().unwrap();
+        assert_eq!(stats.reports, 1);
+        let entries = bus.query(HidLogQuery::default());
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].seq, 1);
+        let _ = rows(&path);
     }
 }

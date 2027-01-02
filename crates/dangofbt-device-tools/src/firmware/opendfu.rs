@@ -100,46 +100,50 @@ fn unique_ports(mut ports: Vec<OpenDfuPort>) -> Vec<OpenDfuPort> {
     unique
 }
 
-/// Enumerates bootloader descriptors without opening or probing serial ports.
-/// Skips duplicate identities and devices without a serial or physical USB location.
-pub fn discover() -> Result<Vec<OpenDfuPort>, DeviceActionError> {
-    let mut ports = serialport::available_ports().map_err(transport)?;
-    #[cfg(windows)]
-    for port in &mut ports {
-        port.port_name = port
-            .port_name
-            .trim_start_matches(r"\\.\")
-            .to_ascii_uppercase();
-    }
-    ports.sort_unstable_by(|a, b| a.port_name.cmp(&b.port_name));
-    #[cfg(windows)]
-    let interfaces = crate::windows_serial::resolve_usb_metadata(&mut ports);
-    #[cfg(target_os = "macos")]
-    let interfaces = crate::macos_serial::resolve_usb_interfaces(&ports);
+/// Classifies Open DFU bootloaders from an already-enumerated OS serial port scan.
+pub(crate) fn discover_from_scanned(
+    ports: &[serialport::SerialPortInfo],
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(unused_variables))]
+    interfaces: &[Option<String>],
+) -> Vec<OpenDfuPort> {
+    let mut indexed: Vec<(std::borrow::Cow<'_, str>, usize)> = ports
+        .iter()
+        .enumerate()
+        .map(|(idx, port)| {
+            #[cfg(windows)]
+            let name = std::borrow::Cow::Owned(
+                port.port_name
+                    .trim_start_matches(r"\\.\")
+                    .to_ascii_uppercase(),
+            );
+            #[cfg(not(windows))]
+            let name = std::borrow::Cow::Borrowed(port.port_name.as_str());
+            (name, idx)
+        })
+        .collect();
+    indexed.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let mut found = Vec::new();
-    let mut start = 0;
-    for group in ports.chunk_by(|a, b| a.port_name == b.port_name) {
-        let index = start;
-        start += group.len();
+    for group in indexed.chunk_by(|a, b| a.0 == b.0) {
         if group.len() != 1 {
             continue;
         }
+        let (ref name, index) = group[0];
         let port = &ports[index];
         let SerialPortType::UsbPort(usb) = &port.port_type else {
             continue;
         };
         #[cfg(any(windows, target_os = "macos"))]
-        let interface = interfaces[index].as_deref();
+        let interface = interfaces.get(index).and_then(|s| s.as_deref());
         #[cfg(target_os = "linux")]
-        let native = usb_interface(&port.port_name);
+        let native = usb_interface(name);
         #[cfg(target_os = "linux")]
-        let interface = native.as_ref().and_then(|(_, name)| name.as_deref());
+        let interface = native.as_ref().and_then(|(_, desc)| desc.as_deref());
         #[cfg(target_os = "linux")]
         let location = native.as_ref().and_then(|(path, _)| path.to_str());
         #[cfg(not(target_os = "linux"))]
         let location = None;
         #[cfg(target_os = "macos")]
-        if port.port_name.starts_with("/dev/tty.") {
+        if name.starts_with("/dev/tty.") {
             // IOKit also exposes a dial-in alias for the same callout device.
             continue;
         }
@@ -159,13 +163,27 @@ pub fn discover() -> Result<Vec<OpenDfuPort>, DeviceActionError> {
             continue;
         };
         found.push(OpenDfuPort {
-            path: port.port_name.clone(),
+            path: name.as_ref().to_owned(),
             identity,
             product: product.map(str::to_owned),
             interface: interface.map(str::to_owned),
         });
     }
-    Ok(unique_ports(found))
+    unique_ports(found)
+}
+
+/// Enumerates bootloader descriptors without opening or probing serial ports.
+/// Skips duplicate identities and devices without a serial or physical USB location.
+pub fn discover() -> Result<Vec<OpenDfuPort>, DeviceActionError> {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut ports = serialport::available_ports().map_err(transport)?;
+    #[cfg(windows)]
+    let interfaces = crate::windows_serial::resolve_usb_metadata(&mut ports);
+    #[cfg(target_os = "macos")]
+    let interfaces = crate::macos_serial::resolve_usb_interfaces(&ports);
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let interfaces: Vec<Option<String>> = Vec::new();
+    Ok(discover_from_scanned(&ports, &interfaces))
 }
 
 pub fn prepare(

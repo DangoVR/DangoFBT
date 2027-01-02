@@ -1418,6 +1418,7 @@ fn hid_forwarding_manages_and_logs_a_remote_receiver_without_local_usb() {
         assert!(Instant::now() < deadline, "{:?}", host.status());
         thread::sleep(Duration::from_millis(5));
     }
+    let _ = handle.hid_log_bus().query(HidLogQuery::default());
     let uri = host.new_pairing_uri(Ipv4Addr::LOCALHOST.into()).unwrap();
     relay.connect("", Some(&uri), "Relay").unwrap();
     let usb = thread::spawn(move || {

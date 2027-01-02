@@ -214,10 +214,30 @@ export function createViewportCamera(request: number | (() => number) = 0): View
   };
 }
 
+const windowVisibleSources: Array<() => boolean> = [];
+
+/** Registers the host window visibility accessor so all viewports unmount native surfaces when hidden. */
+export function registerViewportWindowVisible(read: () => boolean): () => void {
+  windowVisibleSources.push(read);
+  return () => {
+    const index = windowVisibleSources.lastIndexOf(read);
+    if (index >= 0) windowVisibleSources.splice(index, 1);
+  };
+}
+
+function readViewportWindowVisible(): boolean {
+  const current = windowVisibleSources[windowVisibleSources.length - 1];
+  return current ? current() : true;
+}
+
 export function Viewport3D(props: ViewportProps) {
   const size = signal({ width: 0, height: 0 });
   const camera = props.camera ?? createViewportCamera(() => props.resetCamera ?? 0);
-  const backend = signal<Availability["backend"] | undefined>(undefined);
+  const visible = computed(() => readViewportWindowVisible());
+  const backend = linkedSignal<Availability["backend"] | undefined>(() => {
+    visible();
+    return undefined;
+  });
   let pickId = 0;
   const pick = linkedSignal<{ id: number; x: number; y: number } | undefined>(() => {
     backend();
@@ -237,7 +257,7 @@ export function Viewport3D(props: ViewportProps) {
     paused: props.paused, throttled: props.throttled, ...size(), ...camera.state(),
   }));
 
-  const drawable = computed(() => size().width > 0 && size().height > 0);
+  const drawable = computed(() => visible() && size().width > 0 && size().height > 0);
   effect(() => {
     if (!drawable() || backend()) return;
     // A host without a GPU may never call availability. Allow time for cold device creation.
@@ -278,12 +298,14 @@ export function Viewport3D(props: ViewportProps) {
       onPinch={(event) => camera.pinch(event.delta)}
     >
       {/* NSH needs the clip on the native view itself to bound each frame's damage. */}
-      <GpuViewport class="absolute inset-0 overflow-hidden pointer-events-none" config={config()}
-        onAvailability={availability} onInteraction={interaction} />
-      <If when={backend() === "projected-fallback"}>
-        <View class="absolute inset-0 pointer-events-none" testID={props.testID && `${props.testID}-software`}>
-          <SoftwareViewport config={config()} onInteraction={({ value }) => interaction(value as Interaction)} />
-        </View>
+      <If when={visible()}>
+        <GpuViewport class="absolute inset-0 overflow-hidden pointer-events-none" config={config()}
+          onAvailability={availability} onInteraction={interaction} />
+        <If when={backend() === "projected-fallback"}>
+          <View class="absolute inset-0 pointer-events-none" testID={props.testID && `${props.testID}-software`}>
+            <SoftwareViewport config={config()} onInteraction={({ value }) => interaction(value as Interaction)} />
+          </View>
+        </If>
       </If>
     </View>
   );

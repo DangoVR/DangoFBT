@@ -1411,6 +1411,8 @@ jobs:
 
           pkg_out="dist-package/DangoFBT-${VERSION}.nshpkg"
           nsh publish \
+            --source-map none \
+            --strip-debug \
             --key "$eph_dir/pkg-rel.secret" \
             --cert "$eph_dir/pkg-rel.cert" \
             --app-version "$VERSION" \

@@ -67,6 +67,7 @@ import type {
   UnifiedFirmwareJob,
 } from "../../sdk/dango-plugin-api";
 import {
+  isDeepFrozen,
   persistentTrackerId,
   trackerKeyId,
   type CalibrationSessionSnapshot,
@@ -544,6 +545,9 @@ function cloneAndFreeze<T>(value: T): T {
 
 function cachedCloneAndFreeze<T>(cache: WeakMap<object, unknown>, value: T): T {
   if (value === null || typeof value !== "object") {
+    return value;
+  }
+  if (isDeepFrozen(value)) {
     return value;
   }
   if (cache.has(value)) {

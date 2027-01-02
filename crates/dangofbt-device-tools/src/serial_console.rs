@@ -468,6 +468,25 @@ pub fn try_enumerate_serial_ports() -> Result<Vec<SerialPortInfo>, String> {
     scan_ports().map_err(|err| format!("cannot enumerate serial ports: {err}"))
 }
 
+/// Lists serial ports and Open DFU bootloaders from a single OS serial scan.
+///
+/// # Errors
+/// Returns a formatted error message when OS serial port enumeration fails.
+#[cfg(feature = "opendfu")]
+pub fn try_enumerate_serial_and_opendfu_ports() -> Result<
+    (
+        Vec<SerialPortInfo>,
+        Vec<crate::firmware::opendfu::OpenDfuPort>,
+    ),
+    String,
+> {
+    let mut ports = serialport::available_ports()
+        .map_err(|err| format!("cannot enumerate serial ports: {err}"))?;
+    let interfaces = resolve_usb_interfaces(&mut ports);
+    let opendfu = crate::firmware::opendfu::discover_from_scanned(&ports, &interfaces);
+    Ok((collect_ports(ports, &interfaces), opendfu))
+}
+
 /// Lists serial ports without opening them. Returns an empty list if discovery is unavailable.
 pub fn enumerate_serial_ports() -> Vec<SerialPortInfo> {
     try_enumerate_serial_ports().unwrap_or_default()

@@ -19,7 +19,42 @@ const CATALOG_NAME: &str = "translation.ftl";
 const FALLBACK: &str = "en";
 const MAX_EXPANSION_DEPTH: usize = 32;
 
-type Patterns = HashMap<String, String>;
+#[derive(Debug, Clone, Default)]
+struct Patterns {
+    arena: Box<str>,
+    /// Sorted by key. Each entry stores `(key_start, value_start)` byte offsets into `arena`;
+    /// the value ends at the next entry's `key_start` (or `arena.len()`).
+    entries: Box<[(u32, u32)]>,
+}
+
+impl Patterns {
+    fn get(&self, key: &str) -> Option<&str> {
+        let idx = self
+            .entries
+            .binary_search_by(|&(k_start, v_start)| {
+                self.arena[k_start as usize..v_start as usize].cmp(key)
+            })
+            .ok()?;
+        let v_start = self.entries[idx].1 as usize;
+        let v_end = self
+            .entries
+            .get(idx + 1)
+            .map_or(self.arena.len(), |&(next_k, _)| next_k as usize);
+        Some(&self.arena[v_start..v_end])
+    }
+
+    #[cfg(test)]
+    fn keys(&self) -> impl Iterator<Item = &str> {
+        self.entries
+            .iter()
+            .map(|&(k_start, v_start)| &self.arena[k_start as usize..v_start as usize])
+    }
+
+    #[cfg(test)]
+    fn contains_key(&self, key: &str) -> bool {
+        self.get(key).is_some()
+    }
+}
 
 /// Argument to a Fluent pattern. Numbers can select numeric variants and plural categories.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -57,7 +92,8 @@ impl FluentCatalog {
     }
 
     fn parse_patterns(source: &str) -> Patterns {
-        let mut patterns = HashMap::new();
+        let mut raw = String::with_capacity(source.len());
+        let mut spans = Vec::new();
         let mut entry = None;
         let mut key = String::new();
         let mut pattern = String::new();
@@ -71,13 +107,13 @@ impl FluentCatalog {
             }
             let indented = line.starts_with([' ', '\t']);
             if text.starts_with('#') {
-                store_pattern(&mut patterns, &mut key, &mut pattern);
+                store_pattern(&mut raw, &mut spans, &mut key, &mut pattern);
                 entry = None;
             } else if indented && text.starts_with('.') {
                 if let Some((message, (attribute, value))) =
                     entry.zip(assignment(text.trim_start_matches('.')))
                 {
-                    store_pattern(&mut patterns, &mut key, &mut pattern);
+                    store_pattern(&mut raw, &mut spans, &mut key, &mut pattern);
                     key.push_str(message);
                     key.push('.');
                     key.push_str(attribute);
@@ -90,7 +126,7 @@ impl FluentCatalog {
                     append_line(&mut pattern, text, blank_lines);
                 }
             } else {
-                store_pattern(&mut patterns, &mut key, &mut pattern);
+                store_pattern(&mut raw, &mut spans, &mut key, &mut pattern);
                 entry = assignment(text).map(|(id, value)| {
                     key.push_str(id);
                     pattern.push_str(value);
@@ -99,8 +135,31 @@ impl FluentCatalog {
             }
             blank_lines = 0;
         }
-        store_pattern(&mut patterns, &mut key, &mut pattern);
-        patterns
+        store_pattern(&mut raw, &mut spans, &mut key, &mut pattern);
+        // Reverse sequence order so `dedup_by` retains the last definition for duplicate keys.
+        spans.sort_unstable_by(|a, b| {
+            raw[a.0..a.1]
+                .cmp(&raw[b.0..b.1])
+                .then_with(|| b.4.cmp(&a.4))
+        });
+        spans.dedup_by(|later, kept| raw[later.0..later.1] == raw[kept.0..kept.1]);
+        let total_bytes: usize = spans
+            .iter()
+            .map(|&(ks, ke, vs, ve, _)| (ke - ks) + (ve - vs))
+            .sum();
+        let mut arena = String::with_capacity(total_bytes);
+        let mut entries = Vec::with_capacity(spans.len());
+        for &(ks, ke, vs, ve, _) in &spans {
+            let k_start = u32::try_from(arena.len()).expect("i18n catalog exceeds 4 GiB");
+            arena.push_str(&raw[ks..ke]);
+            let v_start = u32::try_from(arena.len()).expect("i18n catalog exceeds 4 GiB");
+            arena.push_str(&raw[vs..ve]);
+            entries.push((k_start, v_start));
+        }
+        Patterns {
+            arena: arena.into_boxed_str(),
+            entries: entries.into_boxed_slice(),
+        }
     }
 }
 
@@ -124,11 +183,24 @@ fn reference(text: &str) -> bool {
     }
 }
 
-fn store_pattern(patterns: &mut HashMap<String, String>, key: &mut String, pattern: &mut String) {
+fn store_pattern(
+    raw: &mut String,
+    spans: &mut Vec<(usize, usize, usize, usize, usize)>,
+    key: &mut String,
+    pattern: &mut String,
+) {
     if !pattern.is_empty() {
-        patterns.insert(std::mem::take(key), std::mem::take(pattern));
+        let k_start = raw.len();
+        raw.push_str(key);
+        let k_end = raw.len();
+        let v_start = k_end;
+        raw.push_str(pattern);
+        let v_end = raw.len();
+        let seq = spans.len();
+        spans.push((k_start, k_end, v_start, v_end, seq));
     }
     key.clear();
+    pattern.clear();
 }
 
 fn append_line(pattern: &mut String, text: &str, blank_lines: usize) {
@@ -281,7 +353,7 @@ impl FluentI18n {
                     patterns.get_or_init(|| FluentCatalog::parse_patterns(&source.decode()))
                 }
             };
-            Some((patterns.get(key)?.as_str(), locale.as_str()))
+            Some((patterns.get(key)?, locale.as_str()))
         })
     }
 }
@@ -1106,7 +1178,6 @@ example = { $amount ->
         let en_message_keys: Vec<&str> = en_catalog
             .patterns
             .keys()
-            .map(String::as_str)
             .filter(|key| !key.starts_with('-'))
             .collect();
         assert!(!en_message_keys.is_empty());
@@ -1122,7 +1193,7 @@ example = { $amount ->
             let missing: Vec<&str> = en_message_keys
                 .iter()
                 .copied()
-                .filter(|key| !catalog.patterns.contains_key(*key))
+                .filter(|key| !catalog.patterns.contains_key(key))
                 .collect();
             assert!(
                 missing.is_empty(),
@@ -1153,6 +1224,16 @@ example = { $amount ->
             "日本語プレースホルダー"
         );
         assert_eq!(i18n.format("ja", "after", &[]), "日本語の続き");
+    }
+
+    #[test]
+    fn duplicate_keys_keep_last_definition_in_compact_arena() {
+        let i18n = FluentI18n::new([FluentCatalog::parse(
+            "en",
+            "dup = First\nother = Keep\ndup = Second\n",
+        )]);
+        assert_eq!(i18n.format("en", "dup", &[]), "Second");
+        assert_eq!(i18n.format("en", "other", &[]), "Keep");
     }
 
     #[test]

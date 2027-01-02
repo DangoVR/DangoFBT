@@ -5,6 +5,7 @@ import { setLocale as setNshLocale } from "nsh/i18n";
 import { DangoFbtEngineSession } from "dangofbt-native";
 import { APP_NAME } from "../brand";
 import { createNativeBridge, parseBuildInfo, parseStartupFailure, type StartupFailure } from "../bridge/createNativeBridge";
+import { registerViewportWindowVisible } from "../components/Viewport3D";
 import {
   createAnnouncementsController,
   createAnnouncementsFeedClient,
@@ -467,11 +468,12 @@ export function createAppRuntime(props: AppProps) {
     if (lc !== "background") sawForegroundLifecycle = true;
     return isWindowForeground(mainWindow?.state(), lc, sawForegroundLifecycle);
   });
-  if (activeBridge.setWindowVisible) {
-    effect(() => {
-      activeBridge.setWindowVisible!(windowVisible());
-    });
-  }
+  cleanup(registerViewportWindowVisible(windowVisible));
+  effect(() => {
+    const visible = windowVisible();
+    activeBridge.setWindowVisible?.(visible);
+    store.deviceMgmt?.setPollingPaused?.(!visible);
+  });
   if (activeBridge.setWindowFocused) {
     effect(() => {
       activeBridge.setWindowFocused!(windowForeground());
@@ -994,15 +996,35 @@ export function createAppRuntime(props: AppProps) {
       ...(motion ? ["/recordings" as const] : []),
       "/settings",
     ];
+    const GAMEPAD_ACTIVE_MS = 50;
+    const GAMEPAD_IDLE_MS = 500;
+    const GAMEPAD_ACTIVE_WINDOW_MS = 5_000;
     let gamepadBusy = false;
+    let activeUntilMs = 0;
     effect(() => {
       const focused = mainWindow?.state()?.focused !== false;
-      if (!windowVisible() || !focused || shortcutRecording()) return;
-      const timer = setInterval(() => {
-        if (gamepadBusy) return;
-        if (settings?.values?.()?.gamepadNavigation === false) return;
+      const enabled = settings?.values?.()?.gamepadNavigation !== false;
+      if (!enabled || !windowVisible() || !focused || shortcutRecording()) return;
+      let disposed = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const schedule = () => {
+        if (disposed) return;
+        const delay = Date.now() < activeUntilMs ? GAMEPAD_ACTIVE_MS : GAMEPAD_IDLE_MS;
+        timer = setTimeout(tick, delay);
+      };
+      const tick = () => {
+        timer = undefined;
+        if (disposed) return;
+        if (gamepadBusy) {
+          schedule();
+          return;
+        }
         const events = nativeHandle.desktopShell?.pollGamepadActions() ?? [];
-        if (events.length === 0) return;
+        if (events.length === 0) {
+          schedule();
+          return;
+        }
+        activeUntilMs = Date.now() + GAMEPAD_ACTIVE_WINDOW_MS;
         gamepadBusy = true;
         void (async () => {
           try {
@@ -1027,10 +1049,15 @@ export function createAppRuntime(props: AppProps) {
             }
           } finally {
             gamepadBusy = false;
+            schedule();
           }
         })();
-      }, 50);
-      return () => clearInterval(timer);
+      };
+      schedule();
+      return () => {
+        disposed = true;
+        if (timer !== undefined) clearTimeout(timer);
+      };
     });
   }
   cleanup(() => {

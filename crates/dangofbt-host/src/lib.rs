@@ -329,6 +329,9 @@ mod device_service_tests {
                 Some(VqfReplaySession::open(&fixture).expect("open replay"));
         }
 
+        #[cfg(not(feature = "dev-tools"))]
+        let _ = handle.hid_log_bus().query(Default::default());
+
         handle
             .open_hid_console_transport(Console(None), HidConsoleLogLevel::All)
             .unwrap();

@@ -112,6 +112,7 @@ import {
   createDeviceManagementController,
   createDevToolsController,
   createEngineStore,
+  markDeepFrozen,
   createRouter,
   parseDongleRoute,
   parsePluginRoute,
@@ -7551,6 +7552,85 @@ if (host.params.pluginSlotsFixture) {
     } finally {
       releaseHostExtensionsForStore(store);
       setExtensionsRuntimeForTest(null);
+      baseStore.dispose();
+    }
+  });
+
+  test("markDeepFrozen snapshots skip plugin deep-cloning while staying immutable and setPollingPaused pauses onSnapshot", () => {
+    let subscriptions = 0;
+    let activeSubscriptions = 0;
+    const emitRef: { current: ((snap: DeviceManagementSnapshot) => void) | null } = { current: null };
+    const initial = markDeepFrozen(JSON.parse(JSON.stringify(sampleSnapshot)) as DeviceManagementSnapshot);
+    const updated = markDeepFrozen({
+      ...(JSON.parse(JSON.stringify(sampleSnapshot)) as DeviceManagementSnapshot),
+      untrackedDevices: [],
+    });
+
+    const dmController = createDeviceManagementController({
+      inspect: async () => initial,
+      onSnapshot: (listener) => {
+        subscriptions += 1;
+        activeSubscriptions += 1;
+        emitRef.current = listener;
+        listener(initial);
+        return () => {
+          activeSubscriptions -= 1;
+          emitRef.current = null;
+        };
+      },
+      executeAction: async () => "accepted",
+      executeBatchActions: async () => [],
+      startCalibration: async () => { throw new Error("unused"); },
+      pollCalibration: async () => { throw new Error("unused"); },
+      stopCalibrationObservation: async () => { throw new Error("unused"); },
+      readDirectTcalDump: async () => "",
+      analyzeTcalDump: async () => { throw new Error("unused"); },
+      exportTcalSvg: async () => {},
+      discoverFirmware: async () => [],
+      refreshFirmware: async () => [],
+      listRemoteVersions: async () => [],
+      listRemoteArtifacts: async () => [],
+      downloadRemoteFirmware: async () => [],
+      stageLocalFirmware: async () => "",
+      discardFirmwareImage: async () => true,
+      matchLocalFirmwareBatch: async () => [],
+      enqueueFirmware: async () => [],
+      firmwareJobs: async () => [],
+      cancelFirmwareJob: async () => {},
+      reconcileFirmwareActivation: async () => "complete",
+      enterDfu: async () => "accepted",
+      exitUf2Dfu: async () => "complete",
+      startUf2Batch: async () => ({ active: false, state: "complete" }),
+      stopUf2Batch: async () => {},
+      uf2BatchStatus: async () => null,
+      hasActiveFirmwareJobs: async () => false,
+    });
+
+    const baseStore = mockStore();
+    const store = { ...baseStore, deviceMgmt: dmController };
+    try {
+      const devices = createPluginHostDevices(store);
+      const exposed = devices.snapshot();
+      expect(exposed).toBe(initial);
+      expect(Object.isFrozen(exposed)).toBe(true);
+      expect(Object.isFrozen(exposed?.receivers[0])).toBe(true);
+      expect(() => {
+        (exposed as unknown as { receivers: unknown[] }).receivers = [];
+      }).toThrow();
+
+      expect(subscriptions).toBe(1);
+      expect(activeSubscriptions).toBe(1);
+      dmController.setPollingPaused?.(true);
+      expect(activeSubscriptions).toBe(0);
+      expect(dmController.snapshot()).toBe(initial);
+
+      dmController.setPollingPaused?.(false);
+      expect(subscriptions).toBe(2);
+      expect(activeSubscriptions).toBe(1);
+      emitRef.current?.(updated);
+      expect(devices.snapshot()).toBe(updated);
+    } finally {
+      dmController.dispose();
       baseStore.dispose();
     }
   });

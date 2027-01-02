@@ -706,7 +706,7 @@ impl ServerBuilder {
         #[cfg(feature = "device-mgmt")]
         let hid_control = Arc::new(crate::ReceiverControlRoutes::new());
         #[cfg(feature = "device-mgmt")]
-        let hid_log = Arc::new(crate::HidLogBus::new());
+        let hid_log = Arc::new(crate::HidLogBus::new_on_demand());
         #[cfg(feature = "device-mgmt")]
         let unified_firmware = unified_firmware.with_receivers(Arc::clone(&hid_control));
         #[cfg(feature = "device-mgmt")]
