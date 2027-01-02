@@ -33,6 +33,7 @@ const QUERY_CACHE_TTL: Duration = Duration::from_secs(30);
 pub(super) struct CachedInfo {
     pub(super) target: EsbTarget,
     pub(super) queried_at: Instant,
+    pub(super) stale: bool,
 }
 
 #[cfg(feature = "slimenrf")]
@@ -324,11 +325,19 @@ impl UnifiedFirmwareHub {
         serial: Option<&str>,
     ) -> Result<Vec<FirmwareCandidateSnapshot>, DeviceActionError> {
         {
+            let queue = self.queue.lock().expect("firmware queue poisoned");
             let mut cache = self.esb_cache.lock().expect("ESB info cache poisoned");
-            match serial {
-                Some(serial) => cache.retain(|(id, _), _| id != serial),
-                None => cache.clear(),
-            }
+            cache.retain(|(id, _), entry| {
+                let targeted = serial.is_none_or(|target| id == target);
+                if !targeted {
+                    return true;
+                }
+                if queue.receiver_active(id) {
+                    entry.stale = true;
+                    return true;
+                }
+                false
+            });
         }
         self.discover()
     }
@@ -343,6 +352,7 @@ impl UnifiedFirmwareHub {
                 CachedInfo {
                     target,
                     queried_at: Instant::now(),
+                    stale: false,
                 },
             );
     }
@@ -356,15 +366,16 @@ impl UnifiedFirmwareHub {
         let queue = self.queue.lock().expect("firmware queue poisoned");
         let mut cache = self.esb_cache.lock().expect("ESB info cache poisoned");
         cache.retain(|(serial, tracker), _| {
-            receivers.iter().any(|receiver| {
-                receiver.serial.as_ref() == serial
-                    && tracker.is_none_or(|(slot, addr)| {
-                        receiver
-                            .paired_trackers
-                            .iter()
-                            .any(|pair| pair.slot == slot && pair.rf_addr == addr)
-                    })
-            })
+            queue.receiver_active(serial)
+                || receivers.iter().any(|receiver| {
+                    receiver.serial.as_ref() == serial
+                        && tracker.is_none_or(|(slot, addr)| {
+                            receiver
+                                .paired_trackers
+                                .iter()
+                                .any(|pair| pair.slot == slot && pair.rf_addr == addr)
+                        })
+                })
         });
         let now = Instant::now();
         let mut probes = Vec::with_capacity(receivers.len());
@@ -387,7 +398,10 @@ impl UnifiedFirmwareHub {
             for tracker in probe_targets(receiver, trackers) {
                 key.1 = tracker;
                 if let Some(entry) = cache.get(&key) {
-                    if active || now.saturating_duration_since(entry.queried_at) < QUERY_CACHE_TTL {
+                    if active
+                        || (!entry.stale
+                            && now.saturating_duration_since(entry.queried_at) < QUERY_CACHE_TTL)
+                    {
                         probe.devices.push(entry.target.clone());
                         continue;
                     }

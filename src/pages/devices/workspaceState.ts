@@ -23,6 +23,7 @@ export interface FirmwareWorkspaceState {
   readonly enqueueBatches: Signal<readonly (readonly number[])[]>;
   readonly initialActiveJobIds: Signal<ReadonlySet<number> | null>;
   readonly dismissedJobIds: Signal<ReadonlySet<number>>;
+  readonly acknowledgedUnconfirmedJobIds: Signal<ReadonlySet<number>>;
 }
 
 export interface DevicesWorkspaceState {
@@ -39,6 +40,7 @@ export function createDevicesWorkspaceState(): DevicesWorkspaceState {
       enqueueBatches: signal<readonly (readonly number[])[]>([]),
       initialActiveJobIds: signal<ReadonlySet<number> | null>(null),
       dismissedJobIds: signal<ReadonlySet<number>>(new Set()),
+      acknowledgedUnconfirmedJobIds: signal<ReadonlySet<number>>(new Set()),
     },
     returnContext: signal<DevicesReturnContext | null>(null),
   };

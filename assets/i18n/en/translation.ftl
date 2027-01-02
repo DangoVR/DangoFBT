@@ -3929,6 +3929,11 @@ devices-fw-cancel = Cancel
 devices-fw-cancelled = Cancelled
 devices-fw-activation = Firmware activation hasn't been confirmed. Check the version after the device restarts.
 devices-fw-reconcile = Check activation again
+devices-fw-reconcile-offline = Receiver is still restarting or disconnected. Wait a moment and check again.
+devices-fw-reconcile-same-build = Receiver is online running { $version }, which matches the previous build. If you reinstalled the same firmware, the update is already complete.
+devices-fw-reconcile-same-build-generic = Receiver is online running the same firmware build as before. If you reinstalled the same firmware, the update is already complete.
+devices-fw-reconcile-unconfirmed = Activation still couldn't be confirmed. Check the receiver's firmware version below or try again.
+devices-fw-reconcile-dismiss = Mark as checked
 devices-fw-uf2-unverified = The UF2 drive disconnected before the copy could be confirmed. Check the firmware version after restart.
 
 devices-fw-wireless = Wireless updates

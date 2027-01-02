@@ -3766,6 +3766,11 @@ devices-fw-cancel = 取消
 devices-fw-cancelled = 已取消
 devices-fw-activation = 尚未确认新固件是否生效。请在设备重启后检查固件版本。
 devices-fw-reconcile = 重新检查是否生效
+devices-fw-reconcile-offline = 接收器仍在重启或未连接，请稍候再试。
+devices-fw-reconcile-same-build = 接收器已在线，当前版本为 { $version }，与更新前构建一致。若为重刷同版本固件，则更新已完成。
+devices-fw-reconcile-same-build-generic = 接收器已在线，当前固件构建与更新前一致。若为重刷同版本固件，则更新已完成。
+devices-fw-reconcile-unconfirmed = 仍未能确认固件生效，请在下方核对接收器版本后重试。
+devices-fw-reconcile-dismiss = 标为已核对
 devices-fw-uf2-unverified = UF2 磁盘已断开，无法确认文件是否复制完成。请在设备重启后检查固件版本。
 
 devices-fw-wireless = 无线更新

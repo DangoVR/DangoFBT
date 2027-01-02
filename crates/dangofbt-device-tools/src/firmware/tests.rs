@@ -602,7 +602,15 @@ fn fresh_discovery_after_join_can_confirm_a_receiver_reboot() {
     let original = applications(hub.discover().unwrap());
     radio.take_batches();
     let (id, finish) = radio.start_update(&hub, &original[0]);
-    assert!(applications(hub.refresh_discover(None).unwrap()).is_empty());
+    // Refreshing while an update is active marks cached entries stale for post-update
+    // re-probing without blanking the live device list or issuing radio queries.
+    assert_eq!(applications(hub.refresh_discover(None).unwrap()), original);
+    assert!(radio.take_batches().is_empty());
+    // A transient disconnect during receiver reboot preserves cached info until reconnected.
+    let saved_receivers = std::mem::take(&mut *radio.receivers.lock().unwrap());
+    assert!(applications(hub.discover().unwrap()).is_empty());
+    *radio.receivers.lock().unwrap() = saved_receivers;
+    assert_eq!(applications(hub.discover().unwrap()), original);
     assert!(radio.take_batches().is_empty());
     finish
         .send(FirmwareJobState::ActivationUnconfirmed)

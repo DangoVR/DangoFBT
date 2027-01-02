@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, ErrorBoundary, LayoutAnimation, reduceMotion, Scroll, signal, Text, untracked, View, type ScrollRef, type ViewRef } from "nsh";
+import { cleanup, computed, effect, ErrorBoundary, LayoutAnimation, linkedSignal, reduceMotion, Scroll, signal, Text, untracked, View, type ScrollRef, type ViewRef } from "nsh";
 import { FileDialog } from "nsh/desktop";
 import { getPlatformCapabilities } from "../../lib/platformCapabilities";
 import {
@@ -16,7 +16,7 @@ import type {
 } from "../../store/deviceManagement";
 import { persistentTrackerId, type DeviceMetadata, type TrackerSummary, type Translate } from "../../store/types";
 import { Badge, Button, Card, CardDescription, CardTitle, Icon, Progress, Tabs } from "../../ui";
-import { firmwareFailureMessage, firmwareMethodLabel, firmwareSize, firmwareTargetId } from "./FirmwareReviewDialog";
+import { firmwareFailureMessage, firmwareInfo, firmwareMethodLabel, firmwareSize, firmwareTargetId } from "./FirmwareReviewDialog";
 import { WiredFlashPanel } from "./WiredFlashPanel";
 import { WirelessOtaPanel } from "./WirelessOtaPanel";
 import { createDevicesWorkspaceState, type FirmwareTransportMode, type FirmwareWorkspaceState } from "./workspaceState";
@@ -73,9 +73,32 @@ function jobProgress(state: FirmwareJobState) {
   return { percent, detail: "" };
 }
 
+function sameCandidateBuild(a: FirmwareCandidateSnapshot, b: FirmwareCandidateSnapshot) {
+  if (a.kind === "bootloader") {
+    return a.bootloaderVersion != null && a.bootloaderVersion === b.bootloaderVersion;
+  }
+  const hasBuild = Boolean(a.currentVersion || a.firmwareDate || a.buildTime || a.firmwareSize != null);
+  return hasBuild
+    && a.currentVersion === b.currentVersion
+    && a.firmwareDate === b.firmwareDate
+    && a.buildTime === b.buildTime
+    && a.firmwareSize === b.firmwareSize;
+}
+
+function buildVersionSummary(
+  candidate: FirmwareCandidateSnapshot,
+  fallbackVersion: string | null | undefined,
+  metadata?: DeviceMetadata,
+) {
+  const info = firmwareInfo(candidate, metadata);
+  const version = info.version || (fallbackVersion?.trim() ? `v${fallbackVersion.trim().replace(/^v/i, "")}` : "");
+  const parts = [version, info.build].filter(Boolean);
+  return parts.join(" · ");
+}
+
 function JobRow(props: {
   job: UnifiedFirmwareJob; label: string; controller: DeviceManagementController; t: Translate;
-  canReconcile: boolean; sharedBatch: boolean;
+  canReconcile: boolean; sharedBatch: boolean; metadata?: DeviceMetadata; onDismissUnconfirmed?: () => void;
 }) {
   const state = () => props.job.state;
   const warning = () => unconfirmed(state());
@@ -88,6 +111,10 @@ function JobRow(props: {
   const progress = computed(() => jobProgress(state()));
   const pending = signal(false);
   const error = signal("");
+  const reconcileNote = linkedSignal<{ text: string; tone: "info" | "warning"; canDismiss: boolean } | null>(() => {
+    state();
+    return null;
+  });
   const reason = computed(() => {
     const value = state();
     return typeof value === "object" && "failed" in value ? firmwareFailureMessage(value.failed.reason, props.t) : "";
@@ -98,9 +125,53 @@ function JobRow(props: {
     pending.set(true);
     error.set("");
     try {
-      if (props.canReconcile) await props.controller.reconcileFirmwareActivation(props.job.id);
-      else if (cancellable()) await props.controller.cancelFirmwareJob(props.job.id);
+      if (props.canReconcile) {
+        const nextState = await props.controller.reconcileFirmwareActivation(props.job.id);
+        if (nextState === "complete") {
+          reconcileNote.set(null);
+        } else if (nextState === "activationUnconfirmed") {
+          const serial = "receiver" in props.job.candidate.target ? props.job.candidate.target.receiver.serial : null;
+          const hasSnapshot = props.controller.snapshot() !== undefined;
+          const rx = serial ? props.controller.receiverBySerial(serial) : undefined;
+          const liveCandidate = serial
+            ? props.controller.firmwareCandidates().find(
+              (candidate) => candidate.method === props.job.candidate.method
+                && candidate.kind === props.job.candidate.kind
+                && "receiver" in candidate.target
+                && candidate.target.receiver.serial === serial,
+            )
+            : undefined;
+          if (serial && ((rx && !rx.online) || (hasSnapshot && !rx) || (!rx && !liveCandidate))) {
+            reconcileNote.set({
+              text: props.t("devices-fw-reconcile-offline"),
+              tone: "warning",
+              canDismiss: false,
+            });
+          } else if (
+            (liveCandidate && sameCandidateBuild(props.job.candidate, liveCandidate))
+            || (rx?.online && Boolean(rx.firmwareVersion) && rx.firmwareVersion === props.job.candidate.currentVersion)
+          ) {
+            const version = buildVersionSummary(liveCandidate ?? props.job.candidate, rx?.firmwareVersion, props.metadata);
+            reconcileNote.set({
+              text: version
+                ? props.t("devices-fw-reconcile-same-build", { version })
+                : props.t("devices-fw-reconcile-same-build-generic"),
+              tone: "info",
+              canDismiss: true,
+            });
+          } else {
+            reconcileNote.set({
+              text: props.t("devices-fw-reconcile-unconfirmed"),
+              tone: "warning",
+              canDismiss: true,
+            });
+          }
+        }
+      } else if (cancellable()) {
+        await props.controller.cancelFirmwareJob(props.job.id);
+      }
     } catch (cause) {
+      reconcileNote.set(null);
       error.set(firmwareFailureMessage(cause instanceof Error ? cause.message : String(cause), props.t));
     } finally {
       pending.set(false);
@@ -127,7 +198,22 @@ function JobRow(props: {
           <Button testID={`fw-reconcile-${props.job.id}`} class="pointer-coarse:min-h-12" size="sm" icon="refresh-cw"
             label={props.t("devices-fw-reconcile")} busy={pending()} onPress={() => void act()} />
         </If>
+        <If when={props.canReconcile && reconcileNote()?.canDismiss && props.onDismissUnconfirmed}>
+          <Button testID={`fw-reconcile-dismiss-${props.job.id}`} class="pointer-coarse:min-h-12" size="sm" variant="ghost"
+            label={props.t("devices-fw-reconcile-dismiss")} onPress={() => props.onDismissUnconfirmed?.()} />
+        </If>
       </View>
+      <If when={reconcileNote()}>
+        {(note) => (
+          <Text
+            testID={`fw-reconcile-feedback-${props.job.id}`}
+            accessibilityLiveRegion="polite"
+            class={`text-(length:--type-sm) ${note().tone === "warning" ? "text-warning-text" : "text-muted-foreground"}`}
+          >
+            {note().text}
+          </Text>
+        )}
+      </If>
       <If when={reason() || error()}><Text class="text-(length:--type-sm) text-destructive">{error() || reason()}</Text></If>
     </View>
   );
@@ -382,6 +468,7 @@ export function FirmwareTab(props: FirmwareTabProps) {
   function canReconcile(job: UnifiedFirmwareJob) {
     const { method, target } = job.candidate;
     return job.state === "activationUnconfirmed" && !isWiredMethod(method) && "receiver" in target
+      && !workspaceState.acknowledgedUnconfirmedJobIds().has(job.id)
       && queueState().latestByReceiver.get(target.receiver.serial) === job.id;
   }
   function sharedBatch(job: UnifiedFirmwareJob) {
@@ -418,16 +505,33 @@ export function FirmwareTab(props: FirmwareTabProps) {
     workspaceState.dismissedJobIds.set(dismissed);
   }
 
+  function dismissUnconfirmed(jobId: number) {
+    const acknowledged = new Set(workspaceState.acknowledgedUnconfirmedJobIds());
+    acknowledged.add(jobId);
+    workspaceState.acknowledgedUnconfirmedJobIds.set(acknowledged);
+    const dismissed = new Set(workspaceState.dismissedJobIds());
+    dismissed.add(jobId);
+    workspaceState.dismissedJobIds.set(dismissed);
+  }
+
   const completed = computed(() => controller.firmwareJobs().reduce((count, job) => count + Number(job.state === "complete"), 0));
+  const unconfirmedReceivers = computed(() =>
+    controller.firmwareJobs().reduce(
+      (count, job) => count + Number(job.state === "activationUnconfirmed" && "receiver" in job.candidate.target),
+      0,
+    ),
+  );
   const queueLoaded = signal(false);
   let discovered = controller.firmwareJobsStale() ? null : topology();
   let completedAtDiscovery = completed();
+  let unconfirmedAtDiscovery = unconfirmedReceivers();
 
   async function refresh(receiverSerial?: string | null) {
     if (refreshing()) return;
     if (receiverSerial == null) {
       discovered = topology();
       completedAtDiscovery = completed();
+      unconfirmedAtDiscovery = unconfirmedReceivers();
     }
     refreshing.set(true);
     try {
@@ -452,7 +556,10 @@ export function FirmwareTab(props: FirmwareTabProps) {
 
   const emptyQueue = controller.firmwareJobs().length === 0;
   void refreshJobs().then(() => {
-    if (emptyQueue) completedAtDiscovery = completed();
+    if (emptyQueue) {
+      completedAtDiscovery = completed();
+      unconfirmedAtDiscovery = unconfirmedReceivers();
+    }
     queueLoaded.set(true);
   });
   if (discovered !== null) void refresh();
@@ -467,7 +574,7 @@ export function FirmwareTab(props: FirmwareTabProps) {
   });
   effect(() => {
     if (!queueLoaded() || refreshing() || needsPolling()) return;
-    const force = completed() > completedAtDiscovery;
+    const force = completed() > completedAtDiscovery || unconfirmedReceivers() > unconfirmedAtDiscovery;
     if (topology() === discovered && !force) return;
     const timer = setTimeout(() => void refresh(force ? null : undefined), 600);
     cleanup(() => clearTimeout(timer));
@@ -575,7 +682,8 @@ export function FirmwareTab(props: FirmwareTabProps) {
         </View>
         <Each of={visibleJobs()} key={job => job.id}>
           {(job) => <JobRow job={job()} label={labelFor(job().candidate)} controller={controller} t={props.t}
-            canReconcile={canReconcile(job())} sharedBatch={sharedBatch(job())} />}
+            canReconcile={canReconcile(job())} sharedBatch={sharedBatch(job())} metadata={props.metadata}
+            onDismissUnconfirmed={() => dismissUnconfirmed(job().id)} />}
         </Each>
       </Card>
     );

@@ -212,10 +212,20 @@ function Fixture() {
         result[index] = { ...wifi, target: { tracker: { wifiUdp: { host: wifiStatus.host, deviceId: "ESP1" } } } };
       }
     }
-    return result.map(item => ({ ...(item === volume ? volumeDevice : item === batch ? { ...volumeDevice, method: "uf2Batch" as const } : item) }));
+    return result.map(item => {
+      if (item === receiver && host.params.sameBuildReceiver) {
+        return { ...item, currentVersion: "0.6.9", firmwareDate: "2027-01-01", buildTime: "11:19:14" };
+      }
+      if (item === volume) return { ...volumeDevice };
+      if (item === batch) return { ...volumeDevice, method: "uf2Batch" as const };
+      return { ...item };
+    });
   }
+  const receiverJobCandidate = host.params.sameBuildReceiver
+    ? { ...receiver, currentVersion: "0.6.9", firmwareDate: "2027-01-01", buildTime: "11:19:14" }
+    : receiver;
   const jobs: UnifiedFirmwareJob[] = host.params.jobs ? [
-    { id: 1, candidate: receiver, state: "activationUnconfirmed" },
+    { id: 1, candidate: receiverJobCandidate, state: "activationUnconfirmed" },
     { id: 2, candidate: volume, state: "uf2CopyUnconfirmed" },
     { id: 3, candidate: tracker, state: { failed: { reason: "DirectRequired" } } },
     { id: 4, candidate: secondReceiver, state: { failed: { reason: "abortCooldown" } } },
@@ -339,7 +349,14 @@ function Fixture() {
       const stopSerial = host.on<SerialPort | null>("serial", port => { direct = port; publish(); });
       const stopWifi = host.on<typeof wifiStatus>("wifi", status => { wifiStatus = status; publish(); });
       const stopReceiver = host.on("reconnect", () => { receiverOnline = true; publish(); });
-      return () => { stopTracker(); stopUsb(); stopSerial(); stopWifi(); stopReceiver(); };
+      const stopReceiverOnline = host.on<boolean>("receiverOnline", (online) => { receiverOnline = online; publish(); });
+      const stopLeftOnline = host.on<boolean>("leftOnline", (online) => {
+        trackers.update(items => items.map(row => row.key.slot !== 0 ? row : {
+          ...row, rowRevision: row.rowRevision + 1, status: online ? { kind: "Active", status: "Ok" } : { kind: "Disconnected" },
+        }));
+        publish();
+      });
+      return () => { stopTracker(); stopUsb(); stopSerial(); stopWifi(); stopReceiver(); stopReceiverOnline(); stopLeftOnline(); };
     },
     async discoverFirmware() {
       await record("discover");
@@ -367,7 +384,12 @@ function Fixture() {
       await record("artifacts", version.id);
       if (host.params.holdArtifacts) await waitForHost("artifactsReady");
       const kind = version.channel === "bootloaderCi" ? "bootloader" : "application";
-      return catalog.map(file => ({
+      const rows = [
+        ...catalog,
+        ...(host.params.withDataCollect ? [{ name: "dongle_DataCollect_CDC.uf2", target: "dongle" }] : []),
+        ...(host.params.ambiguousRemote ? [{ name: "SlimeNRF_ProMicro_StackedSmol_Tracker_SPI_Alt.uf2", target: board }] : []),
+      ];
+      return rows.map(file => ({
         name: file.name, version, url: file.name, kind, size: 512, sha256, matchedBoardTargets: file.target ? [file.target] : [],
       }));
     },
@@ -415,6 +437,9 @@ function Fixture() {
     },
     async reconcileFirmwareActivation(id) {
       await record("reconcile", id);
+      if (host.params.keepUnconfirmed) {
+        return "activationUnconfirmed";
+      }
       const index = jobs.findIndex(job => job.id === id);
       jobs[index] = { ...jobs[index], state: "complete" };
       return "complete";
@@ -2318,5 +2343,78 @@ if (host.params.fixture) {
     await app.host.send("initial", "udp:ESP1:0");
     await app.waitFor("id:fw-target-ESP1");
     expect(app.accessibility("id:fw-target-ESP1")?.checked).toBe("true");
+  });
+
+  test("wireless auto-match prefers standard receiver firmware over DataCollect_CDC without ambiguity", async () => {
+    const app = await launch({ withDataCollect: true });
+    await app.waitFor("id:fw-target-RX1");
+    await app.press("id:fw-target-RX1");
+    await app.waitFor("id:fw-auto-download");
+    await app.press("id:fw-auto-download");
+    expect(sent(app, "download")).toEqual(["dongle.uf2"]);
+    expect(app.shows("id:fw-wireless-warnings")).toBe(false);
+    expect(app.texts("id:fw-ready")[0]).toContain("devices-fw-ready 1 1");
+    expect(app.enabled("id:fw-wireless-review")).toBe(true);
+  });
+
+  test("genuinely ambiguous remote firmware variants surface an inline chooser without opening advanced options", async () => {
+    const app = await launch({ ambiguousRemote: true });
+    await app.waitFor("id:fw-target-left");
+    await app.press("id:fw-target-left");
+    await app.waitFor("id:fw-ambiguous-left");
+    expect(app.shows("id:fw-auto-download")).toBe(false);
+    expect(app.shows(`id:fw-choose-remote-${image}`)).toBe(true);
+    expect(app.shows("id:fw-choose-remote-SlimeNRF_ProMicro_StackedSmol_Tracker_SPI_Alt.uf2")).toBe(true);
+    await app.press(`id:fw-choose-remote-${image}`);
+    expect(sent(app, "download")).toEqual([image]);
+    expect(app.shows("id:fw-ambiguous-left")).toBe(false);
+    expect(app.texts("id:fw-ready")[0]).toContain("devices-fw-ready 1 1");
+    expect(app.enabled("id:fw-wireless-review")).toBe(true);
+  });
+
+  test("online device list stays stable while an ESB OTA job is active on that receiver", async () => {
+    const app = await launch({ jobs: true, force: true });
+    await app.waitFor("id:fw-target-left");
+    expect(app.shows("id:fw-target-RX1")).toBe(true);
+    // Simulate transient tracker and receiver drops while job 5 is actively transferring on RX1.
+    await app.host.send("leftOnline", false);
+    await app.host.send("receiverOnline", false);
+    expect(app.shows("id:fw-group-RX1")).toBe(true);
+    expect(app.shows("id:fw-target-RX1")).toBe(true);
+    expect(app.shows("id:fw-target-left")).toBe(true);
+    // Once active jobs finish, receiver list reflects live state again.
+    await app.press("id:fw-cancel-5");
+    await app.waitUntil(() => !app.shows("id:fw-target-RX1"));
+    await app.host.send("receiverOnline", true);
+    await app.host.send("leftOnline", true);
+    await app.waitFor("id:fw-target-RX1");
+  });
+
+  test("rechecking an unconfirmed receiver shows offline, same-build, and generic feedback and allows dismissing", async () => {
+    const offlineApp = await launch({ reconnect: true, keepUnconfirmed: true });
+    await offlineApp.waitFor("id:fw-reconcile-1");
+    await offlineApp.press("id:fw-reconcile-1");
+    await offlineApp.waitFor("id:fw-reconcile-feedback-1");
+    expect(offlineApp.texts("id:fw-reconcile-feedback-1")[0]).toContain("devices-fw-reconcile-offline");
+    expect(offlineApp.shows("id:fw-reconcile-dismiss-1")).toBe(false);
+
+    const sameBuildApp = await launch({ jobs: true, keepUnconfirmed: true, sameBuildReceiver: true });
+    await sameBuildApp.waitFor("id:fw-reconcile-1");
+    await sameBuildApp.press("id:fw-reconcile-1");
+    await sameBuildApp.waitFor("id:fw-reconcile-feedback-1");
+    expect(sameBuildApp.texts("id:fw-reconcile-feedback-1")[0]).toContain("devices-fw-reconcile-same-build");
+    expect(sameBuildApp.texts("id:fw-reconcile-feedback-1")[0]).toContain("0.6.9");
+    await sameBuildApp.waitFor("id:fw-reconcile-dismiss-1");
+    await sameBuildApp.press("id:fw-reconcile-dismiss-1");
+    await sameBuildApp.waitUntil(() => !sameBuildApp.shows("id:fw-job-1"));
+
+    const genericApp = await launch({ jobs: true, keepUnconfirmed: true });
+    await genericApp.waitFor("id:fw-reconcile-1");
+    await genericApp.press("id:fw-reconcile-1");
+    await genericApp.waitFor("id:fw-reconcile-feedback-1");
+    expect(genericApp.texts("id:fw-reconcile-feedback-1")[0]).toContain("devices-fw-reconcile-unconfirmed");
+    await genericApp.waitFor("id:fw-reconcile-dismiss-1");
+    await genericApp.press("id:fw-reconcile-dismiss-1");
+    await genericApp.waitUntil(() => !genericApp.shows("id:fw-job-1"));
   });
 }

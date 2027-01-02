@@ -34,6 +34,7 @@ import type {
   RemoteFirmwareArtifact,
   RemoteFirmwareChannel,
   RemoteFirmwareVersion,
+  UnifiedFirmwareJob,
 } from "../host";
 import {
   discardImage,
@@ -98,6 +99,14 @@ type ReceiverGroup = {
 type TrackerSection = { version: string; buildDate: string; devices: Candidate[] };
 type Download = DownloadedFirmwareFile & { artifactUrl: string };
 type FileChoice = { path: string; download?: Download; artifact?: RemoteFirmwareArtifact };
+type AmbiguousRemoteChoice = { device: Candidate; artifacts: readonly RemoteFirmwareArtifact[] };
+type AmbiguousLocalChoice = { device: Candidate; files: readonly FileChoice[] };
+type InventorySnapshot = {
+  kind: FirmwareUpdateKind;
+  groups: ReceiverGroup[];
+  devices: Candidate[];
+  frozenSerials: ReadonlySet<string>;
+};
 type Action = "single" | "batch" | "auto" | "file" | RemoteFirmwareArtifact;
 
 const warningXsStyle = (): TextStyle => ({
@@ -223,6 +232,37 @@ function boardSearchKey(name: string) {
   return name.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
+function isDataCollectArtifact(name: string) {
+  return /datacollect/i.test(name);
+}
+
+function isJobActive(state: UnifiedFirmwareJob["state"]) {
+  return state === "preparing" || state === "activating" || (typeof state === "object" && "transferring" in state);
+}
+
+function jobRadioSerial(job: UnifiedFirmwareJob): string | null {
+  if (job.candidate.method !== "esbOta") return null;
+  const target = job.candidate.target;
+  if ("receiver" in target) return target.receiver.serial;
+  if ("tracker" in target && "wireless" in target.tracker) return target.tracker.wireless.receiverSerial;
+  return null;
+}
+
+function rebuildDevicesFromGroups(groups: readonly ReceiverGroup[]): Candidate[] {
+  const devices: Candidate[] = [];
+  for (const group of groups) {
+    if (group.receiver) devices.push(group.receiver);
+    for (const tracker of group.trackers) devices.push(tracker);
+  }
+  // The queue must finish all tracker transfers before any receiver restarts.
+  devices.sort((a, b) => Number("receiver" in a.target) - Number("receiver" in b.target));
+  return devices;
+}
+
+function hasDiscoveredTargets(group: ReceiverGroup | undefined): boolean {
+  return Boolean(group && (group.receiver || group.trackers.length > 0));
+}
+
 function artifactMatchesDevice(file: RemoteFirmwareArtifact, device: Candidate) {
   const board = device.boardId;
   if (!board) return false;
@@ -275,7 +315,73 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
   const { kind, selection: selected, submitting, channel, versions, version, artifacts, query, matching } = workspaceState;
   const metadata = computed(() => props.ctx.metadata ?? props.host.devices.deviceMetadata?.());
   const velocityFor = () => props.ctx.velocityFor ?? props.host.devices.trackerVelocity;
-  const inventory = computed(() => groupDevices(props.host, props.ctx, kind(), metadata()));
+  const activeRadioSerials = computed<ReadonlySet<string>>((previous) => {
+    const next = new Set<string>();
+    for (const job of firmware.jobs() ?? []) {
+      if (!isJobActive(job.state)) continue;
+      const serial = jobRadioSerial(job);
+      if (serial) next.add(serial);
+    }
+    if (previous && previous.size === next.size) {
+      let same = true;
+      for (const serial of next) {
+        if (!previous.has(serial)) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return previous;
+    }
+    return next;
+  });
+  const inventory = computed<InventorySnapshot>((previous) => {
+    const currentKind = kind();
+    const raw = groupDevices(props.host, props.ctx, currentKind, metadata());
+    const activeSerials = activeRadioSerials();
+    const refreshingNow = props.ctx.refreshing;
+    if (!previous || previous.kind !== currentKind) {
+      return {
+        kind: currentKind,
+        groups: raw.groups,
+        devices: raw.devices,
+        frozenSerials: activeSerials,
+      };
+    }
+    const frozenSerials = new Set<string>(activeSerials);
+    if (refreshingNow) {
+      for (const serial of previous.frozenSerials) frozenSerials.add(serial);
+    }
+    if (!frozenSerials.size) {
+      return { kind: currentKind, groups: raw.groups, devices: raw.devices, frozenSerials };
+    }
+    const previousBySerial = new Map(previous.groups.map((group) => [group.serial, group]));
+    const rawBySerial = new Map(raw.groups.map((group) => [group.serial, group]));
+    const groups: ReceiverGroup[] = [];
+    const seen = new Set<string>();
+    for (const prevGroup of previous.groups) {
+      const liveGroup = rawBySerial.get(prevGroup.serial);
+      if (frozenSerials.has(prevGroup.serial) && hasDiscoveredTargets(prevGroup)) {
+        groups.push(prevGroup);
+        seen.add(prevGroup.serial);
+      } else if (liveGroup) {
+        groups.push(liveGroup);
+        seen.add(prevGroup.serial);
+      }
+    }
+    for (const liveGroup of raw.groups) {
+      if (seen.has(liveGroup.serial)) continue;
+      const prevGroup = previousBySerial.get(liveGroup.serial);
+      const preserved = frozenSerials.has(liveGroup.serial) && hasDiscoveredTargets(prevGroup) ? prevGroup : undefined;
+      groups.push(preserved ?? liveGroup);
+      seen.add(liveGroup.serial);
+    }
+    return {
+      kind: currentKind,
+      groups,
+      devices: rebuildDevicesFromGroups(groups),
+      frozenSerials,
+    };
+  });
   const alternateKind = computed<FirmwareUpdateKind>(() => (kind() === "application" ? "bootloader" : "application"));
   const alternateInventory = computed(() =>
     props.ctx.initialTargetId
@@ -302,6 +408,7 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
   const busy = computed(() => (submitting() ? "submitting" : action()));
   const selectionLocked = computed(() => Boolean(busy()));
   const downloads = signal<readonly Download[]>([]);
+  const localAmbiguous = signal<readonly AmbiguousLocalChoice[]>([]);
   let catalogToken = 0;
   let downloadTarget: Candidate | undefined;
   let pending: Set<Candidate> | null = null;
@@ -331,6 +438,7 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
   function changeSelection(next: SlimeNrfFirmwareSelectionMap) {
     replaceSelection(next);
     downloads.set([]);
+    localAmbiguous.set([]);
     warnings.set([]);
     problem.set("");
   }
@@ -407,14 +515,33 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
       return { file, boards, matches };
     });
   });
-  const automatic = computed(() => {
-    if (kind() === "bootloader" || !targets().length) return [];
-    const unique = new Map<string, RemoteFirmwareArtifact>();
-    for (const entry of entries()) {
-      if (entry.matches.length) unique.set(entry.file.url, entry.file);
+  const autoMatchPlan = computed(() => {
+    if (kind() === "bootloader" || !targets().length) {
+      return {
+        artifacts: [] as RemoteFirmwareArtifact[],
+        ambiguous: [] as AmbiguousRemoteChoice[],
+      };
     }
-    return [...unique.values()];
+    const entryList = entries();
+    const preferredUrls = new Set<string>();
+    const ambiguous: AmbiguousRemoteChoice[] = [];
+    for (const device of targets()) {
+      const matched = entryList.filter((entry) => entry.matches.includes(device)).map((entry) => entry.file);
+      const standard = matched.filter((file) => !isDataCollectArtifact(file.name));
+      const preferred = standard.length > 0 ? standard : matched;
+      if (preferred.length === 1) {
+        preferredUrls.add(preferred[0].url);
+      } else if (preferred.length > 1 && !selected().get(firmwareTargetKey(device))) {
+        ambiguous.push({ device, artifacts: preferred });
+      }
+    }
+    const unique = new Map<string, RemoteFirmwareArtifact>();
+    for (const entry of entryList) {
+      if (preferredUrls.has(entry.file.url)) unique.set(entry.file.url, entry.file);
+    }
+    return { artifacts: [...unique.values()], ambiguous };
   });
+  const automatic = computed(() => autoMatchPlan().artifacts);
   const visible = computed(() => {
     const term = query().trim().toLowerCase();
     return entries().filter((entry) => (!matching() || entry.matches.length) && entry.file.name.toLowerCase().includes(term));
@@ -471,6 +598,7 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
     version.set(null);
     artifacts.set(null);
     downloads.set([]);
+    localAmbiguous.set([]);
     query.set("");
     problem.set("");
   }
@@ -498,10 +626,34 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
     }
   }
 
+  async function stageExplicitFile(device: Candidate, file: FileChoice, active: () => boolean) {
+    const chosen = pending;
+    if (!chosen?.has(device) || !active()) return;
+    const imageRef = await firmware.stageLocal(device, file.path);
+    if (!active() || !chosen.has(device)) {
+      discardImage(firmware, imageRef, pluginId);
+      return;
+    }
+    const remote = file.download;
+    const key = firmwareTargetKey(device);
+    replaceSelection(new Map(selected()).set(key, {
+      candidate: device,
+      imageRef,
+      imageName: remote?.name ?? firmwareFileName(file.path),
+      source: !remote ? "local" : channel() === "release" || channel() === "bootloaderRelease" ? "release" : "ci",
+      provenance: remote?.provenance,
+      sha256: remote?.sha256,
+      artifactUrl: remote?.artifactUrl,
+    }));
+    localAmbiguous.update((rows) => rows.filter((row) => firmwareTargetKey(row.device) !== key));
+  }
+
   async function prepare(files: readonly FileChoice[], match: boolean, active: () => boolean, notes: string[] = []) {
     const chosen = pending;
     if (!chosen?.size || !active()) return;
     warnings.set([]);
+    localAmbiguous.set([]);
+    const ambiguousLocal: AmbiguousLocalChoice[] = [];
     const used = new Set<string>();
     const byPath = new Map(files.map((file) => [file.path, file]));
     const paths = [...byPath.keys()];
@@ -540,25 +692,16 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
       const file = byPath.get(matches[0].path);
       if (matches.length !== 1 || !file) {
         notes.push(t("devices-fw-ambiguous", { device: props.ctx.labelFor(device) }));
+        const choices = matches.flatMap((item) => {
+          const matchedFile = byPath.get(item.path);
+          return matchedFile ? [matchedFile] : [];
+        });
+        if (choices.length > 1) ambiguousLocal.push({ device, files: choices });
         continue;
       }
       try {
-        const imageRef = await firmware.stageLocal(device, file.path);
-        if (!active() || !chosen.has(device)) {
-          discardImage(firmware, imageRef, pluginId);
-          if (!active()) return;
-          continue;
-        }
-        const remote = file.download;
-        replaceSelection(new Map(selected()).set(key, {
-          candidate: device,
-          imageRef,
-          imageName: remote?.name ?? firmwareFileName(file.path),
-          source: !remote ? "local" : channel() === "release" || channel() === "bootloaderRelease" ? "release" : "ci",
-          provenance: remote?.provenance,
-          sha256: remote?.sha256,
-          artifactUrl: remote?.artifactUrl,
-        }));
+        await stageExplicitFile(device, file, active);
+        if (!active()) return;
       } catch (error) {
         if (!active()) return;
         if (chosen.has(device)) notes.push(`${props.ctx.labelFor(device)}: ${failure(error)}`);
@@ -567,6 +710,7 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
     for (const file of files) {
       if (!used.has(file.path)) notes.push(t("devices-fw-skipped", { name: file.download?.name ?? firmwareFileName(file.path) }));
     }
+    localAmbiguous.set(ambiguousLocal);
     warnings.set(notes);
   }
 
@@ -673,6 +817,26 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
       }
       if (choices.length) await prepare(choices, true, active, notes);
       else problem.set(notes.join("\n"));
+    });
+  }
+
+  function downloadForDevice(device: Candidate, artifact: RemoteFirmwareArtifact) {
+    if (!targets().some((item) => firmwareTargetKey(item) === firmwareTargetKey(device))) return;
+    void run(artifact, async (active) => {
+      warnings.set([]);
+      const result = await firmware.downloadRemote(artifact);
+      if (!active()) return;
+      if (!result.length) {
+        problem.set(`${artifact.name}: ${t("devices-fw-prepare-error")}`);
+        return;
+      }
+      const files = result.map((entry) => ({ ...entry, artifactUrl: artifact.url }));
+      if (files.length === 1) {
+        await stageExplicitFile(device, { path: files[0].path, download: files[0], artifact }, active);
+      } else {
+        downloadTarget = device;
+        downloads.set(files);
+      }
     });
   }
 
@@ -933,6 +1097,75 @@ export function SlimeNrfWirelessOtaPanel(props: SlimeNrfWirelessOtaPanelProps) {
         <If when={versions() === null && loadingCatalog()}>
           <CardDescription>{t("devices-fw-wired-release-loading")}</CardDescription>
         </If>
+        <Each of={autoMatchPlan().ambiguous} key={(entry) => firmwareTargetKey(entry.device)}>
+          {(entry) => (
+            <View
+              testID={`fw-ambiguous-${firmwareTargetId(entry().device)}`}
+              class="gap-2 rounded-md border border-border bg-background/60 p-2.5"
+            >
+              <Text style={warningSmStyle()}>
+                {t("devices-fw-ambiguous", { device: props.ctx.labelFor(entry().device) })}
+              </Text>
+              <View class="gap-1.5">
+                <Each of={entry().artifacts} key={(file) => file.url}>
+                  {(file) => (
+                    <View class="min-w-0 flex-row flex-wrap items-center gap-2">
+                      <Text class="min-w-32 flex-1 font-medium text-foreground" style={typeSmStyle()}>
+                        {file().name}
+                      </Text>
+                      <Button
+                        testID={`fw-choose-remote-${file().name}`}
+                        size="sm"
+                        icon="download"
+                        class="ml-auto pointer-coarse:min-h-12"
+                        label={t("devices-fw-download-use")}
+                        accessibilityLabel={`${t("devices-fw-download-use")}: ${file().name}`}
+                        disabled={loadingCatalog() || !!busy()}
+                        busy={busy() === file()}
+                        onPress={() => downloadForDevice(entry().device, file())}
+                      />
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </View>
+          )}
+        </Each>
+        <Each of={localAmbiguous()} key={(entry) => firmwareTargetKey(entry.device)}>
+          {(entry) => (
+            <View
+              testID={`fw-local-ambiguous-${firmwareTargetId(entry().device)}`}
+              class="gap-2 rounded-md border border-border bg-background/60 p-2.5"
+            >
+              <Text style={warningSmStyle()}>
+                {t("devices-fw-ambiguous", { device: props.ctx.labelFor(entry().device) })}
+              </Text>
+              <View class="gap-1.5">
+                <Each of={entry().files} key={(file) => file.path}>
+                  {(file) => (
+                    <View class="min-w-0 flex-row flex-wrap items-center gap-2">
+                      <Text class="min-w-32 flex-1 font-medium text-foreground" style={typeSmStyle()}>
+                        {file().download?.name ?? firmwareFileName(file().path)}
+                      </Text>
+                      <Button
+                        testID={`fw-choose-local-${file().download?.name ?? firmwareFileName(file().path)}`}
+                        size="sm"
+                        class="ml-auto pointer-coarse:min-h-12"
+                        label={t("devices-fw-use-file")}
+                        accessibilityLabel={`${t("devices-fw-use-file")}: ${file().download?.name ?? firmwareFileName(file().path)}`}
+                        disabled={!!busy()}
+                        busy={busy() === "file"}
+                        onPress={() => {
+                          void run("file", (active) => stageExplicitFile(entry().device, file(), active));
+                        }}
+                      />
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </View>
+          )}
+        </Each>
         <Each of={downloads()} key={(file) => file.path}>
           {(file) => (
             <View class="gap-1">

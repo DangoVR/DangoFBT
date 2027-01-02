@@ -255,6 +255,7 @@ pub(in crate::firmware) enum Scenario {
     NoAck,
     UnchangedInfo,
     DelayedApp,
+    SlowRebootApp,
     DelayedLoader,
     MissingLoader,
     EarlyComplete,
@@ -345,7 +346,12 @@ impl OtaChannel for Radio<'_> {
                 let rebooted = self
                     .activated_at
                     .is_some_and(|at| now - at >= Duration::from_secs(1));
-                let app_patch = if rebooted && self.scenario == Scenario::DelayedApp {
+                let slow_rebooted = self
+                    .activated_at
+                    .is_some_and(|at| now - at >= Duration::from_secs(4));
+                let app_patch = if (rebooted && self.scenario == Scenario::DelayedApp)
+                    || (slow_rebooted && self.scenario == Scenario::SlowRebootApp)
+                {
                     10
                 } else {
                     9
@@ -436,6 +442,7 @@ impl OtaChannel for Radio<'_> {
                 }
                 Scenario::UnchangedInfo
                 | Scenario::DelayedApp
+                | Scenario::SlowRebootApp
                 | Scenario::DelayedLoader
                 | Scenario::MissingLoader => {
                     self.activated_at = Some(self.now());
@@ -953,7 +960,7 @@ fn receiver_activation_requires_verified_status_or_fresh_info_and_never_aborts()
             scenario,
             Scenario::NoAck | Scenario::LostAck | Scenario::UnchangedInfo
         ) {
-            assert_eq!(outcome.elapsed, Duration::from_secs(3));
+            assert_eq!(outcome.elapsed, Duration::from_secs(8));
             ActivationUnconfirmed
         } else {
             Complete
@@ -985,6 +992,11 @@ fn receiver_activation_reprobes_until_the_application_build_changes() {
             .windows(2)
             .all(|pair| pair[1] - pair[0] >= Duration::from_millis(100))
     );
+
+    let slow = run(&[application(RECEIVER_OTA_ID)], Scenario::SlowRebootApp);
+    slow.result.unwrap();
+    assert_eq!(slow.trace.states.last(), Some(&(0, Complete)));
+    assert!((Duration::from_secs(4)..Duration::from_secs(8)).contains(&slow.elapsed));
 }
 
 #[test]

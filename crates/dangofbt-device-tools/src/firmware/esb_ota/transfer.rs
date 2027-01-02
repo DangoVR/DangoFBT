@@ -427,9 +427,9 @@ fn activate_receiver<C: OtaChannel>(
     mut reopen: impl FnMut() -> Result<C, DeviceActionError>,
 ) -> Result<FirmwareJobState, DeviceActionError> {
     const PROBE_INTERVAL: Duration = Duration::from_millis(300);
+    const RECEIVER_ACTIVATION_WINDOW: Duration = Duration::from_secs(8);
     let receipt = update.receipt();
-    let window = Duration::from_secs(if receipt.bootloader { 8 } else { 3 });
-    let deadline = channel.now() + window;
+    let deadline = channel.now() + RECEIVER_ACTIVATION_WINDOW;
     let size = update.image.data.len();
     let mut saw_activating = false;
     // A reboot can interrupt the write acknowledgement itself. Never retry ACTIVATE or ABORT here.
